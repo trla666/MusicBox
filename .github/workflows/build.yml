@@ -1,0 +1,71 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain info
+        run: |
+          xcodebuild -version
+          echo "--- installed Xcodes ---"
+          ls /Applications | grep -i xcode || true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Archive (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project MusicBox.xcodeproj \
+            -scheme MusicBox \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath build/MusicBox.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            | xcbeautify || true
+          if [ ! -d build/MusicBox.xcarchive ]; then
+            echo "::error::Archive failed, rerunning without xcbeautify for full log"
+            xcodebuild archive \
+              -project MusicBox.xcodeproj \
+              -scheme MusicBox \
+              -sdk iphoneos \
+              -configuration Release \
+              -archivePath build/MusicBox.xcarchive \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM=""
+          fi
+
+      - name: Package IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R build/MusicBox.xcarchive/Products/Applications/MusicBox.app build/Payload/
+          cd build
+          zip -qry MusicBox.ipa Payload
+          ls -lh MusicBox.ipa
+          echo "IPA_SIZE=$(du -h MusicBox.ipa | cut -f1)" >> $GITHUB_ENV
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MusicBox-unsigned-ipa
+          path: build/MusicBox.ipa
+          if-no-files-found: error
