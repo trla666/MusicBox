@@ -325,6 +325,11 @@ struct PlaylistDetailView: View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 4) {
+                    if !songs.isEmpty {
+                        headerCard
+                            .padding(.bottom, 8)
+                    }
+
                     if songs.isEmpty {
                         emptyState
                     } else {
@@ -429,6 +434,73 @@ struct PlaylistDetailView: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var headerCard: some View {
+        HStack(spacing: 14) {
+            PlaylistMosaicCover(songs: songs, size: 92, corner: 18)
+                .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(playlist?.name ?? "歌单")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                Text("\(songs.count) 首 · \(totalDurationText)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Trla.ink3)
+
+                HStack(spacing: 8) {
+                    Button {
+                        guard let first = songs.first else { return }
+                        player.isShuffle = false
+                        player.play(first, queue: songs)
+                    } label: {
+                        Label("播放全部", systemImage: "play.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(
+                                LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.82)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        player.isShuffle = true
+                        if let first = songs.randomElement() { player.play(first, queue: songs) }
+                    } label: {
+                        Image(systemName: "shuffle")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Trla.ink2)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 2)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(13)
+        .liquidGlass(radius: 22)
+    }
+
+    private var totalDurationText: String {
+        let seconds = songs.reduce(0.0) { $0 + $1.duration }
+        guard seconds > 0 else { return "时长未知" }
+        let total = Int(seconds.rounded())
+        if total >= 3600 {
+            return String(format: "%d 小时 %02d 分", total / 3600, (total % 3600) / 60)
+        }
+        return String(format: "%d 分 %02d 秒", total / 60, total % 60)
     }
 
     private var emptyState: some View {
