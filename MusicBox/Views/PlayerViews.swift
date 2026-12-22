@@ -20,13 +20,13 @@ struct MiniPlayerView: View {
                         let ratio = player.duration > 0
                             ? min(max(player.currentTime / player.duration, 0), 1) : 0
                         ZStack(alignment: .leading) {
-                            Color.white.opacity(0.10)
+                            Color.white.opacity(0.07)
                             LinearGradient(colors: [Trla.accent, Trla.accent2],
                                            startPoint: .leading, endPoint: .trailing)
                                 .frame(width: geo.size.width * ratio)
                         }
                     }
-                    .frame(height: 2)
+                    .frame(height: 2.5)
                     .clipShape(Capsule())
 
                     HStack(spacing: 11) {
@@ -51,9 +51,17 @@ struct MiniPlayerView: View {
                             player.togglePlayPause()
                         } label: {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(Trla.ink)
+                                .font(.system(size: 13.5, weight: .heavy))
+                                .foregroundStyle(.white)
                                 .frame(width: 34, height: 34)
+                                .background(
+                                    LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.80)],
+                                                   startPoint: .topLeading,
+                                                   endPoint: .bottomTrailing),
+                                    in: Circle()
+                                )
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
+                                .shadow(color: Trla.accent.opacity(0.38), radius: 9, y: 3)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)

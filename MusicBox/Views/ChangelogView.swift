@@ -13,6 +13,10 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.68.0", date: "2026-12-23", items: [
+            "迷你播放条的播放键换成品牌渐变圆钮，不再是漂在玻璃上的裸图标",
+            "顶部细进度条加厚到 2.5pt，轨道更暗，进度更清楚"
+        ]),
         Entry(version: "0.67.0", date: "2026-12-23", items: [
             "搜不到或平台报错时，直接给四家平台的快捷切换钮，点一下就换家重搜"
         ]),
