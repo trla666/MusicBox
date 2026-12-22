@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension Notification.Name {
+    /// 从发现页的引导卡跳到「设置 → 音源脚本」
+    static let trlaOpenScripts = Notification.Name("trla.openScripts")
+}
+
 struct RootView: View {
     @EnvironmentObject private var player: PlayerEngine
     @State private var tab: MainTab = .home
@@ -42,6 +47,11 @@ struct RootView: View {
                                value: player.currentSong?.id)
 
                 tabBar
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .trlaOpenScripts)) { _ in
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                tab = .settings
             }
         }
     }

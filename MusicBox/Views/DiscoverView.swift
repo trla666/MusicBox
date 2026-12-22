@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct DiscoverView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
+    @ObservedObject private var sourceEngine = SourceEngine.shared
 
     @State private var showImporter = false
     @State private var toast: String?
@@ -52,6 +53,9 @@ struct DiscoverView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
                 titleBar
+                if !sourceEngine.isLoaded {
+                    sourceGuideCard
+                }
                 filterBar
                 squareList
                 recommendSection
@@ -113,6 +117,45 @@ struct DiscoverView: View {
     }
 
     // MARK: - 顶部
+
+    /// 没导入音源脚本时给一条明确的活路，而不是让用户点歌后干等报错
+    private var sourceGuideCard: some View {
+        Button {
+            NotificationCenter.default.post(name: .trlaOpenScripts, object: nil)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(
+                        LinearGradient(colors: [Trla.accent, Trla.accent2],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("还没导入音源脚本")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("不导也能靠酷我兜底，导了才是完整曲库")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Trla.ink3)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 6)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Trla.ink4)
+            }
+            .padding(12)
+            .liquidGlass(radius: 18)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 18)
+    }
 
     private var titleBar: some View {
         HStack(alignment: .center, spacing: 10) {
