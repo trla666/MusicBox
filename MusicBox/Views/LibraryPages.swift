@@ -494,6 +494,7 @@ struct SearchPageView: View {
     @State private var isLoadingMore = false
     /// 热搜词
     @State private var hotWords: [String] = []
+    @State private var batchMessage: String?
 
     private var trimmedKeyword: String {
         keyword.trimmingCharacters(in: .whitespaces)
@@ -524,7 +525,39 @@ struct SearchPageView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
                         if !onlineResults.isEmpty {
-                            sectionTitle(platform.badge)
+                            HStack(spacing: 8) {
+                                sectionTitle(platform.badge)
+                                Spacer()
+
+                                Button {
+                                    player.appendToQueue(onlineResults)
+                                    batchMessage = "已加入队列 \(onlineResults.count) 首"
+                                } label: {
+                                    Text("排队")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(Trla.ink2)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.8))
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    guard let first = onlineResults.first else { return }
+                                    player.isShuffle = false
+                                    player.play(first, queue: onlineResults)
+                                } label: {
+                                    Text("全部播放")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Capsule().fill(Color.white.opacity(0.9)))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.trailing, 22)
+
                             songList(onlineResults)
                             if hasMore {
                                 loadMoreButton
@@ -552,6 +585,22 @@ struct SearchPageView: View {
             guard hotWords.isEmpty else { return }
             MusicSearchService.shared.fetchHotSearches { words in
                 hotWords = words
+            }
+        }
+        .overlay(alignment: .top) {
+            if let message = batchMessage {
+                Text(message)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .liquidGlass(radius: 16)
+                    .padding(.top, 74)
+                    .transition(.opacity)
+                    .task {
+                        try? await Task.sleep(nanoseconds: 1_600_000_000)
+                        withAnimation(.easeOut(duration: 0.2)) { batchMessage = nil }
+                    }
             }
         }
     }

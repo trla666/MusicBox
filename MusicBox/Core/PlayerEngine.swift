@@ -323,6 +323,17 @@ final class PlayerEngine: ObservableObject {
         scheduleSave()
     }
 
+    /// 批量塞进队列尾部（搜索结果「加入队列」用），已在队列里的跳过
+    func appendToQueue(_ songs: [Song]) {
+        guard !songs.isEmpty else { return }
+        var known = Set(queue.map(\.id))
+        for song in songs where !known.contains(song.id) {
+            queue.append(song)
+            known.insert(song.id)
+        }
+        scheduleSave()
+    }
+
     /// 自动换源重试：把过期/失效的直链清掉，重新走一遍三级链路
     func retryCurrent() {
         guard let song = currentSong else { return }
