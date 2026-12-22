@@ -269,6 +269,8 @@ final class MusicSearchService {
         let cover: String
         let playCount: Int
         let trackCount: Int
+        /// 创建者昵称
+        var creator: String = ""
     }
 
     /// 推荐歌单
@@ -351,11 +353,19 @@ final class MusicSearchService {
                 break
             }
         }
+        var creator = ""
+        if let person = dict["creator"] as? [String: Any] {
+            creator = (person["nickname"] as? String) ?? (person["name"] as? String) ?? ""
+        } else if let person = dict["creator"] as? String {
+            creator = person
+        }
+
         return PlaylistSummary(id: String(id),
                                name: name,
                                cover: cover,
                                playCount: intValue(dict["playCount"]) ?? 0,
-                               trackCount: intValue(dict["trackCount"]) ?? 0)
+                               trackCount: intValue(dict["trackCount"]) ?? 0,
+                               creator: creator)
     }
 
     // MARK: - 歌词

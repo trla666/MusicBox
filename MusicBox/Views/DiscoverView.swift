@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// 发现页：推荐歌单 / 排行榜 / 歌单广场 + 本地音乐
+/// 发现页：歌单广场（含音源切换 / 标签选择 / 最热最新）+ 本地音乐
 struct DiscoverView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
@@ -10,34 +10,28 @@ struct DiscoverView: View {
     @State private var showImporter = false
     @State private var toast: String?
 
-    @State private var recommends: [MusicSearchService.PlaylistSummary] = []
-    @State private var toplists: [MusicSearchService.PlaylistSummary] = []
     @State private var square: [MusicSearchService.PlaylistSummary] = []
     @State private var category = "全部"
+    @State private var sort = "hot"                 // hot / new
+    @State private var sourceName = "网易云音乐"
     @State private var isLoadingSquare = false
+    @State private var squareError: String?
     @State private var hasLoaded = false
 
+    @State private var showTags = false
+    @State private var showHistory = false
     @State private var openedPlaylist: MusicSearchService.PlaylistSummary?
 
-    private let categories = ["全部", "流行", "华语", "欧美", "摇滚", "民谣", "电子", "轻音乐", "影视原声", "粤语"]
+    /// 音源：只放实测真正可用的两家
+    private let sources = ["网易云音乐", "酷我音乐"]
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 18) {
                 titleBar
-
-                if !recommends.isEmpty {
-                    recommendSection
-                }
-
-                if !toplists.isEmpty {
-                    toplistSection
-                }
-
-                squareSection
-
+                filterBar
+                squareList
                 localSection
-
                 Color.clear.frame(height: 8)
             }
             .padding(.top, 10)
@@ -45,7 +39,7 @@ struct DiscoverView: View {
         .task {
             guard !hasLoaded else { return }
             hasLoaded = true
-            loadHome()
+            loadSquare()
         }
         .sheet(isPresented: $showImporter) {
             SystemFilePicker(types: [.audio], allowsMultiple: true) { urls in
@@ -54,6 +48,19 @@ struct DiscoverView: View {
                 handleImport(urls)
             }
             .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showTags) {
+            TagPickerSheet(category: $category) { chosen in
+                showTags = false
+                guard chosen != category else { return }
+                category = chosen
+                loadSquare()
+            }
+        }
+        .sheet(isPresented: $showHistory) {
+            RecentPlaySheet()
+                .environmentObject(player)
+                .environmentObject(library)
         }
         .sheet(item: $openedPlaylist) { item in
             OnlinePlaylistView(playlistID: item.id, title: item.name, cover: item.cover)
@@ -77,30 +84,61 @@ struct DiscoverView: View {
     // MARK: - 顶部
 
     private var titleBar: some View {
-        HStack(alignment: .center) {
-            Text("发现")
-                .font(.system(size: 32, weight: .bold))
+        HStack(alignment: .center, spacing: 10) {
+            Text("歌单广场")
+                .font(.system(size: 30, weight: .bold))
                 .foregroundStyle(.white)
 
             Spacer()
 
+            // 最近播放
             Button {
-                library.rescanFolder()
-                showToast("本地已有 \(library.songs.count) 首")
+                showHistory = true
             } label: {
-                Image(systemName: "arrow.clockwise")
+                Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.75))
+                    .foregroundStyle(Color.white.opacity(0.8))
                     .frame(width: 38, height: 38)
                     .background(.ultraThinMaterial, in: Circle())
             }
             .buttonStyle(.plain)
 
+            // 音源切换
+            Menu {
+                ForEach(sources, id: \.self) { name in
+                    Button {
+                        guard sourceName != name else { return }
+                        sourceName = name
+                        category = "全部"
+                        square = []
+                        loadSquare()
+                    } label: {
+                        if sourceName == name {
+                            Label(name, systemImage: "checkmark")
+                        } else {
+                            Text(name)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(sourceName)
+                        .font(.system(size: 13, weight: .medium))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+
+            // 导入本地歌曲
             Button {
                 showImporter = true
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 38, height: 38)
                     .background(.ultraThinMaterial, in: Circle())
@@ -110,117 +148,110 @@ struct DiscoverView: View {
         .padding(.horizontal, 18)
     }
 
-    // MARK: - 推荐歌单
+    // MARK: - 筛选行
 
-    private var recommendSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("推荐歌单")
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(recommends) { item in
-                        Button {
-                            openedPlaylist = item
-                        } label: {
-                            PlaylistCard(playlist: item, width: 132)
-                        }
-                        .buttonStyle(.plain)
-                    }
+    private var filterBar: some View {
+        HStack {
+            Button {
+                showTags = true
+            } label: {
+                HStack(spacing: 5) {
+                    Text(category)
+                        .font(.system(size: 13, weight: .medium))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
                 }
-                .padding(.horizontal, 18)
+                .foregroundStyle(Color.white.opacity(0.85))
+                .padding(.horizontal, 13)
+                .padding(.vertical, 7)
+                .background(Color.white.opacity(0.07), in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            HStack(spacing: 16) {
+                ForEach(SortOption.all) { option in
+                    Button {
+                        guard sort != option.key else { return }
+                        sort = option.key
+                        loadSquare()
+                    } label: {
+                        Text(option.label)
+                            .font(.system(size: 13, weight: sort == option.key ? .semibold : .regular))
+                            .foregroundStyle(sort == option.key ? Color.white : Color.white.opacity(0.4))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
+        .padding(.horizontal, 18)
     }
 
-    // MARK: - 排行榜
+    // MARK: - 歌单列表
 
-    private var toplistSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("排行榜")
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(toplists) { item in
-                        Button {
-                            openedPlaylist = item
-                        } label: {
-                            PlaylistCard(playlist: item, width: 118)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 18)
-            }
-        }
-    }
-
-    // MARK: - 歌单广场
-
-    private var squareSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                sectionTitle("歌单广场")
-                Spacer()
-                if isLoadingSquare {
-                    ProgressView().tint(.white).scaleEffect(0.7)
-                }
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(categories, id: \.self) { item in
-                        Button {
-                            guard category != item else { return }
-                            category = item
-                            loadSquare()
-                        } label: {
-                            Text(item)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(category == item ? Color.black : Color.white.opacity(0.72))
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 7)
-                                .background {
-                                    if category == item {
-                                        Capsule().fill(Color.white)
-                                    } else {
-                                        Capsule().fill(.ultraThinMaterial)
-                                    }
-                                }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 18)
-            }
-
-            if square.isEmpty && !isLoadingSquare {
-                Text("歌单广场暂时没取到内容，稍后下拉重试")
+    @ViewBuilder
+    private var squareList: some View {
+        if sourceName != "网易云音乐" {
+            tipCard("酷我只有搜索播放接口，歌单广场请切到「网易云音乐」；\n想听酷我的歌，去搜索页选酷我。")
+        } else if isLoadingSquare && square.isEmpty {
+            VStack(spacing: 10) {
+                ProgressView().tint(.white)
+                Text("正在加载歌单…")
                     .font(.system(size: 12))
-                    .foregroundStyle(Color.white.opacity(0.35))
-                    .padding(.horizontal, 18)
-                    .padding(.top, 4)
-            } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14),
-                                    GridItem(.flexible(), spacing: 14)],
-                          alignment: .leading,
-                          spacing: 18) {
-                    ForEach(square) { item in
-                        Button {
-                            openedPlaylist = item
-                        } label: {
-                            PlaylistCard(playlist: item, width: gridCardWidth)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 2)
+                    .foregroundStyle(Color.white.opacity(0.4))
             }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 40)
+        } else if let squareError, square.isEmpty {
+            VStack(spacing: 12) {
+                Text(squareError)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.orange.opacity(0.85))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 30)
+                Button {
+                    loadSquare()
+                } label: {
+                    Text("重试")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .background(Color.white, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 30)
+        } else if square.isEmpty {
+            tipCard("这个标签下暂时没取到歌单，换个标签试试。")
+        } else {
+            LazyVStack(spacing: 10) {
+                ForEach(square) { item in
+                    Button {
+                        openedPlaylist = item
+                    } label: {
+                        PlaylistRowCard(playlist: item)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 18)
         }
     }
 
-    private var gridCardWidth: CGFloat {
-        (UIScreen.main.bounds.width - 36 - 14) / 2
+    private func tipCard(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(Color.white.opacity(0.45))
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+            .padding(.horizontal, 20)
+            .background(Color.white.opacity(0.04),
+                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .padding(.horizontal, 18)
     }
 
     // MARK: - 我的音乐（本地）
@@ -230,9 +261,22 @@ struct DiscoverView: View {
             HStack {
                 sectionTitle("我的音乐")
                 Spacer()
+                Button {
+                    library.rescanFolder()
+                    showToast("本地已有 \(library.songs.count) 首")
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.6))
+                        .frame(width: 28, height: 28)
+                        .background(Color.white.opacity(0.07), in: Circle())
+                }
+                .buttonStyle(.plain)
+
                 Text("\(library.songs.count) 首")
                     .font(.system(size: 12))
                     .foregroundStyle(Color.white.opacity(0.35))
+                    .padding(.trailing, 18)
             }
 
             if library.songs.isEmpty {
@@ -328,25 +372,18 @@ struct DiscoverView: View {
 
     // MARK: - 数据
 
-    private func loadHome() {
-        let service = MusicSearchService.shared
-        service.fetchRecommendPlaylists { list, _ in
-            if let list { recommends = list }
-        }
-        service.fetchToplists { list, _ in
-            if let list { toplists = Array(list.prefix(8)) }
-        }
-        loadSquare()
-    }
-
     private func loadSquare() {
+        guard sourceName == "网易云音乐" else { return }
         isLoadingSquare = true
-        MusicSearchService.shared.fetchPlaylistSquare(cat: category) { list, _ in
+        squareError = nil
+        MusicSearchService.shared.fetchPlaylistSquare(cat: category, order: sort) { list, error in
             isLoadingSquare = false
             if let list, !list.isEmpty {
                 square = list
-            } else if category == "全部" {
+                squareError = nil
+            } else {
                 square = []
+                squareError = error ?? "这个标签没取到歌单"
             }
         }
     }
@@ -379,6 +416,252 @@ struct DiscoverView: View {
     }
 }
 
+/// 歌单排序选项
+struct SortOption: Identifiable {
+    let key: String
+    let label: String
+    var id: String { key }
+
+    static let all: [SortOption] = [
+        SortOption(key: "hot", label: "最热"),
+        SortOption(key: "new", label: "最新")
+    ]
+}
+
+/// 歌单横版卡片：左封面 + 右标题/作者/曲目数/播放量
+struct PlaylistRowCard: View {
+    let playlist: MusicSearchService.PlaylistSummary
+
+    var body: some View {
+        HStack(spacing: 14) {
+            RemoteCover(url: playlist.cover, size: 84, corner: 16)
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text(playlist.name)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                if !playlist.creator.isEmpty {
+                    Text(playlist.creator)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.42))
+                        .lineLimit(1)
+                }
+
+                HStack(spacing: 14) {
+                    if playlist.trackCount > 0 {
+                        metaItem("music.note", "\(playlist.trackCount)")
+                    }
+                    if playlist.playCount > 0 {
+                        metaItem("headphones", playCountText)
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.05),
+                    in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Color.white.opacity(0.06), lineWidth: 0.5)
+        )
+    }
+
+    private func metaItem(_ icon: String, _ text: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 9.5))
+            Text(text)
+                .font(.system(size: 11))
+        }
+        .foregroundStyle(Color.white.opacity(0.35))
+    }
+
+    private var playCountText: String {
+        if playlist.playCount >= 100_000_000 {
+            return String(format: "%.0f亿", Double(playlist.playCount) / 100_000_000)
+        }
+        if playlist.playCount >= 10_000 {
+            return String(format: "%.0f万", Double(playlist.playCount) / 10_000)
+        }
+        return "\(playlist.playCount)"
+    }
+}
+
+/// 标签选择弹层：默认 / 排行榜 + 热门标签 + 专区 + 主题
+struct TagPickerSheet: View {
+    @Binding var category: String
+    var onPick: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    private let hotTags = ["短视频", "经典", "情歌", "伤感", "怀旧", "古风", "网络", "轻音乐"]
+    private let zones = ["经典老歌", "网红", "DJ", "轻音乐", "国风", "影视", "铃声", "动漫",
+                         "新歌首发", "K歌", "小说", "佛乐", "儿童", "评书", "综艺", "古典", "Vlog音乐"]
+    private let themes = ["短视频", "经典", "情歌", "BGM"]
+
+    private let columns = [GridItem(.flexible(), spacing: 10),
+                           GridItem(.flexible(), spacing: 10),
+                           GridItem(.flexible(), spacing: 10),
+                           GridItem(.flexible(), spacing: 10)]
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.98).ignoresSafeArea()
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 22) {
+                    HStack {
+                        Text("标签选择")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 24))
+                                .foregroundStyle(Color.white.opacity(0.28))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    HStack(spacing: 10) {
+                        capsule("默认", value: "全部")
+                        capsule("排行榜", value: "排行榜")
+                    }
+
+                    group("热门标签", tags: hotTags)
+                    group("专区", tags: zones)
+                    group("主题", tags: themes)
+
+                    Color.clear.frame(height: 24)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 22)
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func capsule(_ title: String, value: String) -> some View {
+        let selected = category == value
+        return Button {
+            onPick(value)
+        } label: {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(selected ? .white : Color.white.opacity(0.7))
+                .padding(.horizontal, 18)
+                .padding(.vertical, 9)
+                .background {
+                    if selected {
+                        Capsule().fill(Color.white.opacity(0.18))
+                    } else {
+                        Capsule().fill(Color.white.opacity(0.08))
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func group(_ title: String, tags: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.5))
+
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(tags, id: \.self) { tag in
+                    let selected = category == tag
+                    Button {
+                        onPick(tag)
+                    } label: {
+                        Text(tag)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(selected ? Color.black : Color.white.opacity(0.8))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(Color.white.opacity(0.9))
+                                } else {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(Color.white.opacity(0.07))
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+/// 最近播放
+struct RecentPlaySheet: View {
+    @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.98).ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("最近播放")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 24))
+                            .foregroundStyle(Color.white.opacity(0.28))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+
+                if library.historySongs.isEmpty {
+                    Text("还没有播放记录")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.35))
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 50)
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 4) {
+                            ForEach(library.historySongs) { song in
+                                Button {
+                                    player.play(song, queue: library.historySongs)
+                                } label: {
+                                    SongRowView(song: song,
+                                                isCurrent: player.currentSong?.id == song.id,
+                                                isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 20)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.large])
+    }
+}
+
 /// 歌曲行
 struct SongRowView: View {
     let song: Song
@@ -397,10 +680,20 @@ struct SongRowView: View {
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(isCurrent ? Color.accentColor : .white)
                     .lineLimit(1)
-                Text(song.artist)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.white.opacity(0.42))
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(song.artist)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.42))
+                        .lineLimit(1)
+                    if song.localFile == nil {
+                        Text(song.source)
+                            .font(.system(size: 9))
+                            .foregroundStyle(Color.white.opacity(0.3))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.white.opacity(0.07), in: Capsule())
+                    }
+                }
             }
 
             Spacer(minLength: 8)
