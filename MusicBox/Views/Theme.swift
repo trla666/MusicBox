@@ -127,6 +127,76 @@ extension View {
     }
 }
 
+// MARK: - 封面缓存（列表滚动不再反复解码）
+
+/// 封面双缓存：内存 LRU + 磁盘 URLSession 缓存。
+/// 之前 CoverArt 每次 body 都 `Data(contentsOf:)` + `UIImage(data:)`，
+/// 一屏 30 行滚起来就是 30 次同步解码，掉帧都出在这。
+final class CoverCache {
+    static let shared = CoverCache()
+
+    private let memory = NSCache<NSString, UIImage>()
+    private let session: URLSession
+
+    private init() {
+        memory.countLimit = 320
+        memory.totalCostLimit = 80 * 1024 * 1024
+
+        let config = URLSessionConfiguration.default
+        config.urlCache = URLCache(memoryCapacity: 32 * 1024 * 1024,
+                                   diskCapacity: 256 * 1024 * 1024,
+                                   diskPath: "trla_cover")
+        config.requestCachePolicy = .returnCacheDataElseLoad
+        config.timeoutIntervalForRequest = 12
+        session = URLSession(configuration: config)
+    }
+
+    /// 本地封面文件（DownloadManager 落盘的）
+    func image(forFile file: String) -> UIImage? {
+        let key = "f:\(file)" as NSString
+        if let hit = memory.object(forKey: key) { return hit }
+
+        let url = AppPaths.coverDir.appendingPathComponent(file)
+        guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return nil }
+        memory.setObject(image, forKey: key, cost: cost(of: image))
+        return image
+    }
+
+    /// 已在内存里的远程封面（同步命中，用于首帧不留白）
+    func cached(_ address: String) -> UIImage? {
+        memory.object(forKey: "u:\(address)" as NSString)
+    }
+
+    /// 拉取远程封面，下完写进内存缓存
+    func load(_ address: String, completion: @escaping (UIImage?) -> Void) {
+        let key = "u:\(address)" as NSString
+        if let hit = memory.object(forKey: key) {
+            completion(hit)
+            return
+        }
+        guard let url = URL(string: address) else {
+            completion(nil)
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+
+        session.dataTask(with: request) { [weak self] data, _, _ in
+            guard let self, let data, let image = UIImage(data: data) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            self.memory.setObject(image, forKey: key, cost: self.cost(of: image))
+            DispatchQueue.main.async { completion(image) }
+        }.resume()
+    }
+
+    private func cost(of image: UIImage) -> Int {
+        Int(image.size.width * image.size.height * 4)
+    }
+}
+
 // MARK: - 封面（本地优先，其次远程，最后占位）
 
 struct CoverArt: View {
@@ -134,26 +204,21 @@ struct CoverArt: View {
     var size: CGFloat = 54
     var corner: CGFloat = 12
 
+    @State private var remote: UIImage?
+
     var body: some View {
         ZStack {
-            if let image = localImage {
+            if let image = localImage ?? remote {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-            } else if let address = song.coverURL, !address.isEmpty, let link = URL(string: address) {
-                AsyncImage(url: link, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
-                    if case .success(let image) = phase {
-                        image.resizable().scaledToFill()
-                    } else {
-                        placeholder
-                    }
-                }
             } else {
                 placeholder
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .task(id: song.coverURL) { loadRemote() }
     }
 
     private var placeholder: some View {
@@ -168,9 +233,20 @@ struct CoverArt: View {
 
     private var localImage: UIImage? {
         guard let file = song.coverFile else { return nil }
-        let url = AppPaths.coverDir.appendingPathComponent(file)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return UIImage(data: data)
+        return CoverCache.shared.image(forFile: file)
+    }
+
+    private func loadRemote() {
+        guard localImage == nil,
+              let address = song.coverURL, !address.isEmpty else { return }
+
+        if let hit = CoverCache.shared.cached(address) {
+            remote = hit
+            return
+        }
+        CoverCache.shared.load(address) { image in
+            if let image { remote = image }
+        }
     }
 }
 

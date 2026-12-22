@@ -94,6 +94,9 @@ struct NowPlayingView: View {
     @State private var mode: Mode = .cover
     @State private var showQueue = false
     @State private var showArtist = false
+    /// 用户手动翻歌词期间暂停自动跟随
+    @State private var userScrollHold = false
+    @State private var holdWork: DispatchWorkItem?
     /// 下滑收起时跟手的位移
     @State private var dragOffset: CGFloat = 0
 
@@ -359,16 +362,24 @@ struct NowPlayingView: View {
                 } else {
                     VStack(spacing: 22) {
                         ForEach(Array(lyricLines.enumerated()), id: \.element.id) { index, line in
-                            Text(line.text)
-                                .font(.system(size: index == currentLyricIndex ? 20 : 15.5,
-                                              weight: index == currentLyricIndex ? .bold : .regular))
-                                .foregroundStyle(index == currentLyricIndex
-                                                 ? Trla.ink
-                                                 : Color.white.opacity(0.32))
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: .infinity)
-                                .blur(radius: index == currentLyricIndex ? 0 : 0.4)
-                                .id(index)
+                            // 点歌词直接跳到那一句（LyricLine.time 是毫秒）
+                            Button {
+                                player.seek(to: line.time / 1000)
+                                if !player.isPlaying { player.resume() }
+                            } label: {
+                                Text(line.text)
+                                    .font(.system(size: index == currentLyricIndex ? 20 : 15.5,
+                                                  weight: index == currentLyricIndex ? .bold : .regular))
+                                    .foregroundStyle(index == currentLyricIndex
+                                                     ? Trla.ink
+                                                     : Color.white.opacity(0.32))
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity)
+                                    .blur(radius: index == currentLyricIndex ? 0 : 0.4)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .id(index)
                         }
                     }
                     .padding(.vertical, 150)
@@ -376,12 +387,23 @@ struct NowPlayingView: View {
                 }
             }
             .onChange(of: currentLyricIndex) { _, newValue in
+                // 用户正在手动翻歌词时先不抢，停手 2.5 秒后恢复跟随
+                guard !userScrollHold else { return }
                 if let value = newValue {
                     withAnimation(.easeInOut(duration: 0.34)) {
                         proxy.scrollTo(value, anchor: .center)
                     }
                 }
             }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 6).onChanged { _ in
+                    userScrollHold = true
+                    holdWork?.cancel()
+                    let work = DispatchWorkItem { userScrollHold = false }
+                    holdWork = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+                }
+            )
         }
         .frame(maxHeight: .infinity)
         .mask(

@@ -11,9 +11,10 @@ final class QQMusicService {
 
     func search(keyword: String,
                 limit: Int = 30,
+                page: Int = 1,
                 completion: @escaping ([Song]?, String?) -> Void) {
         guard let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=\(limit)&w=\(encoded)&format=json&aggr=1&cr=1") else {
+              let url = URL(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=\(max(page, 1))&n=\(limit)&w=\(encoded)&format=json&aggr=1&cr=1") else {
             completion(nil, "关键词无法编码")
             return
         }

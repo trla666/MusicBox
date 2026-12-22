@@ -13,9 +13,10 @@ final class KugouService {
 
     func search(keyword: String,
                 limit: Int = 30,
+                page: Int = 1,
                 completion: @escaping ([Song]?, String?) -> Void) {
         guard let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "http://msearchcdn.kugou.com/api/v3/search/song?keyword=\(encoded)&page=1&pagesize=\(limit)&showtype=1") else {
+              let url = URL(string: "http://msearchcdn.kugou.com/api/v3/search/song?keyword=\(encoded)&page=\(max(page, 1))&pagesize=\(limit)&showtype=1") else {
             completion(nil, "关键词无法编码")
             return
         }

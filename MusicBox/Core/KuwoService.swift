@@ -13,6 +13,7 @@ final class KuwoService {
     /// completion(歌曲列表, 错误说明)
     func search(keyword: String,
                 limit: Int = 30,
+                page: Int = 1,
                 completion: @escaping ([Song]?, String?) -> Void) {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -23,7 +24,7 @@ final class KuwoService {
             completion(nil, "关键词编码失败")
             return
         }
-        let urlString = "http://search.kuwo.cn/r.s?all=\(encoded)&ft=music&itemset=web_2013&client=kt&pn=0&rn=\(limit)&rformat=json&encoding=utf8"
+        let urlString = "http://search.kuwo.cn/r.s?all=\(encoded)&ft=music&itemset=web_2013&client=kt&pn=\(max(page - 1, 0))&rn=\(limit)&rformat=json&encoding=utf8"
         perform(urlString, referer: nil, timeout: 12) { data, error in
             guard let data, let raw = String(data: data, encoding: .utf8) else {
                 completion(nil, error ?? "酷我搜索无响应")

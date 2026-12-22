@@ -1,22 +1,20 @@
 import SwiftUI
+import UIKit
 
-/// 网络封面图（异步加载，带占位）
+/// 网络封面图（走 CoverCache：内存 + 磁盘双缓存）
 struct RemoteCover: View {
     let url: String
     var size: CGFloat
     var corner: CGFloat = 14
 
+    @State private var image: UIImage?
+
     var body: some View {
         Group {
-            if !url.isEmpty, let link = URL(string: url) {
-                AsyncImage(url: link) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                    default:
-                        placeholder
-                    }
-                }
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
             } else {
                 placeholder
             }
@@ -27,6 +25,18 @@ struct RemoteCover: View {
             RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .stroke(Color.white.opacity(0.06), lineWidth: 0.5)
         )
+        .task(id: url) { load() }
+    }
+
+    private func load() {
+        guard !url.isEmpty else { return }
+        if let hit = CoverCache.shared.cached(url) {
+            image = hit
+            return
+        }
+        CoverCache.shared.load(url) { loaded in
+            if let loaded { image = loaded }
+        }
     }
 
     private var placeholder: some View {

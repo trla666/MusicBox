@@ -92,9 +92,10 @@ final class MusicSearchService {
         search(keyword: keyword, limit: limit, platform: .netease, completion: completion)
     }
 
-    /// 按选定平台搜索
+    /// 按选定平台搜索；offset 用于「加载更多」，各家内部换算成页码
     func search(keyword: String,
                 limit: Int = 30,
+                offset: Int = 0,
                 platform: Platform,
                 completion: @escaping ([Song]?, String?) -> Void) {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -103,23 +104,25 @@ final class MusicSearchService {
             return
         }
 
+        let page = offset / max(limit, 1) + 1
+
         if platform == .kuwo {
-            KuwoService.shared.search(keyword: trimmed, limit: limit, completion: completion)
+            KuwoService.shared.search(keyword: trimmed, limit: limit, page: page, completion: completion)
             return
         }
 
         if platform == .qq {
-            QQMusicService.shared.search(keyword: trimmed, limit: limit, completion: completion)
+            QQMusicService.shared.search(keyword: trimmed, limit: limit, page: page, completion: completion)
             return
         }
 
         if platform == .kg {
-            KugouService.shared.search(keyword: trimmed, limit: limit, completion: completion)
+            KugouService.shared.search(keyword: trimmed, limit: limit, page: page, completion: completion)
             return
         }
 
         let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        attemptSearch(channels, index: 0, query: encoded, limit: limit, failures: [], completion: completion)
+        attemptSearch(channels, index: 0, query: encoded, limit: limit, offset: offset, failures: [], completion: completion)
     }
 
     /// 跨源换 ID：QQ 等外站搜到的歌，用它自己的接口取不到播放地址（未登录拿不到 vkey），
@@ -194,6 +197,7 @@ final class MusicSearchService {
                                index: Int,
                                query: String,
                                limit: Int,
+                               offset: Int = 0,
                                failures: [String],
                                completion: @escaping ([Song]?, String?) -> Void) {
         guard index < list.count else {
@@ -206,7 +210,7 @@ final class MusicSearchService {
         switch channel {
         case .netease:
             // cloudsearch 会直接带封面（picUrl），老 /api/search/get 的 picUrl 为空
-            path = "/api/cloudsearch/pc?s=\(query)&type=1&limit=\(limit)&offset=0"
+            path = "/api/cloudsearch/pc?s=\(query)&type=1&limit=\(limit)&offset=\(offset)"
         case .wow:
             path = "/search?keywords=\(query)&limit=\(limit)&type=1"
         }

@@ -460,6 +460,9 @@ struct SearchPageView: View {
     /// 最近搜索词（只存本机）
     @State private var searchHistory: [String] = UserDefaults.standard.stringArray(forKey: "trla.searchHistory") ?? []
     @State private var searchWork: DispatchWorkItem?
+    /// 还能不能翻下一页
+    @State private var hasMore = true
+    @State private var isLoadingMore = false
 
     private var trimmedKeyword: String {
         keyword.trimmingCharacters(in: .whitespaces)
@@ -492,6 +495,9 @@ struct SearchPageView: View {
                         if !onlineResults.isEmpty {
                             sectionTitle(platform.badge)
                             songList(onlineResults)
+                            if hasMore {
+                                loadMoreButton
+                            }
                         }
                         if !localResults.isEmpty {
                             sectionTitle("本地")
@@ -653,6 +659,31 @@ struct SearchPageView: View {
         .padding(.horizontal, 10)
     }
 
+    private var loadMoreButton: some View {
+        Button {
+            loadMore()
+        } label: {
+            HStack(spacing: 7) {
+                if isLoadingMore {
+                    ProgressView().scaleEffect(0.7).tint(.white)
+                    Text("正在取下一页…")
+                } else {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 13))
+                    Text("加载更多（已 \(onlineResults.count) 首）")
+                }
+            }
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(Trla.ink2)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 13)
+            .liquidGlass(radius: 18)
+            .padding(.horizontal, 18)
+        }
+        .buttonStyle(.plain)
+        .disabled(isLoadingMore)
+    }
+
     private var hint: some View {
         VStack(spacing: 18) {
             VStack(spacing: 10) {
@@ -727,16 +758,42 @@ struct SearchPageView: View {
         if record { recordHistory(trimmedKeyword) }
         isSearching = true
         searchError = nil
+        hasMore = true
         let target = platform
         MusicSearchService.shared.search(keyword: trimmedKeyword, platform: target) { songs, message in
             guard target == platform else { return }
             isSearching = false
             if let songs {
                 onlineResults = songs
+                hasMore = songs.count >= 20
             } else {
                 searchError = message ?? "搜索失败"
                 onlineResults = []
+                hasMore = false
             }
+        }
+    }
+
+    /// 加载下一页（各家接口按页取，这里换算成 offset）
+    private func loadMore() {
+        guard !isLoadingMore, hasMore, !trimmedKeyword.isEmpty else { return }
+        isLoadingMore = true
+        let target = platform
+        let start = onlineResults.count
+        MusicSearchService.shared.search(keyword: trimmedKeyword,
+                                        limit: 30,
+                                        offset: start,
+                                        platform: target) { songs, message in
+            guard target == platform else { return }
+            isLoadingMore = false
+            guard let songs, !songs.isEmpty else {
+                hasMore = false
+                if let message { searchError = message }
+                return
+            }
+            let existing = Set(onlineResults.map { $0.id })
+            onlineResults += songs.filter { !existing.contains($0.id) }
+            if songs.count < 20 { hasMore = false }
         }
     }
 
@@ -863,7 +920,7 @@ struct SettingsPageView: View {
                 }
 
                 group(title: "关于") {
-                    row(icon: "info.circle", title: "版本", detail: "0.12.0")
+                    row(icon: "info.circle", title: "版本", detail: "0.13.0")
                     row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
                 }
 
