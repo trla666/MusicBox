@@ -135,8 +135,7 @@ struct NowPlayingView: View {
 
                 Spacer(minLength: 10)
 
-                progressArea
-                controls
+                controlPanel
                 bottomBar
 
                 if let error = player.errorMessage {
@@ -627,6 +626,31 @@ struct NowPlayingView: View {
             return
         }
         finish(nil)
+    }
+
+    // MARK: 控制面板
+
+    /// 进度条 + 播放控制装进一块独立玻璃板（参考歌一刀/QQ 音乐那种"底仓"结构）
+    private var controlPanel: some View {
+        VStack(spacing: 2) {
+            progressArea
+            controls
+        }
+        .padding(.vertical, 14)
+        .background {
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .fill(Color.white.opacity(0.055))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.035)],
+                                           startPoint: .top, endPoint: .bottom),
+                            lineWidth: 0.8
+                        )
+                )
+                .shadow(color: .black.opacity(0.32), radius: 24, y: 12)
+        }
+        .padding(.horizontal, 14)
     }
 
     // MARK: 进度
