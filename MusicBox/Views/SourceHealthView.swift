@@ -68,6 +68,13 @@ final class SourceHealthChecker: ObservableObject {
         return lines.joined(separator: "\n")
     }
 
+    /// 上次检测距今超过 12 小时才算过期，避免每次进设置都发一轮请求
+    static var isStale: Bool {
+        let ts = UserDefaults.standard.double(forKey: "trla.health.ts")
+        guard ts > 0 else { return true }
+        return Date().timeIntervalSince1970 - ts > 12 * 3600
+    }
+
     static func stamp(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "MM-dd HH:mm"
@@ -83,6 +90,7 @@ final class SourceHealthChecker: ObservableObject {
             finishedAt = now
             UserDefaults.standard.set(Self.stamp(now), forKey: "trla.health.stamp")
             UserDefaults.standard.set(failCount, forKey: "trla.health.fail")
+            UserDefaults.standard.set(now.timeIntervalSince1970, forKey: "trla.health.ts")
             Diagnostics.log("音源检测", "完成：可用 \(okCount) / 失败 \(failCount)")
             return
         }
@@ -178,8 +186,8 @@ final class SourceHealthChecker: ObservableObject {
 }
 
 struct SourceHealthView: View {
+    @ObservedObject var checker: SourceHealthChecker
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var checker = SourceHealthChecker()
     @State private var copied = false
 
     var body: some View {

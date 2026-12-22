@@ -162,7 +162,7 @@ struct NowPlayingView: View {
 
                 if let error = player.errorMessage {
                     VStack(spacing: 10) {
-                        Text(error)
+                        Text(ErrText.human(error))
                             .font(.system(size: 11.5))
                             .foregroundStyle(Trla.accent.opacity(0.9))
                             .multilineTextAlignment(.center)

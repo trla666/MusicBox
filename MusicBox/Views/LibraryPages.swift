@@ -1189,7 +1189,7 @@ struct SearchPageView: View {
         } else if let error = player.errorMessage {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                Text(error).lineLimit(2)
+                Text(ErrText.human(error)).lineLimit(3)
             }
             .font(.system(size: 12))
             .foregroundStyle(Color.orange.opacity(0.85))
@@ -1197,7 +1197,7 @@ struct SearchPageView: View {
         } else if let searchError {
             HStack(spacing: 8) {
                 Image(systemName: "wifi.exclamationmark")
-                Text(searchError).lineLimit(2)
+                Text(ErrText.human(searchError)).lineLimit(3)
             }
             .font(.system(size: 12))
             .foregroundStyle(Color.orange.opacity(0.85))
@@ -1452,6 +1452,7 @@ struct SettingsPageView: View {
     @ObservedObject private var player = PlayerEngine.shared
     @State private var showScripts = false
     @State private var showHealth = false
+    @StateObject private var healthChecker = SourceHealthChecker()
     @State private var showSearchBase = false
     @State private var showDiagnostics = false
     @State private var searchBaseDraft = ""
@@ -1660,7 +1661,12 @@ struct SettingsPageView: View {
             SourceScriptsView()
         }
         .sheet(isPresented: $showHealth) {
-            SourceHealthView()
+            SourceHealthView(checker: healthChecker)
+        }
+        .task {
+            guard SourceHealthChecker.isStale, !healthChecker.isRunning else { return }
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            healthChecker.run()
         }
         .sheet(isPresented: $showChangelog) {
             NavigationStack { ChangelogView() }
@@ -1819,11 +1825,20 @@ struct SettingsPageView: View {
     }
 
     private var healthSummary: String {
-        guard let stamp = UserDefaults.standard.string(forKey: "trla.health.stamp") else {
-            return "逐项测搜索 / 取链 / 歌词"
+        if healthChecker.isRunning {
+            return "正在自动检测…"
         }
-        let fail = UserDefaults.standard.integer(forKey: "trla.health.fail")
-        return fail > 0 ? "上次 \(stamp) · \(fail) 项不通" : "上次 \(stamp) · 全部正常"
+        if let at = healthChecker.finishedAt {
+            let stamp = SourceHealthChecker.stamp(at)
+            return healthChecker.failCount > 0
+                ? "上次 \(stamp) · \(healthChecker.failCount) 项不通"
+                : "上次 \(stamp) · 全部正常"
+        }
+        if let stamp = UserDefaults.standard.string(forKey: "trla.health.stamp") {
+            let fail = UserDefaults.standard.integer(forKey: "trla.health.fail")
+            return fail > 0 ? "上次 \(stamp) · \(fail) 项不通" : "上次 \(stamp) · 全部正常"
+        }
+        return "每隔 12 小时自动测一遍"
     }
 
     private func row(icon: String, title: String, detail: String) -> some View {
