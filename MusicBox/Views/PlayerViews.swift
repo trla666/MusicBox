@@ -93,6 +93,8 @@ struct NowPlayingView: View {
     @AppStorage("trla.visualizerTheme") private var themeRaw = VisualizerTheme.cosmicOcean.rawValue
     @State private var mode: Mode = .cover
     @State private var showQueue = false
+    /// 下滑收起时跟手的位移
+    @State private var dragOffset: CGFloat = 0
 
     enum Mode { case cover, lyrics }
 
@@ -138,8 +140,40 @@ struct NowPlayingView: View {
                 }
             }
             .padding(.bottom, 12)
+            .offset(y: dragOffset)
         }
         .preferredColorScheme(.dark)
+        .gesture(
+            DragGesture(minimumDistance: 14)
+                .onChanged { value in
+                    // 竖直方向跟手，横向留给切歌，避免互相抢
+                    if abs(value.translation.height) > abs(value.translation.width) {
+                        dragOffset = max(0, value.translation.height)
+                    }
+                }
+                .onEnded { value in
+                    let dy = value.translation.height
+                    let dx = value.translation.width
+
+                    if abs(dy) > abs(dx) {
+                        if dy > 120 {
+                            dismiss()
+                        } else {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                dragOffset = 0
+                            }
+                        }
+                    } else {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            dragOffset = 0
+                        }
+                        // 左滑下一首，右滑上一首
+                        if abs(dx) > 95 {
+                            if dx < 0 { player.next() } else { player.previous() }
+                        }
+                    }
+                }
+        )
         .sheet(isPresented: $showQueue) {
             QueueSheet()
         }
@@ -504,53 +538,91 @@ struct QueueSheet: View {
     @EnvironmentObject private var player: PlayerEngine
     @Environment(\.dismiss) private var dismiss
 
+    @State private var editMode: EditMode = .inactive
+
     var body: some View {
         NavigationStack {
             ZStack {
                 Trla.backdrop
-                ScrollView {
-                    VStack(spacing: 2) {
-                        ForEach(Array(player.queue.enumerated()), id: \.offset) { index, song in
-                            Button {
-                                player.play(song, queue: player.queue)
-                            } label: {
-                                HStack(spacing: 11) {
-                                    CoverArt(song: song, size: 42, corner: 10)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(song.title)
-                                            .font(.system(size: 13.5, weight: .medium))
-                                            .foregroundStyle(song.id == player.currentSong?.id ? Trla.accent : Trla.ink)
-                                            .lineLimit(1)
-                                        Text(song.artist)
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(Trla.ink3)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                    if song.id == player.currentSong?.id {
-                                        Image(systemName: player.isPlaying ? "waveform" : "pause")
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(Trla.accent)
-                                    }
-                                }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
+
+                List {
+                    ForEach(player.queue) { song in
+                        row(song)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 10, bottom: 2, trailing: 10))
                     }
-                    .padding(.vertical, 8)
+                    .onMove { player.moveQueue(from: $0, to: $1) }
+                    .onDelete { player.removeQueue(atOffsets: $0) }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .environment(\.editMode, $editMode)
             }
             .navigationTitle("播放队列 \(player.queue.count) 首")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(editMode == .active ? "完成" : "排序") {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            editMode = editMode == .active ? .inactive : .active
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+                    Button("收起") { dismiss() }
                 }
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder
+    private func row(_ song: Song) -> some View {
+        let isCurrent = song.id == player.currentSong?.id
+
+        Button {
+            player.play(song, queue: player.queue)
+        } label: {
+            HStack(spacing: 11) {
+                CoverArt(song: song, size: 42, corner: 10)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(song.title)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(isCurrent ? Trla.accent : Trla.ink)
+                        .lineLimit(1)
+                    Text(song.artist)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Trla.ink3)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 6)
+
+                if isCurrent {
+                    Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Trla.accent)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .liquidGlass(radius: 16, tint: isCurrent ? Trla.accent : nil)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                player.playNext(song)
+            } label: {
+                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button(role: .destructive) {
+                player.removeFromQueue(song)
+            } label: {
+                Label("从队列移除", systemImage: "trash")
+            }
+        }
     }
 }

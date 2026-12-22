@@ -31,39 +31,99 @@ enum Trla {
     }
 }
 
-// MARK: - 玻璃卡片
+// MARK: - 液态玻璃
 
+/// 液态玻璃观感：多层折射 + 环形边缘高光 + 顶部厚度掠光 + 柔性投影。
+/// 不依赖 iOS 26 的 glassEffect（那需要 Xcode 26 SDK，云端 runner 不一定有），
+/// 纯 SwiftUI 绘制，任何系统都能编译，观感对齐 Liquid Glass。
 struct GlassPanel: ViewModifier {
     var radius: CGFloat = Trla.r24
     var stroke: Bool = true
+    var tint: Color? = nil
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
         content
             .background {
                 ZStack {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .fill(Trla.glass)
+                    // 1. 底材：模糊身后的内容
+                    shape.fill(.ultraThinMaterial)
+
+                    // 2. 折射体：上亮下暗，模拟玻璃厚度
+                    shape.fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.17), location: 0.00),
+                                .init(color: Color.white.opacity(0.055), location: 0.42),
+                                .init(color: Color.white.opacity(0.025), location: 1.00)
+                            ],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    )
+
+                    // 3. 主题染色
+                    if let tint {
+                        shape.fill(tint.opacity(0.13))
+                    }
+
+                    // 4. 左上镜面高光
+                    shape.fill(
+                        RadialGradient(
+                            colors: [Color.white.opacity(0.22), Color.white.opacity(0.0)],
+                            center: UnitPoint(x: 0.16, y: -0.05),
+                            startRadius: 0,
+                            endRadius: radius * 2.8
+                        )
+                    )
                 }
             }
             .overlay {
                 if stroke {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.03)],
-                                           startPoint: .top, endPoint: .bottom),
-                            lineWidth: 1
-                        )
+                    // 环形高光：四段不等亮，这是液态感最强的一笔
+                    shape.strokeBorder(
+                        AngularGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.42), location: 0.00),
+                                .init(color: Color.white.opacity(0.06), location: 0.16),
+                                .init(color: Color.white.opacity(0.18), location: 0.36),
+                                .init(color: Color.white.opacity(0.03), location: 0.60),
+                                .init(color: Color.white.opacity(0.28), location: 0.82),
+                                .init(color: Color.white.opacity(0.42), location: 1.00)
+                            ],
+                            center: .center
+                        ),
+                        lineWidth: 1
+                    )
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(alignment: .top) {
+                // 顶部厚度掠光
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0), Color.white.opacity(0.50), Color.white.opacity(0)],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                    )
+                    .frame(height: 1)
+                    .padding(.horizontal, radius * 0.9)
+                    .padding(.top, 0.5)
+                    .blendMode(.plusLighter)
+                    .allowsHitTesting(false)
+            }
+            .clipShape(shape)
+            .shadow(color: Color.black.opacity(0.40), radius: 18, x: 0, y: 10)
     }
 }
 
 extension View {
     func glassPanel(radius: CGFloat = Trla.r24, stroke: Bool = true) -> some View {
         modifier(GlassPanel(radius: radius, stroke: stroke))
+    }
+
+    func liquidGlass(radius: CGFloat = Trla.r24, tint: Color? = nil) -> some View {
+        modifier(GlassPanel(radius: radius, stroke: true, tint: tint))
     }
 }
 

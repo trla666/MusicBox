@@ -114,6 +114,74 @@ final class MusicSearchService {
         attemptSearch(channels, index: 0, query: encoded, limit: limit, failures: [], completion: completion)
     }
 
+    /// 跨源换 ID：QQ 等外站搜到的歌，用它自己的接口取不到播放地址（未登录拿不到 vkey），
+    /// 但我们有 100% 跑通的 wy 脚本链路。所以先按「歌名 + 主歌手」查一次网易云，
+    /// 拿到网易云 id 再交给 wy 脚本取链。
+    /// completion(网易云 id, 封面)
+    func findNeteaseID(title: String,
+                       artist: String,
+                       completion: @escaping (String?, String?) -> Void) {
+        let mainArtist = artist
+            .components(separatedBy: CharacterSet(charactersIn: "/&、,;"))
+            .first?
+            .trimmingCharacters(in: .whitespaces) ?? artist
+        let keyword = (mainArtist.isEmpty || mainArtist == "未知歌手") ? title : "\(title) \(mainArtist)"
+
+        guard let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+            completion(nil, nil)
+            return
+        }
+
+        Diagnostics.log("换ID", "查网易云：\(keyword)")
+
+        requestJSON(channel: .netease,
+                    path: "/api/cloudsearch/pc?s=\(encoded)&type=1&limit=8&offset=0",
+                    timeout: 8) { root, _ in
+            guard let songs = (root?["result"] as? [String: Any])?["songs"] as? [[String: Any]],
+                  !songs.isEmpty else {
+                Diagnostics.error("换ID", "网易云没有结果：\(keyword)")
+                completion(nil, nil)
+                return
+            }
+
+            let target = Self.matchKey(title)
+            var fallback: (String, String?)?
+
+            for item in songs {
+                guard let sid = (item["id"] as? NSNumber)?.stringValue else { continue }
+                let cover = (item["al"] as? [String: Any])?["picUrl"] as? String
+                let name = Self.matchKey((item["name"] as? String) ?? "")
+
+                if name == target {
+                    Diagnostics.ok("换ID", "精确命中 id=\(sid)")
+                    completion(sid, cover)
+                    return
+                }
+                if fallback == nil, !name.isEmpty, name.contains(target) || target.contains(name) {
+                    fallback = (sid, cover)
+                }
+            }
+
+            if let fallback {
+                Diagnostics.ok("换ID", "近似命中 id=\(fallback.0)")
+                completion(fallback.0, fallback.1)
+            } else {
+                Diagnostics.error("换ID", "没有同名歌曲：\(title)")
+                completion(nil, nil)
+            }
+        }
+    }
+
+    /// 比对歌名用：去空格、去括号与连字符，避免「稻香 (Live)」vs「稻香」判不中
+    private static func matchKey(_ text: String) -> String {
+        var s = text.lowercased()
+        s = s.replacingOccurrences(of: " ", with: "")
+        for mark in ["(", ")", "（", "）", "[", "]", "【", "】", "《", "》", "-", "_", "·"] {
+            s = s.replacingOccurrences(of: mark, with: "")
+        }
+        return s
+    }
+
     private func attemptSearch(_ list: [Channel],
                                index: Int,
                                query: String,

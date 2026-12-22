@@ -38,11 +38,11 @@ final class KuwoService {
             var songs: [Song] = []
             for item in items {
                 guard let rid = Self.ridString(item["MUSICRID"]),
-                      let title = item["SONGNAME"] else { continue }
-                let name = Self.clean(title)
-                let artist = Self.clean(item["ARTIST"] ?? "未知歌手")
-                let album = Self.clean(item["ALBUM"] ?? "")
-                let duration = Double(item["DURATION"] ?? "") ?? 0
+                      let rawTitle = item["SONGNAME"] as? String else { continue }
+                let name = Self.clean(rawTitle)
+                let artist = Self.clean((item["ARTIST"] as? String) ?? "未知歌手")
+                let album = Self.clean((item["ALBUM"] as? String) ?? "")
+                let duration = Double((item["DURATION"] as? String) ?? "") ?? 0
                 let cover = Self.coverURL(item)
 
                 songs.append(Song(id: "kw_\(rid)",
@@ -59,26 +59,45 @@ final class KuwoService {
         }
     }
 
-    /// 酷我返回的是单引号伪 JSON，而且歌名里会带撇号（PIMMIE'S DILEMMA），
-    /// 直接替换引号再解析必炸，所以按字段用正则抠出来。
-    private static func parseAbslist(_ raw: String) -> [[String: String]] {
+    /// 酷我返回单引号伪 JSON：{'ARTIST':'周杰伦','SONGNAME':'花海','MUSICRID':'MUSIC_474678847',...}
+    /// 注意键也被单引号包着，而且键按字母序乱排、值里可能带花括号，用正则切对象一定会漏。
+    /// 所以：先保护 \' ，再把双引号转义、单引号统一成双引号，整棵树交给 JSONSerialization。
+    /// 真实响应已在本地跑通（TOTAL/abslist 都正确），正则只作兜底。
+    private static func parseAbslist(_ raw: String) -> [[String: Any]] {
+        let placeholder = "\u{0001}"
+        var text = raw.replacingOccurrences(of: "\\'", with: placeholder)
+        text = text.replacingOccurrences(of: "\"", with: "\\\"")
+        text = text.replacingOccurrences(of: "'", with: "\"")
+        text = text.replacingOccurrences(of: placeholder, with: "'")
+
+        if let data = text.data(using: .utf8),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let list = root["abslist"] as? [[String: Any]],
+           !list.isEmpty {
+            return list
+        }
+
+        Diagnostics.error("酷我解析", "JSON 化失败，改用正则兜底")
+        return parseAbslistByRegex(raw)
+    }
+
+    /// 兜底：键/值都可能带单引号，两边都写成可选
+    private static func parseAbslistByRegex(_ raw: String) -> [[String: Any]] {
         let placeholder = "\u{0001}"
         let protected = raw.replacingOccurrences(of: "\\'", with: placeholder)
 
-        guard let objectRegex = try? NSRegularExpression(pattern: #"\{[^{}]*MUSICRID[^{}]*\}"#) else {
-            return []
-        }
-        guard let fieldRegex = try? NSRegularExpression(pattern: #"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*'([^']*)'"#) else {
+        guard let objectRegex = try? NSRegularExpression(pattern: #"\{[^{}]*MUSICRID[^{}]*\}"#),
+              let fieldRegex = try? NSRegularExpression(pattern: #"'?([A-Za-z_][A-Za-z0-9_]*)'?\s*:\s*'([^']*)'"#) else {
             return []
         }
 
-        var items: [[String: String]] = []
+        var items: [[String: Any]] = []
         let fullRange = NSRange(protected.startIndex..., in: protected)
         for match in objectRegex.matches(in: protected, range: fullRange) {
             guard let objectRange = Range(match.range, in: protected) else { continue }
             let text = String(protected[objectRange])
 
-            var dict: [String: String] = [:]
+            var dict: [String: Any] = [:]
             let textRange = NSRange(text.startIndex..., in: text)
             for field in fieldRegex.matches(in: text, range: textRange) {
                 guard let keyRange = Range(field.range(at: 1), in: text),
@@ -229,8 +248,9 @@ final class KuwoService {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func coverURL(_ item: [String: String]) -> String? {
-        let short = (item["web_albumpic_short"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func coverURL(_ item: [String: Any]) -> String? {
+        let short = ((item["web_albumpic_short"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         if !short.isEmpty {
             return "https://img4.kuwo.cn/star/albumcover/\(short)"
         }

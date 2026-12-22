@@ -172,7 +172,7 @@ struct LikedView: View {
                     .foregroundStyle(Color.white.opacity(0.2))
             }
             .padding(12)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .liquidGlass(radius: 18)
         }
         .buttonStyle(.plain)
     }
@@ -392,7 +392,7 @@ struct DownloadsView: View {
             .buttonStyle(.plain)
         }
         .padding(12)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .liquidGlass(radius: 18)
     }
 
     @ViewBuilder
@@ -457,6 +457,9 @@ struct SearchPageView: View {
     @State private var searchError: String?
     /// 当前选中的在线平台
     @State private var platform: MusicSearchService.Platform = .netease
+    /// 最近搜索词（只存本机）
+    @State private var searchHistory: [String] = UserDefaults.standard.stringArray(forKey: "trla.searchHistory") ?? []
+    @State private var searchWork: DispatchWorkItem?
 
     private var trimmedKeyword: String {
         keyword.trimmingCharacters(in: .whitespaces)
@@ -522,7 +525,10 @@ struct SearchPageView: View {
                 .autocorrectionDisabled()
                 .foregroundStyle(.white)
                 .submitLabel(.search)
-                .onSubmit { runSearch() }
+                .onSubmit { runSearch(record: true) }
+                .onChange(of: keyword) { _, value in
+                    scheduleSearch(value)
+                }
 
             if isSearching {
                 ProgressView()
@@ -540,9 +546,9 @@ struct SearchPageView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(Color.white.opacity(0.07), in: Capsule())
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .liquidGlass(radius: 24)
         .padding(.horizontal, 18)
         .padding(.top, 10)
     }
@@ -648,22 +654,77 @@ struct SearchPageView: View {
     }
 
     private var hint: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 34, weight: .light))
-                .foregroundStyle(Color.white.opacity(0.18))
-            Text("输入歌名或歌手，回车搜索\n同时会搜本地歌库")
-                .font(.system(size: 12))
-                .foregroundStyle(Color.white.opacity(0.35))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
+        VStack(spacing: 18) {
+            VStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(Color.white.opacity(0.18))
+                Text("输入歌名或歌手，回车搜索\n同时会搜本地歌库")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.35))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 40)
+            }
+            .padding(.top, 30)
+
+            if !searchHistory.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("最近搜索")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Trla.ink2)
+                        Spacer()
+                        Button("清空") {
+                            UserDefaults.standard.removeObject(forKey: "trla.searchHistory")
+                            searchHistory = []
+                        }
+                        .font(.system(size: 11))
+                        .foregroundStyle(Trla.ink3)
+                        .buttonStyle(.plain)
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(searchHistory, id: \.self) { word in
+                                Button {
+                                    keyword = word
+                                    runSearch()
+                                } label: {
+                                    Text(word)
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(.white.opacity(0.86))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 13)
+                                        .padding(.vertical, 8)
+                                        .liquidGlass(radius: 15)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .scrollClipDisabled()
+                }
+                .padding(.horizontal, 20)
+            }
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 60)
+        .padding(.top, 30)
     }
 
-    private func runSearch() {
+    private func recordHistory(_ word: String) {
+        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var list = searchHistory.filter { $0 != trimmed }
+        list.insert(trimmed, at: 0)
+        if list.count > 12 { list = Array(list.prefix(12)) }
+        searchHistory = list
+        UserDefaults.standard.set(list, forKey: "trla.searchHistory")
+    }
+
+    private func runSearch(record: Bool = false) {
         guard !trimmedKeyword.isEmpty else { return }
+        if record { recordHistory(trimmedKeyword) }
         isSearching = true
         searchError = nil
         let target = platform
@@ -678,6 +739,21 @@ struct SearchPageView: View {
             }
         }
     }
+
+    /// 边打边搜：停手 0.6 秒才真正发请求，避免每敲一个字打一次接口
+    private func scheduleSearch(_ text: String) {
+        searchWork?.cancel()
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else {
+            onlineResults = []
+            searchError = nil
+            return
+        }
+        guard trimmed.count >= 2 else { return }
+        let work = DispatchWorkItem { runSearch() }
+        searchWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
 }
 
 // MARK: - 设置
@@ -690,6 +766,7 @@ struct SettingsPageView: View {
     @State private var showSearchBase = false
     @State private var showDiagnostics = false
     @State private var searchBaseDraft = ""
+    @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -726,6 +803,18 @@ struct SettingsPageView: View {
                         Button("60 分钟") { player.startSleepTimer(minutes: 60) }
                     } label: {
                         row(icon: "moon.zzz", title: "睡眠定时", detail: sleepText)
+                    }
+
+                    Menu {
+                        ForEach(VisualizerTheme.allCases) { item in
+                            Button {
+                                visualizerTheme = item.rawValue
+                            } label: {
+                                Text(visualizerTheme == item.rawValue ? "✓ \(item.rawValue)" : item.rawValue)
+                            }
+                        }
+                    } label: {
+                        row(icon: "sparkles", title: "播放可视化", detail: visualizerTheme)
                     }
                 }
 
@@ -774,7 +863,7 @@ struct SettingsPageView: View {
                 }
 
                 group(title: "关于") {
-                    row(icon: "info.circle", title: "版本", detail: "0.9.2")
+                    row(icon: "info.circle", title: "版本", detail: "0.10.0")
                     row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
                 }
 
@@ -825,11 +914,11 @@ struct SettingsPageView: View {
     private func group<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.38))
-                .padding(.horizontal, 24)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.42))
+                .padding(.horizontal, 26)
             VStack(spacing: 0) { content() }
-                .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .liquidGlass(radius: 22)
                 .padding(.horizontal, 18)
         }
     }
@@ -838,7 +927,7 @@ struct SettingsPageView: View {
         HStack(spacing: 13) {
             Image(systemName: icon)
                 .font(.system(size: 15))
-                .foregroundStyle(Color.white.opacity(0.5))
+                .foregroundStyle(Trla.ink2)
                 .frame(width: 24)
             Text(title)
                 .font(.system(size: 15))
@@ -846,7 +935,7 @@ struct SettingsPageView: View {
             Spacer()
             Text(detail)
                 .font(.system(size: 12))
-                .foregroundStyle(Color.white.opacity(0.35))
+                .foregroundStyle(Trla.ink3)
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 15)

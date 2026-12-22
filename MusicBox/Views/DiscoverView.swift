@@ -18,6 +18,7 @@ struct DiscoverView: View {
     @State private var isLoadingSquare = false
     @State private var squareError: String?
     @State private var hasLoaded = false
+    @State private var newSongs: [Song] = []
 
     @State private var showTags = false
     @State private var showHistory = false
@@ -48,6 +49,7 @@ struct DiscoverView: View {
                 titleBar
                 filterBar
                 squareList
+                newSongsSection
                 localSection
                 Color.clear.frame(height: 8)
             }
@@ -57,6 +59,7 @@ struct DiscoverView: View {
             guard !hasLoaded else { return }
             hasLoaded = true
             loadSquare()
+            loadNewSongs()
         }
         .sheet(isPresented: $showImporter) {
             SystemFilePicker(types: [.audio], allowsMultiple: true) { urls in
@@ -269,6 +272,64 @@ struct DiscoverView: View {
             .background(Color.white.opacity(0.04),
                         in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .padding(.horizontal, 18)
+    }
+
+    // MARK: - 新歌速递
+
+    @ViewBuilder
+    private var newSongsSection: some View {
+        if !newSongs.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    sectionTitle("新歌速递")
+                    Spacer()
+                    Button {
+                        loadNewSongs()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Trla.ink3)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 20)
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(newSongs) { song in
+                            Button {
+                                player.play(song, queue: newSongs)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    CoverArt(song: song, size: 126, corner: 18)
+                                    Text(song.title)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundStyle(Trla.ink)
+                                        .lineLimit(1)
+                                    Text(song.artist)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Trla.ink3)
+                                        .lineLimit(1)
+                                }
+                                .frame(width: 126, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 2)
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
+    private func loadNewSongs() {
+        MusicSearchService.shared.fetchNewSongs(limit: 12) { songs, _ in
+            if let songs, !songs.isEmpty {
+                newSongs = songs
+            }
+        }
     }
 
     // MARK: - 我的音乐（本地）
@@ -492,12 +553,7 @@ struct PlaylistRowCard: View {
             Spacer(minLength: 0)
         }
         .padding(12)
-        .background(Color.white.opacity(0.05),
-                    in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(Color.white.opacity(0.06), lineWidth: 0.5)
-        )
+        .liquidGlass(radius: 22)
     }
 
     private func metaItem(_ icon: String, _ text: String) -> some View {
@@ -739,8 +795,21 @@ struct SongRowView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
-        .background(isCurrent ? Color.white.opacity(0.05) : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background {
+            if isCurrent {
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Trla.accent.opacity(0.22), Trla.accent.opacity(0.05)],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .strokeBorder(Trla.accent.opacity(0.28), lineWidth: 0.8)
+                    )
+            }
+        }
         .contextMenu {
             Button {
                 player.play(song)

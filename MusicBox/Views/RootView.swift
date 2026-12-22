@@ -85,6 +85,7 @@ struct RootView: View {
     private var tabBar: some View {
         HStack(spacing: 2) {
             ForEach(MainTab.allCases, id: \.rawValue) { item in
+                let selected = tab == item
                 Button {
                     withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
                         tab = item
@@ -93,17 +94,31 @@ struct RootView: View {
                     VStack(spacing: 3.5) {
                         Image(systemName: item.icon)
                             .font(.system(size: 17, weight: .semibold))
+                            .scaleEffect(selected ? 1.05 : 1.0)
                         Text(item.title)
                             .font(.system(size: 9.5, weight: .semibold))
                     }
-                    .foregroundStyle(tab == item ? Color.black : Trla.ink3)
+                    .foregroundStyle(selected ? Color.black.opacity(0.86) : Trla.ink3)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
                     .background {
-                        if tab == item {
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .fill(Color.white)
-                                .matchedGeometryEffect(id: "tabPill", in: tabNamespace)
+                        if selected {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color.white.opacity(0.97), Color.white.opacity(0.82)],
+                                            startPoint: .top, endPoint: .bottom
+                                        )
+                                    )
+                                // 选中态带一丝主题色，避免纯白的硬
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(Trla.accent.opacity(0.09))
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.85), lineWidth: 0.8)
+                            }
+                            .shadow(color: Color.black.opacity(0.30), radius: 9, x: 0, y: 4)
+                            .matchedGeometryEffect(id: "tabPill", in: tabNamespace)
                         }
                     }
                     .contentShape(Rectangle())
@@ -111,8 +126,8 @@ struct RootView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(5)
-        .glassPanel(radius: 22)
+        .padding(6)
+        .liquidGlass(radius: 26)
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
     }

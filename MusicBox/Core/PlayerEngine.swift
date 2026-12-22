@@ -3,6 +3,7 @@ import AVFoundation
 import MediaPlayer
 import Combine
 import UIKit
+import SwiftUI
 
 /// 播放内核：AVPlayer + 后台播放 + 锁屏信息 + 耳机/锁屏控制
 final class PlayerEngine: ObservableObject {
@@ -77,10 +78,30 @@ final class PlayerEngine: ObservableObject {
     private var timeObserver: Any?
     private var cancellables = Set<AnyCancellable>()
 
+    // MARK: 播放状态持久化（杀掉进程也能接着听）
+
+    private struct SavedState: Codable {
+        var queue: [Song]
+        var currentID: String?
+        var position: Double
+        var isShuffle: Bool
+        var repeatMode: String
+    }
+
+    private var saveWork: DispatchWorkItem?
+    private var progressTick = 0
+    private var pendingSeek: Double = 0
+    private var pendingSongID: String?
+
+    private var stateURL: URL {
+        AppPaths.documentsDir.appendingPathComponent("player-state.json")
+    }
+
     private init() {
         configureAudioSession()
         setupRemoteCommands()
         setupObservers()
+        restoreState()
     }
 
     // MARK: - 准备
@@ -102,6 +123,14 @@ final class PlayerEngine: ObservableObject {
                     self.duration = total
                 }
             }
+            // 每 20 秒把进度落一次盘，不跟着 0.25 秒的节奏写
+            self.progressTick += 1
+            // 每秒把播放进度同步给锁屏 / 控制中心，否则那边进度条是死的
+            if self.progressTick % 4 == 0 { self.syncElapsed() }
+            if self.progressTick >= 80 {
+                self.progressTick = 0
+                if self.isPlaying { self.saveStateNow() }
+            }
         }
 
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)
@@ -111,10 +140,22 @@ final class PlayerEngine: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // 切歌、队列变化都排一次延迟保存
+        $currentSong
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.scheduleSave() }
+            .store(in: &cancellables)
+
+        $queue
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.scheduleSave() }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.refreshNowPlaying()
+                self?.saveStateNow()
             }
             .store(in: &cancellables)
     }
@@ -164,6 +205,90 @@ final class PlayerEngine: ObservableObject {
             let target = e.positionTime
             Task { @MainActor in self.seek(to: target) }
             return .success
+        }
+    }
+
+    // MARK: - 队列编辑
+
+    func moveQueue(from source: IndexSet, to destination: Int) {
+        queue.move(fromOffsets: source, toOffset: destination)
+        scheduleSave()
+    }
+
+    func removeQueue(atOffsets offsets: IndexSet) {
+        for index in offsets.sorted(by: >) where index < queue.count {
+            if queue[index].id != currentSong?.id {
+                queue.remove(at: index)
+            }
+        }
+        scheduleSave()
+    }
+
+    /// 插到当前曲目后面，实现「下一首播放」
+    func playNext(_ song: Song) {
+        guard song.id != currentSong?.id,
+              let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
+        let item = queue.remove(at: index)
+        let anchor = queue.firstIndex(where: { $0.id == currentSong?.id }) ?? -1
+        queue.insert(item, at: min(anchor + 1, queue.count))
+        scheduleSave()
+    }
+
+    func removeFromQueue(_ song: Song) {
+        guard song.id != currentSong?.id else { return }
+        queue.removeAll { $0.id == song.id }
+        scheduleSave()
+    }
+
+    // MARK: - 播放状态恢复
+
+    /// 队列/当前曲变化后排一次延迟保存，避免连续切歌时反复写盘
+    private func scheduleSave() {
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.saveStateNow()
+        }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    private func saveStateNow() {
+        var trimmed = queue
+        for i in trimmed.indices {
+            // 在线歌的直链是带签名的，几小时后一定失效。
+            // 存下来只会让下次启动拿死链去播，所以只保留本地文件歌的地址。
+            if trimmed[i].localFile == nil { trimmed[i].remoteURL = nil }
+        }
+        let state = SavedState(queue: trimmed,
+                              currentID: currentSong?.id,
+                              position: currentTime,
+                              isShuffle: isShuffle,
+                              repeatMode: repeatMode.rawValue)
+        do {
+            let data = try JSONEncoder().encode(state)
+            try data.write(to: stateURL, options: .atomic)
+        } catch {
+            Diagnostics.error("播放", "保存播放状态失败 \(error.localizedDescription)")
+        }
+    }
+
+    /// 启动时把上次的队列和曲目摆回界面（不出声，等用户自己点播放）
+    private func restoreState() {
+        guard let data = try? Data(contentsOf: stateURL),
+              let state = try? JSONDecoder().decode(SavedState.self, from: data),
+              !state.queue.isEmpty else { return }
+
+        queue = state.queue
+        isShuffle = state.isShuffle
+        repeatMode = RepeatMode(rawValue: state.repeatMode) ?? .all
+
+        if let id = state.currentID,
+           let song = state.queue.first(where: { $0.id == id }) {
+            currentSong = song
+            currentTime = state.position
+            pendingSongID = id
+            pendingSeek = state.position
+            Diagnostics.log("启动", "恢复《\(song.title)》进度 \(Int(state.position)) 秒")
         }
     }
 
@@ -260,9 +385,37 @@ final class PlayerEngine: ObservableObject {
                 if ok {
                     done(url, nil)
                 } else {
-                    self.resolveStep3(song, sourceKey: sourceKey, done: done)
+                    self.resolveStep2_5(song, sourceKey: sourceKey, done: done)
                 }
             }
+        }
+    }
+
+    /// 第 2.5 级：跨源换 ID
+    /// tx / kg / mg 这些源，我们手里没有能直接用的取链接口（要登录或签名），
+    /// 但它们搜出来的歌九成在网易云也有；换成网易云 id 再交给 wy 脚本，
+    /// 就能复用那条已经 100% 跑通的链路。
+    private func resolveStep2_5(_ song: Song,
+                                sourceKey: String,
+                                done: @escaping (String?, String?) -> Void) {
+        guard sourceKey != "wy", sourceKey != "kw" else {
+            resolveStep3(song, sourceKey: sourceKey, done: done)
+            return
+        }
+
+        Diagnostics.log("第2.5级", "跨源换 ID：\(song.title) / \(song.artist) → 网易云")
+        MusicSearchService.shared.findNeteaseID(title: song.title, artist: song.artist) { [weak self] id, cover in
+            guard let self else { return }
+            guard let id, !id.isEmpty else {
+                Diagnostics.error("第2.5级", "换不到网易云 id，仍用原源再试一次")
+                self.resolveStep3(song, sourceKey: sourceKey, done: done)
+                return
+            }
+            var switched = song
+            switched.songmid = id
+            switched.sourceKey = "wy"
+            if (switched.coverURL ?? "").isEmpty { switched.coverURL = cover }
+            self.resolveStep3(switched, sourceKey: "wy", done: done)
         }
     }
 
@@ -330,6 +483,17 @@ final class PlayerEngine: ObservableObject {
         player.play()
         isPlaying = true
         errorMessage = nil
+
+        // 如果是刚恢复出来的那首，跳到上次听到的位置
+        if let pid = pendingSongID, pid == song.id, pendingSeek > 1 {
+            let resume = pendingSeek
+            player.seek(to: CMTime(seconds: resume, preferredTimescale: 600))
+            currentTime = resume
+            Diagnostics.log("播放", "续播到 \(Int(resume)) 秒")
+            pendingSeek = 0
+            pendingSongID = nil
+        }
+
         LibraryStore.shared.recordPlay(song)
         refreshNowPlaying()
     }
@@ -477,5 +641,14 @@ final class PlayerEngine: ObservableObject {
         let url = LibraryStore.shared.coverDir.appendingPathComponent(file)
         guard let data = try? Data(contentsOf: url) else { return nil }
         return UIImage(data: data)
+    }
+
+    /// 只同步时间戳，不重建整份 nowPlayingInfo（重建会闪封面）
+    private func syncElapsed() {
+        guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
+        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 }
