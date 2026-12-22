@@ -281,7 +281,7 @@ struct OnlinePlaylistView: View {
     }
 
     private var songList: some View {
-        VStack(spacing: 2) {
+        LazyVStack(spacing: 2) {
             ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                 Button {
                     player.play(song, queue: songs)

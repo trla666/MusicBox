@@ -598,7 +598,7 @@ struct DiscoverView: View {
                     }
                 }
 
-                VStack(spacing: 4) {
+                LazyVStack(spacing: 4) {
                     ForEach(library.songs) { song in
                         Button {
                             playSong(song)
@@ -935,7 +935,7 @@ struct RecentPlaySheet: View {
                         .padding(.top, 50)
                 } else {
                     ScrollView(showsIndicators: false) {
-                        VStack(spacing: 4) {
+                        LazyVStack(spacing: 4) {
                             ForEach(library.historySongs) { song in
                                 Button {
                                     player.play(song, queue: library.historySongs)

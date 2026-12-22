@@ -98,7 +98,7 @@ struct LikedView: View {
                 if library.likedSongs.isEmpty {
                     emptyState
                 } else {
-                    VStack(spacing: 4) {
+                    LazyVStack(spacing: 4) {
                         ForEach(library.likedSongs) { song in
                             Button {
                                 player.play(song, queue: library.likedSongs)
@@ -293,7 +293,7 @@ struct PlaylistDetailView: View {
     var body: some View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 4) {
+                LazyVStack(spacing: 4) {
                     ForEach(songs) { song in
                         Button {
                             player.play(song, queue: songs)
@@ -347,7 +347,7 @@ struct DownloadsView: View {
                 header
 
                 if !downloads.items.isEmpty {
-                    VStack(spacing: 10) {
+                    LazyVStack(spacing: 10) {
                         ForEach(downloads.items) { item in
                             taskRow(item)
                         }
@@ -358,7 +358,7 @@ struct DownloadsView: View {
                 if library.downloadedSongs.isEmpty && downloads.items.isEmpty {
                     emptyState
                 } else if !library.downloadedSongs.isEmpty {
-                    VStack(spacing: 4) {
+                    LazyVStack(spacing: 4) {
                         ForEach(library.downloadedSongs) { song in
                             Button {
                                 player.play(song, queue: library.downloadedSongs)
@@ -742,7 +742,7 @@ struct SearchPageView: View {
     }
 
     private func songList(_ songs: [Song]) -> some View {
-        VStack(spacing: 4) {
+        LazyVStack(spacing: 4) {
             ForEach(songs) { song in
                 Button {
                     player.play(song, queue: mergedQueue)
