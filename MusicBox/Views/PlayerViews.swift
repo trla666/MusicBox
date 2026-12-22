@@ -434,7 +434,15 @@ struct NowPlayingView: View {
                     .buttonStyle(.plain)
                 }
 
-                if player.isResolving {
+                if let radio = player.radioMessage {
+                    HStack(spacing: 6) {
+                        ProgressView().scaleEffect(0.6).tint(.white)
+                        Text(radio)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Trla.ink3)
+                    }
+                    .padding(.top, 2)
+                } else if player.isResolving {
                     HStack(spacing: 6) {
                         ProgressView().scaleEffect(0.6).tint(.white)
                         Text("正在向音源要播放地址…")

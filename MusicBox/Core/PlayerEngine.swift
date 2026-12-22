@@ -25,6 +25,13 @@ final class PlayerEngine: ObservableObject {
 
     /// 睡眠定时剩余秒数（0 = 未启用）
     @Published private(set) var sleepRemaining: Int = 0
+    /// 队列最后一首放完，自动按当前歌手再拉一批接着放（"漫游"）
+    @Published var autoRadio: Bool = (UserDefaults.standard.object(forKey: "trla.autoRadio") as? Bool) ?? true {
+        didSet { UserDefaults.standard.set(autoRadio, forKey: "trla.autoRadio") }
+    }
+    @Published private(set) var isRadioLoading = false
+    @Published private(set) var radioMessage: String?
+
     /// 这次播放最终是哪个音源给的地址，播出来后显示在歌名下面
     @Published private(set) var resolvedVia: String?
 
@@ -707,8 +714,46 @@ final class PlayerEngine: ObservableObject {
             play(queue[nextIndex])
         } else if repeatMode == .all {
             play(queue[0])
+        } else if autoRadio && !isRadioLoading {
+            continueRadio()
         } else {
             pause()
+        }
+    }
+
+    /// 队列放完了：拿当前这首的歌手去搜一批，接在队尾接着放
+    /// 网易云「私人漫游」、QQ「电台」都是这个思路，用户不用自己找歌
+    private func continueRadio() {
+        guard let seed = currentSong else { pause(); return }
+        let keyword = seed.artist.isEmpty ? seed.title : seed.artist
+        guard !keyword.isEmpty else { pause(); return }
+
+        isRadioLoading = true
+        radioMessage = "正在接着为你找歌…"
+        Diagnostics.log("漫游", "队尾续歌，种子=\(keyword)")
+
+        MusicSearchService.shared.search(keyword: keyword,
+                                         limit: 24,
+                                         offset: 0,
+                                         platform: .netease) { [weak self] results, error in
+            guard let self else { return }
+            self.isRadioLoading = false
+            self.radioMessage = nil
+
+            let existing = Set(self.queue.map { $0.id })
+            let picks = Array((results ?? [])
+                .filter { !existing.contains($0.id) && $0.title != seed.title }
+                .prefix(8))
+
+            guard !picks.isEmpty else {
+                Diagnostics.error("漫游", "没搜到新歌（\(error ?? "空结果")）")
+                self.pause()
+                return
+            }
+
+            self.queue.append(contentsOf: picks)
+            Diagnostics.ok("漫游", "续了 \(picks.count) 首")
+            self.play(picks[0])
         }
     }
 

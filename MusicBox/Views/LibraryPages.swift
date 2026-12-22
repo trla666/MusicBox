@@ -1138,6 +1138,13 @@ struct SettingsPageView: View {
                         row(icon: "waveform", title: "音质偏好", detail: qualityName(player.preferredQuality))
                     }
 
+                    Toggle(isOn: $player.autoRadio) {
+                        row(icon: "infinity",
+                            title: "队列放完自动续歌",
+                            detail: player.autoRadio ? "按当前歌手接着推" : "放完就停")
+                    }
+                    .tint(Trla.accent)
+
                     Menu {
                         Button("关闭") { player.startSleepTimer(minutes: 0) }
                         Button("15 分钟") { player.startSleepTimer(minutes: 15) }
