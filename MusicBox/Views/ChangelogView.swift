@@ -13,6 +13,9 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.52.0", date: "2026-12-22", items: [
+            "列表里长按任何一首歌都能「看评论」，不用先进歌曲信息"
+        ]),
         Entry(version: "0.51.0", date: "2026-12-22", items: [
             "新增「看评论」：网易云曲库的歌能看热评和最新评论，点歌曲信息面板进去",
             "非网易云的歌直说「评论只支持网易云曲库」，不假装能查"

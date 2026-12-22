@@ -1015,6 +1015,7 @@ struct SongRowView: View {
     @EnvironmentObject private var player: PlayerEngine
     @State private var showAddToPlaylist = false
     @State private var showInfo = false
+    @State private var showComments = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -1123,6 +1124,11 @@ struct SongRowView: View {
 
             Divider()
             Button {
+                showComments = true
+            } label: {
+                Label("看评论", systemImage: "bubble.left.and.bubble.right")
+            }
+            Button {
                 showInfo = true
             } label: {
                 Label("歌曲信息 / 复制诊断", systemImage: "info.circle")
@@ -1136,6 +1142,9 @@ struct SongRowView: View {
             SongInfoSheet(song: song)
                 .environmentObject(library)
                 .environmentObject(player)
+        }
+        .sheet(isPresented: $showComments) {
+            CommentSheet(song: song)
         }
     }
 
