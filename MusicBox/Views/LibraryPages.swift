@@ -70,6 +70,18 @@ struct LikedView: View {
                     if !library.likedSongs.isEmpty {
                         let pending = library.likedSongs.filter { $0.localFile == nil }.count
                         Button {
+                            guard let first = library.likedSongs.randomElement() else { return }
+                            player.isShuffle = true
+                            player.play(first, queue: library.likedSongs)
+                        } label: {
+                            Image(systemName: "shuffle")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Trla.ink2)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 12)
+
+                        Button {
                             downloadAllLiked()
                         } label: {
                             Label(pending > 0 ? "全部下载（\(pending)）" : "已全部下载",
@@ -945,6 +957,7 @@ struct SettingsPageView: View {
     @State private var backupURL: URL?
     @State private var showBackupPicker = false
     @State private var dataMessage: String?
+    @State private var showChangelog = false
     @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
 
     var body: some View {
@@ -1090,6 +1103,14 @@ struct SettingsPageView: View {
                 }
 
                 group(title: "关于") {
+                    Button {
+                        showChangelog = true
+                    } label: {
+                        row(icon: "clock.arrow.circlepath",
+                            title: "更新记录",
+                            detail: "这一版改了什么")
+                    }
+                    .buttonStyle(.plain)
                     row(icon: "info.circle", title: "版本", detail: appVersion)
                     row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
                 }
@@ -1102,6 +1123,9 @@ struct SettingsPageView: View {
         }
         .sheet(isPresented: $showScripts) {
             SourceScriptsView()
+        }
+        .sheet(isPresented: $showChangelog) {
+            NavigationStack { ChangelogView() }
         }
         .sheet(isPresented: Binding(get: { backupURL != nil },
                                     set: { if !$0 { backupURL = nil } })) {
