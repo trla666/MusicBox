@@ -189,6 +189,16 @@ final class JSSandbox {
         } else {
             callback.call(withArguments: [NSNull(), responseJSON ?? "{}"])
         }
+        pumpMicrotasks()
+    }
+
+    /// 进 JS 空跑一次，把 Promise 的 microtask 队列推完。
+    /// JSC 只在 JSLock 释放时排空 microtask，原生回调进来后不泵一下，then 永远不会执行。
+    private func pumpMicrotasks() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.context.evaluateScript("void 0")
+        }
     }
 
     // MARK: - 调用 musicUrl
@@ -224,8 +234,8 @@ final class JSSandbox {
             return
         }
 
-        let onFulfilled: @convention(block) (JSValue) -> Void = { value in
-            let url = value.toString() ?? ""
+        let onFulfilled: @convention(block) (String) -> Void = { value in
+            let url = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if url.isEmpty {
                 completion(nil, "脚本返回空地址")
             } else {
@@ -233,12 +243,8 @@ final class JSSandbox {
             }
         }
 
-        let onRejected: @convention(block) (JSValue) -> Void = { error in
-            var message = error.toString() ?? "未知错误"
-            if let detail = error.objectForKeyedSubscript("message")?.toString(), !detail.isEmpty {
-                message = detail
-            }
-            completion(nil, message)
+        let onRejected: @convention(block) (String) -> Void = { message in
+            completion(nil, message.isEmpty ? "脚本执行失败" : message)
         }
 
         guard let fulfilled = JSValue(object: onFulfilled, in: context),
@@ -247,8 +253,15 @@ final class JSSandbox {
             return
         }
 
-        let thenFn = promise.objectForKeyedSubscript("then")
-        _ = thenFn?.call(withArguments: [fulfilled, rejected])
+        // 交给 JS 侧的 __takeResult__ 做 Promise 规范化，
+        // 直接调 promise.then 在非真 Promise 上会抛 |this| is not a Promise
+        guard let takeResult = context.objectForKeyedSubscript("__takeResult__"),
+              !takeResult.isUndefined else {
+            completion(nil, "沙盒缺少结果入口")
+            return
+        }
+        _ = takeResult.call(withArguments: [promise, fulfilled, rejected])
+        pumpMicrotasks()
     }
 
     // MARK: - 引导脚本
@@ -380,6 +393,63 @@ final class JSSandbox {
         return out;
       }
 
+      // 真正的请求实现：纯回调式
+      globalThis.__doRequest__ = function(url, options, callback) {
+        var method = 'GET', headers = {}, bodyText = null, timeoutMs = 12000;
+        try {
+          if (options && typeof options === 'object') {
+            method = String(options.method || 'GET').toUpperCase();
+            headers = options.headers || {};
+            timeoutMs = Number(options.timeout) || 12000;
+            if (typeof options.body === 'string') {
+              bodyText = options.body;
+            } else if (options.body && typeof options.body === 'object') {
+              bodyText = JSON.stringify(options.body);
+              if (!headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = 'application/json';
+            } else if (options.form && typeof options.form === 'object') {
+              var parts = [];
+              for (var k in options.form) {
+                if (!Object.prototype.hasOwnProperty.call(options.form, k)) continue;
+                var v = options.form[k];
+                parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(typeof v === 'object' ? JSON.stringify(v) : String(v)));
+              }
+              bodyText = parts.join('&');
+              if (!headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+            }
+          }
+        } catch (e) { }
+
+        __nativeRequest__(String(url), JSON.stringify({
+          method: method,
+          headers: headers,
+          body: bodyText,
+          timeout: timeoutMs,
+          follow_max: Number(options && options.follow_max) || 5
+        }), function(errMsg, resJson) {
+          if (errMsg) {
+            callback(new Error(String(errMsg)), null, null);
+            return;
+          }
+          var raw = null;
+          try { raw = JSON.parse(resJson || '{}'); } catch (e) { raw = {}; }
+          var bodyTextOut = String(raw.body || '');
+          var parsed = bodyTextOut;
+          var head = bodyTextOut.replace(/^\s+/, '').charAt(0);
+          if (head === '{' || head === '[') {
+            try { parsed = JSON.parse(bodyTextOut); } catch (e) { parsed = bodyTextOut; }
+          }
+          var resp = {
+            statusCode: raw.statusCode || 0,
+            headers: raw.headers || {},
+            url: raw.url || String(url),
+            raw: bodyTextOut,
+            body: parsed,
+            bytes: null
+          };
+          callback(null, resp, parsed);
+        });
+      };
+
       globalThis.lx = {
         EVENT_NAMES: eventNames,
         env: 'mobile',
@@ -405,60 +475,17 @@ final class JSSandbox {
             }
           }
         },
+        // 双模式：传了 callback 就走回调；没传就返回 Promise
+        // 新脚本（墨澜 / 豆包聚合）都是按 Promise 用的，只给回调会抛 |this| is not a Promise
         request: function(url, options, callback) {
-          var method = 'GET', headers = {}, bodyText = null, timeoutMs = 12000;
-          try {
-            if (options && typeof options === 'object') {
-              method = String(options.method || 'GET').toUpperCase();
-              headers = options.headers || {};
-              timeoutMs = Number(options.timeout) || 12000;
-              if (typeof options.body === 'string') {
-                bodyText = options.body;
-              } else if (options.body && typeof options.body === 'object') {
-                bodyText = JSON.stringify(options.body);
-                if (!headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = 'application/json';
-              } else if (options.form && typeof options.form === 'object') {
-                var parts = [];
-                for (var k in options.form) {
-                  if (!Object.prototype.hasOwnProperty.call(options.form, k)) continue;
-                  var v = options.form[k];
-                  parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(typeof v === 'object' ? JSON.stringify(v) : String(v)));
-                }
-                bodyText = parts.join('&');
-                if (!headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = 'application/x-www-form-urlencoded';
-              }
-            }
-          } catch (e) { }
-
-          __nativeRequest__(String(url), JSON.stringify({
-            method: method,
-            headers: headers,
-            body: bodyText,
-            timeout: timeoutMs,
-            follow_max: Number(options && options.follow_max) || 5
-          }), function(errMsg, resJson) {
-            if (errMsg) {
-              callback(new Error(String(errMsg)), null, null);
-              return;
-            }
-            var raw = null;
-            try { raw = JSON.parse(resJson || '{}'); } catch (e) { raw = {}; }
-            var bodyTextOut = String(raw.body || '');
-            var parsed = bodyTextOut;
-            var head = bodyTextOut.replace(/^\s+/, '').charAt(0);
-            if (head === '{' || head === '[') {
-              try { parsed = JSON.parse(bodyTextOut); } catch (e) { parsed = bodyTextOut; }
-            }
-            var resp = {
-              statusCode: raw.statusCode || 0,
-              headers: raw.headers || {},
-              url: raw.url || String(url),
-              raw: bodyTextOut,
-              body: parsed,
-              bytes: null
-            };
-            callback(null, resp, parsed);
-          });
+          if (typeof callback !== 'function') {
+            return new Promise(function(resolve, reject) {
+              globalThis.__doRequest__(url, options, function(err, resp) {
+                if (err) { reject(err); } else { resolve(resp); }
+              });
+            });
+          }
+          globalThis.__doRequest__(url, options, callback);
         },
         on: function(name, handler) {
           if (name === eventNames.request) {
@@ -470,6 +497,22 @@ final class JSSandbox {
           var json = '{}';
           try { json = JSON.stringify(data || {}); } catch (e) { }
           __nativeSend__(String(name), json);
+        }
+      };
+
+      // 统一取结果：无论脚本返回真 Promise、自定义 thenable 还是字符串，都规范成回调
+      globalThis.__takeResult__ = function(promise, onOk, onErr) {
+        var fail = function(err) {
+          var msg = String((err && (err.message || err)) || '脚本执行失败');
+          try { onErr(msg); } catch (e) { }
+        };
+        try {
+          Promise.resolve(promise).then(function(v) {
+            var text = (v === null || v === undefined) ? '' : String(v);
+            try { onOk(text); } catch (e) { }
+          }, fail);
+        } catch (e) {
+          fail(e);
         }
       };
 
@@ -487,13 +530,28 @@ final class JSSandbox {
           try {
             result = globalThis.__requestHandler__(payload);
           } catch (e) {
-            reject(e);
+            reject(new Error(String((e && e.message) || e)));
             return;
           }
+
           if (result && typeof result.then === 'function') {
-            result.then(resolve, reject);
+            // 用 Promise.resolve 规范化：脚本可能返回自定义 thenable，
+            // 直接调 .then 会触发 JSC 的 |this| is not a Promise
+            try {
+              Promise.resolve(result).then(resolve, function(err) {
+                reject(new Error(String((err && (err.message || err)) || '脚本执行失败')));
+              });
+            } catch (e) {
+              try {
+                result.then(resolve, reject);
+              } catch (e2) {
+                reject(new Error(String((e2 && e2.message) || e2)));
+              }
+            }
           } else if (typeof result === 'string' && result.length > 0) {
             resolve(result);
+          } else if (result && typeof result === 'object' && typeof result.url === 'string' && result.url.length > 0) {
+            resolve(result.url);
           } else {
             reject(new Error('脚本没有返回可用地址'));
           }

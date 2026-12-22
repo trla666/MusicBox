@@ -300,8 +300,8 @@ final class SourceEngine: ObservableObject {
             settled = true
             completion(url, message)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
-            once(nil, "音源解析超时，换个源试试")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 14) {
+            once(nil, "音源脚本没在 14 秒内返回结果")
         }
         runAttempts(unique, index: 0, musicInfo: musicInfo, errors: [], completion: once)
     }

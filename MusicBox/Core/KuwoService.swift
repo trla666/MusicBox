@@ -29,22 +29,20 @@ final class KuwoService {
                 completion(nil, error ?? "酷我搜索无响应")
                 return
             }
-            let jsonText = raw.replacingOccurrences(of: "'", with: "\"")
-            guard let jsonData = jsonText.data(using: .utf8),
-                  let root = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
-                  let list = root["abslist"] as? [[String: Any]] else {
+            let items = Self.parseAbslist(raw)
+            guard !items.isEmpty else {
                 completion(nil, "酷我搜索返回无法解析")
                 return
             }
 
             var songs: [Song] = []
-            for item in list {
+            for item in items {
                 guard let rid = Self.ridString(item["MUSICRID"]),
-                      let title = item["SONGNAME"] as? String else { continue }
+                      let title = item["SONGNAME"] else { continue }
                 let name = Self.clean(title)
-                let artist = Self.clean(item["ARTIST"] as? String ?? "未知歌手")
-                let album = Self.clean(item["ALBUM"] as? String ?? "")
-                let duration = Double(item["DURATION"] as? String ?? "") ?? 0
+                let artist = Self.clean(item["ARTIST"] ?? "未知歌手")
+                let album = Self.clean(item["ALBUM"] ?? "")
+                let duration = Double(item["DURATION"] ?? "") ?? 0
                 let cover = Self.coverURL(item)
 
                 songs.append(Song(id: "kw_\(rid)",
@@ -59,6 +57,39 @@ final class KuwoService {
             }
             completion(songs, songs.isEmpty ? "酷我没有搜到结果" : nil)
         }
+    }
+
+    /// 酷我返回的是单引号伪 JSON，而且歌名里会带撇号（PIMMIE'S DILEMMA），
+    /// 直接替换引号再解析必炸，所以按字段用正则抠出来。
+    private static func parseAbslist(_ raw: String) -> [[String: String]] {
+        let placeholder = "\u{0001}"
+        let protected = raw.replacingOccurrences(of: "\\'", with: placeholder)
+
+        guard let objectRegex = try? NSRegularExpression(pattern: #"\{[^{}]*MUSICRID[^{}]*\}"#) else {
+            return []
+        }
+        guard let fieldRegex = try? NSRegularExpression(pattern: #"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*'([^']*)'"#) else {
+            return []
+        }
+
+        var items: [[String: String]] = []
+        let fullRange = NSRange(protected.startIndex..., in: protected)
+        for match in objectRegex.matches(in: protected, range: fullRange) {
+            guard let objectRange = Range(match.range, in: protected) else { continue }
+            let text = String(protected[objectRange])
+
+            var dict: [String: String] = [:]
+            let textRange = NSRange(text.startIndex..., in: text)
+            for field in fieldRegex.matches(in: text, range: textRange) {
+                guard let keyRange = Range(field.range(at: 1), in: text),
+                      let valueRange = Range(field.range(at: 2), in: text) else { continue }
+                let key = String(text[keyRange])
+                let value = String(text[valueRange]).replacingOccurrences(of: placeholder, with: "'")
+                dict[key] = value
+            }
+            if dict["MUSICRID"] != nil { items.append(dict) }
+        }
+        return items
     }
 
     // MARK: - 播放地址
@@ -198,9 +229,9 @@ final class KuwoService {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func coverURL(_ item: [String: Any]) -> String? {
-        let short = (item["web_albumpic_short"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let short, !short.isEmpty {
+    private static func coverURL(_ item: [String: String]) -> String? {
+        let short = (item["web_albumpic_short"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !short.isEmpty {
             return "https://img4.kuwo.cn/star/albumcover/\(short)"
         }
         return nil
