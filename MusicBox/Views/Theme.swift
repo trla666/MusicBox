@@ -1,0 +1,311 @@
+import SwiftUI
+import UIKit
+
+// MARK: - 设计令牌
+
+enum Trla {
+
+    // 底色：比纯黑稍暖一点，接近 Waca 的深色底
+    static let bg0 = Color(red: 0.043, green: 0.043, blue: 0.055)
+    static let bg1 = Color(red: 0.075, green: 0.072, blue: 0.092)
+
+    static let ink = Color.white
+    static let ink2 = Color.white.opacity(0.62)
+    static let ink3 = Color.white.opacity(0.34)
+    static let ink4 = Color.white.opacity(0.16)
+
+    static let glass = Color.white.opacity(0.055)
+    static let glassStrong = Color.white.opacity(0.10)
+    static let hairline = Color.white.opacity(0.07)
+
+    static let accent = Color(red: 1.0, green: 0.42, blue: 0.52)
+    static let accent2 = Color(red: 0.52, green: 0.62, blue: 1.0)
+
+    static let r18: CGFloat = 18
+    static let r24: CGFloat = 24
+
+    static var backdrop: some View {
+        LinearGradient(colors: [bg1, bg0, Color.black.opacity(0.98)],
+                       startPoint: .top, endPoint: .bottom)
+            .ignoresSafeArea()
+    }
+}
+
+// MARK: - 玻璃卡片
+
+struct GlassPanel: ViewModifier {
+    var radius: CGFloat = Trla.r24
+    var stroke: Bool = true
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(Trla.glass)
+                }
+            }
+            .overlay {
+                if stroke {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.03)],
+                                           startPoint: .top, endPoint: .bottom),
+                            lineWidth: 1
+                        )
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}
+
+extension View {
+    func glassPanel(radius: CGFloat = Trla.r24, stroke: Bool = true) -> some View {
+        modifier(GlassPanel(radius: radius, stroke: stroke))
+    }
+}
+
+// MARK: - 封面（本地优先，其次远程，最后占位）
+
+struct CoverArt: View {
+    let song: Song
+    var size: CGFloat = 54
+    var corner: CGFloat = 12
+
+    var body: some View {
+        ZStack {
+            if let image = localImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else if let address = song.coverURL, !address.isEmpty, let link = URL(string: address) {
+                AsyncImage(url: link, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+                    if case .success(let image) = phase {
+                        image.resizable().scaledToFill()
+                    } else {
+                        placeholder
+                    }
+                }
+            } else {
+                placeholder
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.04)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Image(systemName: "music.note")
+                .font(.system(size: max(size * 0.3, 9), weight: .light))
+                .foregroundStyle(Color.white.opacity(0.28))
+        }
+    }
+
+    private var localImage: UIImage? {
+        guard let file = song.coverFile else { return nil }
+        let url = AppPaths.coverDir.appendingPathComponent(file)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return UIImage(data: data)
+    }
+}
+
+/// 兼容旧调用名的封面组件（DiscoverView / LibraryPages 在用）
+struct CoverView: View {
+    let song: Song
+    var size: CGFloat = 54
+    var corner: CGFloat = 12
+
+    var body: some View {
+        CoverArt(song: song, size: size, corner: corner)
+    }
+}
+
+// MARK: - 音乐可视化（宇宙之海 / 银河绽放）
+
+enum VisualizerTheme: String, CaseIterable, Identifiable {
+    case cosmicOcean = "宇宙之海"
+    case galaxyBloom = "银河绽放"
+
+    var id: String { rawValue }
+
+    var palette: [Color] {
+        switch self {
+        case .cosmicOcean:
+            return [Color(red: 0.10, green: 0.62, blue: 0.98),
+                    Color(red: 0.36, green: 0.22, blue: 0.92),
+                    Color(red: 0.92, green: 0.24, blue: 0.62),
+                    Color(red: 0.16, green: 0.86, blue: 0.78)]
+        case .galaxyBloom:
+            return [Color(red: 1.00, green: 0.62, blue: 0.26),
+                    Color(red: 0.96, green: 0.28, blue: 0.46),
+                    Color(red: 0.66, green: 0.38, blue: 1.00),
+                    Color(red: 1.00, green: 0.86, blue: 0.44)]
+        }
+    }
+}
+
+/// 纯 Canvas 实现：漂移的色斑 + 上升粒子，跟随播放状态脉动。
+struct OceanVisualizer: View {
+    var theme: VisualizerTheme = .cosmicOcean
+    var isAnimating: Bool = true
+    /// 0...1，用来让画面跟着歌走（用播放进度驱动，避免假）
+    var energy: Double = 0.5
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !isAnimating)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, size in
+                draw(in: &ctx, size: size, time: t)
+            }
+        }
+        .blur(radius: 34)
+        .opacity(0.9)
+        .allowsHitTesting(false)
+    }
+
+    private func draw(in ctx: inout GraphicsContext, size: CGSize, time: Double) {
+        let palette = theme.palette
+        let radius = max(size.width, size.height)
+
+        // 漂移色斑
+        for index in 0..<6 {
+            let phase = time * (0.13 + Double(index) * 0.031) + Double(index) * 1.7
+            let cx = size.width * (0.5 + 0.42 * cos(phase * 1.07 + Double(index)))
+            let cy = size.height * (0.5 + 0.40 * sin(phase * 0.83 + Double(index) * 1.3))
+            let rad = radius * (0.20 + 0.10 * sin(phase * 0.6 + Double(index)))
+            let color = palette[index % palette.count]
+
+            let rect = CGRect(x: cx - rad, y: cy - rad, width: rad * 2, height: rad * 2)
+            let shading = Gradient(colors: [
+                color.opacity(0.42 + 0.22 * energy),
+                color.opacity(0.10),
+                color.opacity(0)
+            ])
+            ctx.fill(
+                Path(ellipseIn: rect),
+                with: .radialGradient(shading,
+                                      center: CGPoint(x: cx, y: cy),
+                                      startRadius: 0,
+                                      endRadius: rad)
+            )
+        }
+
+        // 上升粒子
+        let count = 46
+        for index in 0..<count {
+            let seed = Double(index) * 12.9898
+            let baseX = abs(sin(seed)) * Double(size.width)
+            let speed = 0.05 + abs(cos(seed * 1.7)) * 0.16
+            let progress = (time * speed + abs(sin(seed * 0.7))).truncatingRemainder(dividingBy: 1)
+            let y = size.height * (1.05 - progress * 1.1)
+            let x = baseX + sin(time * 0.7 + seed) * 18
+            let dotSize = 1.2 + abs(sin(seed * 2.3)) * 2.6
+            let alpha = (0.55 - progress * 0.5) * (0.5 + energy * 0.7)
+            if alpha <= 0.02 { continue }
+            let color = palette[index % palette.count].opacity(alpha)
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: x - dotSize / 2, y: y - dotSize / 2,
+                                       width: dotSize, height: dotSize)),
+                with: .color(color)
+            )
+        }
+    }
+}
+
+// MARK: - 细进度条（可拖）
+
+struct SeekBar: View {
+    var progress: Double          // 0...1
+    var onSeek: (Double) -> Void
+    var height: CGFloat = 4
+    @State private var dragging = false
+    @State private var draft: Double = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let value = dragging ? draft : min(max(progress, 0), 1)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(height: height)
+                Capsule()
+                    .fill(LinearGradient(colors: [Trla.accent, Trla.accent2],
+                                         startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(width * value, 0), height: height)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: dragging ? 13 : 9, height: dragging ? 13 : 9)
+                    .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+                    .offset(x: max(width * value - (dragging ? 6.5 : 4.5), 0))
+                    .animation(.snappy(duration: 0.15), value: dragging)
+            }
+            .frame(height: 20)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        dragging = true
+                        draft = min(max(gesture.location.x / max(width, 1), 0), 1)
+                    }
+                    .onEnded { gesture in
+                        let target = min(max(gesture.location.x / max(width, 1), 0), 1)
+                        dragging = false
+                        onSeek(target)
+                    }
+            )
+        }
+        .frame(height: 20)
+    }
+}
+
+// MARK: - 圆形图标按钮
+
+struct CircleIconButton: View {
+    var icon: String
+    var size: CGFloat = 42
+    var tint: Color = Color.white.opacity(0.85)
+    var filled: Bool = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                if filled {
+                    Circle().fill(Color.white)
+                } else {
+                    Circle().fill(Color.white.opacity(0.08))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8))
+                }
+                Image(systemName: icon)
+                    .font(.system(size: size * 0.38, weight: .semibold))
+                    .foregroundStyle(filled ? Color.black : tint)
+            }
+            .frame(width: size, height: size)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 小节标题
+
+struct SectionTitle: View {
+    let text: String
+    var trailing: AnyView? = nil
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(text)
+                .font(.system(size: 19, weight: .bold))
+                .foregroundStyle(Trla.ink)
+            Spacer()
+            if let trailing { trailing }
+        }
+        .padding(.horizontal, 20)
+    }
+}

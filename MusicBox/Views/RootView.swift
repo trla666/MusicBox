@@ -1,7 +1,9 @@
 import SwiftUI
 
 struct RootView: View {
+    @EnvironmentObject private var player: PlayerEngine
     @State private var tab: MainTab = .home
+    @Namespace private var tabNamespace
 
     enum MainTab: Int, CaseIterable {
         case home, search, library, downloads, settings
@@ -18,7 +20,7 @@ struct RootView: View {
 
         var icon: String {
             switch self {
-            case .home: return "square.stack.fill"
+            case .home: return "square.stack.3d.up.fill"
             case .search: return "magnifyingglass"
             case .library: return "heart.fill"
             case .downloads: return "arrow.down.circle.fill"
@@ -36,6 +38,8 @@ struct RootView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 MiniPlayerView()
+                    .animation(.spring(response: 0.42, dampingFraction: 0.86),
+                               value: player.currentSong?.id)
 
                 tabBar
             }
@@ -43,12 +47,22 @@ struct RootView: View {
     }
 
     private var background: some View {
-        LinearGradient(
-            colors: [Color(red: 0.055, green: 0.055, blue: 0.075),
-                     Color(red: 0.018, green: 0.018, blue: 0.028)],
-            startPoint: .top,
-            endPoint: .bottom
-        )
+        ZStack {
+            Trla.backdrop
+
+            // 顶部一层极淡的彩色辉光，避免整屏死黑
+            Circle()
+                .fill(Trla.accent2.opacity(0.18))
+                .frame(width: 420, height: 420)
+                .blur(radius: 120)
+                .offset(x: -120, y: -300)
+
+            Circle()
+                .fill(Trla.accent.opacity(0.12))
+                .frame(width: 380, height: 380)
+                .blur(radius: 130)
+                .offset(x: 150, y: -240)
+        }
         .ignoresSafeArea()
     }
 
@@ -69,28 +83,37 @@ struct RootView: View {
     }
 
     private var tabBar: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             ForEach(MainTab.allCases, id: \.rawValue) { item in
                 Button {
-                    withAnimation(.snappy(duration: 0.25)) { tab = item }
-                } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 19, weight: .semibold))
-                        Text(item.title)
-                            .font(.system(size: 10, weight: .medium))
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
+                        tab = item
                     }
+                } label: {
+                    VStack(spacing: 3.5) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 17, weight: .semibold))
+                        Text(item.title)
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                    .foregroundStyle(tab == item ? Color.black : Trla.ink3)
                     .frame(maxWidth: .infinity)
-                    .foregroundStyle(tab == item ? Color.white : Color.white.opacity(0.38))
+                    .padding(.vertical, 7)
+                    .background {
+                        if tab == item {
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(Color.white)
+                                .matchedGeometryEffect(id: "tabPill", in: tabNamespace)
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
-        .padding(.horizontal, 16)
+        .padding(5)
+        .glassPanel(radius: 22)
+        .padding(.horizontal, 14)
         .padding(.bottom, 6)
     }
 }

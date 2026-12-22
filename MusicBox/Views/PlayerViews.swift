@@ -1,45 +1,6 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 封面
-
-struct CoverView: View {
-    let song: Song
-    var size: CGFloat = 54
-    var corner: CGFloat = 12
-
-    var body: some View {
-        ZStack {
-            if let image = loadImage() {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(
-                        LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.05)],
-                                       startPoint: .topLeading,
-                                       endPoint: .bottomTrailing)
-                    )
-                    .overlay(
-                        Image(systemName: "music.note")
-                            .font(.system(size: size * 0.34))
-                            .foregroundStyle(Color.white.opacity(0.3))
-                    )
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-    }
-
-    private func loadImage() -> UIImage? {
-        guard let file = song.coverFile else { return nil }
-        let url = AppPaths.coverDir.appendingPathComponent(file)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return UIImage(data: data)
-    }
-}
-
 // MARK: - 迷你播放条
 
 struct MiniPlayerView: View {
@@ -48,55 +9,72 @@ struct MiniPlayerView: View {
 
     var body: some View {
         if let song = player.currentSong {
-            HStack(spacing: 12) {
-                Button {
-                    showFullPlayer = true
-                } label: {
-                    HStack(spacing: 12) {
-                        CoverView(song: song, size: 42, corner: 10)
+            Button {
+                showFullPlayer = true
+            } label: {
+                VStack(spacing: 0) {
+                    // 顶部细进度
+                    GeometryReader { geo in
+                        let ratio = player.duration > 0
+                            ? min(max(player.currentTime / player.duration, 0), 1) : 0
+                        ZStack(alignment: .leading) {
+                            Color.white.opacity(0.10)
+                            LinearGradient(colors: [Trla.accent, Trla.accent2],
+                                           startPoint: .leading, endPoint: .trailing)
+                                .frame(width: geo.size.width * ratio)
+                        }
+                    }
+                    .frame(height: 2)
+                    .clipShape(Capsule())
+
+                    HStack(spacing: 11) {
+                        CoverArt(song: song, size: 40, corner: 11)
+                            .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(song.title)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(.white)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(Trla.ink)
                                 .lineLimit(1)
-                            Text(song.artist)
+                            Text(player.isResolving ? "正在取播放地址…" : song.artist)
                                 .font(.system(size: 11))
-                                .foregroundStyle(Color.white.opacity(0.45))
+                                .foregroundStyle(player.isResolving ? Trla.accent : Trla.ink3)
                                 .lineLimit(1)
                         }
 
-                        Spacer(minLength: 4)
+                        Spacer(minLength: 2)
+
+                        Button {
+                            player.togglePlayPause()
+                        } label: {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Trla.ink)
+                                .frame(width: 34, height: 34)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            player.next()
+                        } label: {
+                            Image(systemName: "forward.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Trla.ink2)
+                                .frame(width: 30, height: 34)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
                 }
-                .buttonStyle(.plain)
-
-                Button {
-                    player.togglePlayPause()
-                } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    player.next()
-                } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Color.white.opacity(0.7))
-                        .frame(width: 28, height: 32)
-                }
-                .buttonStyle(.plain)
+                .glassPanel(radius: 20)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 5)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
-            .padding(.horizontal, 16)
-            .padding(.bottom, 6)
+            .buttonStyle(.plain)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
             .fullScreenCover(isPresented: $showFullPlayer) {
                 NowPlayingView()
             }
@@ -111,106 +89,178 @@ struct NowPlayingView: View {
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var downloads = DownloadManager.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var showLyrics = true
+
+    @AppStorage("trla.visualizerTheme") private var themeRaw = VisualizerTheme.cosmicOcean.rawValue
+    @State private var mode: Mode = .cover
+    @State private var showQueue = false
+
+    enum Mode { case cover, lyrics }
+
+    private var theme: VisualizerTheme {
+        VisualizerTheme(rawValue: themeRaw) ?? .cosmicOcean
+    }
+
+    private var song: Song? { player.currentSong }
+
+    private var energy: Double {
+        guard player.duration > 0 else { return 0.4 }
+        // 用秒内的位置做轻微起伏，让画面不是死循环
+        return 0.45 + 0.35 * abs(sin(player.currentTime * 0.7))
+    }
 
     var body: some View {
         ZStack {
-            background
+            backdrop
+
             VStack(spacing: 0) {
                 header
-                if showLyrics {
-                    lyricsArea
-                    seekArea
+                Spacer(minLength: 8)
+
+                if mode == .cover {
+                    coverStage
                 } else {
-                    bigCover
-                    seekArea
-                    lyricsPlaceholder
+                    lyricsStage
                 }
+
+                Spacer(minLength: 10)
+
+                progressArea
                 controls
-                secondaryActions
+                bottomBar
+
+                if let error = player.errorMessage {
+                    Text(error)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Trla.accent.opacity(0.9))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 30)
+                        .padding(.top, 8)
+                }
             }
-            .padding(.bottom, 18)
+            .padding(.bottom, 12)
+        }
+        .preferredColorScheme(.dark)
+        .sheet(isPresented: $showQueue) {
+            QueueSheet()
         }
     }
 
-    private var background: some View {
-        ZStack {
-            LinearGradient(colors: [Color(red: 0.10, green: 0.09, blue: 0.13),
-                                    Color(red: 0.02, green: 0.02, blue: 0.03)],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
+    // MARK: 背景
 
-            if let song = player.currentSong {
-                CoverView(song: song, size: 320, corner: 40)
-                    .blur(radius: 90)
-                    .opacity(0.35)
+    private var backdrop: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            OceanVisualizer(theme: theme,
+                            isAnimating: player.isPlaying,
+                            energy: energy)
+                .ignoresSafeArea()
+                .opacity(0.55)
+
+            if let song {
+                CoverArt(song: song, size: 460, corner: 60)
+                    .blur(radius: 110)
+                    .opacity(0.42)
                     .ignoresSafeArea()
             }
+
+            LinearGradient(colors: [Color.black.opacity(0.30),
+                                    Color.black.opacity(0.05),
+                                    Color.black.opacity(0.55)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
         }
     }
+
+    // MARK: 顶栏
 
     private var header: some View {
         HStack {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.7))
-                    .frame(width: 40, height: 40)
-            }
-            .buttonStyle(.plain)
+            CircleIconButton(icon: "chevron.down", size: 38) { dismiss() }
 
             Spacer()
 
-            VStack(spacing: 2) {
-                Text(player.currentSong?.title ?? "未在播放")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text(player.currentSong?.artist ?? "")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.white.opacity(0.45))
-                    .lineLimit(1)
+            VStack(spacing: 1) {
+                Text("正在播放")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Trla.ink3)
+                    .tracking(1.4)
+                Text(song?.source ?? "Trla")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Trla.ink2)
             }
 
             Spacer()
 
-            Button {
-                withAnimation(.snappy(duration: 0.25)) { showLyrics.toggle() }
+            Menu {
+                ForEach(VisualizerTheme.allCases) { item in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.4)) { themeRaw = item.rawValue }
+                    } label: {
+                        Label(item.rawValue, systemImage: item == theme ? "checkmark" : "sparkles")
+                    }
+                }
             } label: {
-                Image(systemName: showLyrics ? "photo" : "text.alignleft")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.7))
-                    .frame(width: 40, height: 40)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 6)
-    }
-
-    private var bigCover: some View {
-        Group {
-            if let song = player.currentSong {
-                CoverView(song: song, size: 300, corner: 28)
-                    .shadow(color: .black.opacity(0.5), radius: 30, y: 18)
-                    .padding(.top, 24)
+                ZStack {
+                    Circle().fill(Color.white.opacity(0.08))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8))
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Trla.ink2)
+                }
+                .frame(width: 38, height: 38)
             }
         }
-        .frame(maxHeight: .infinity)
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
     }
 
-    private var lyricsPlaceholder: some View {
-        Text("点右上角切换歌词")
-            .font(.system(size: 12))
-            .foregroundStyle(Color.white.opacity(0.3))
-            .padding(.top, 12)
-            .frame(maxHeight: .infinity)
+    // MARK: 封面
+
+    private var coverStage: some View {
+        VStack(spacing: 20) {
+            if let song {
+                CoverArt(song: song, size: coverSide, corner: 26)
+                    .shadow(color: .black.opacity(0.55), radius: 34, y: 20)
+                    .scaleEffect(player.isPlaying ? 1.0 : 0.965)
+                    .animation(.easeInOut(duration: 0.6), value: player.isPlaying)
+            }
+
+            VStack(spacing: 7) {
+                Text(song?.title ?? "未在播放")
+                    .font(.system(size: 21, weight: .bold))
+                    .foregroundStyle(Trla.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+
+                Text(song?.artist ?? "")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Trla.ink2)
+                    .lineLimit(1)
+
+                if player.isResolving {
+                    HStack(spacing: 6) {
+                        ProgressView().scaleEffect(0.6).tint(.white)
+                        Text("正在向音源要播放地址…")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Trla.ink3)
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            .padding(.horizontal, 34)
+        }
     }
+
+    private var coverSide: CGFloat {
+        let width = UIScreen.main.bounds.width
+        return min(width - 76, 340)
+    }
+
+    // MARK: 歌词
 
     private var lyricLines: [LyricLine] {
-        guard let text = player.currentSong?.lyric, !text.isEmpty else { return [] }
+        guard let text = song?.lyric, !text.isEmpty else { return [] }
         return LRCParser.parse(text)
     }
 
@@ -218,187 +268,225 @@ struct NowPlayingView: View {
         LRCParser.index(at: player.currentTime, in: lyricLines)
     }
 
-    private var lyricsArea: some View {
+    private var lyricsStage: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 if lyricLines.isEmpty {
-                    VStack(spacing: 10) {
+                    VStack(spacing: 12) {
                         Image(systemName: "text.alignleft")
-                            .font(.system(size: 30, weight: .light))
-                            .foregroundStyle(Color.white.opacity(0.18))
-                        if let error = player.errorMessage {
-                            Text(error)
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.orange.opacity(0.85))
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 24)
-                        } else if player.isResolving {
-                            Text("正在向音源要播放地址…")
-                                .font(.system(size: 13))
-                                .foregroundStyle(Color.white.opacity(0.45))
-                        } else {
-                            Text("这首歌还没有歌词")
-                                .font(.system(size: 13))
-                                .foregroundStyle(Color.white.opacity(0.35))
-                        }
+                            .font(.system(size: 28, weight: .light))
+                            .foregroundStyle(Color.white.opacity(0.16))
+                        Text(player.isResolving ? "正在取播放地址…" : "这首歌还没有歌词")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Trla.ink3)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 120)
+                    .padding(.top, 130)
                 } else {
-                    VStack(spacing: 20) {
+                    VStack(spacing: 22) {
                         ForEach(Array(lyricLines.enumerated()), id: \.element.id) { index, line in
                             Text(line.text)
-                                .font(.system(size: index == currentLyricIndex ? 19 : 15,
-                                              weight: index == currentLyricIndex ? .semibold : .regular))
+                                .font(.system(size: index == currentLyricIndex ? 20 : 15.5,
+                                              weight: index == currentLyricIndex ? .bold : .regular))
                                 .foregroundStyle(index == currentLyricIndex
-                                                 ? Color.white
-                                                 : Color.white.opacity(0.38))
+                                                 ? Trla.ink
+                                                 : Color.white.opacity(0.32))
                                 .multilineTextAlignment(.center)
                                 .frame(maxWidth: .infinity)
+                                .blur(radius: index == currentLyricIndex ? 0 : 0.4)
                                 .id(index)
                         }
                     }
                     .padding(.vertical, 150)
-                    .padding(.horizontal, 26)
+                    .padding(.horizontal, 28)
                 }
             }
             .onChange(of: currentLyricIndex) { _, newValue in
                 if let value = newValue {
-                    withAnimation(.easeInOut(duration: 0.32)) {
+                    withAnimation(.easeInOut(duration: 0.34)) {
                         proxy.scrollTo(value, anchor: .center)
                     }
                 }
             }
         }
+        .frame(maxHeight: .infinity)
+        .mask(
+            LinearGradient(colors: [.clear, .white, .white, .clear],
+                           startPoint: .top, endPoint: .bottom)
+        )
     }
 
-    private var seekArea: some View {
-        VStack(spacing: 6) {
-            Slider(value: Binding(get: { player.currentTime },
-                                  set: { player.seek(to: $0) }),
-                   in: 0...max(player.duration, 1))
-                .tint(Color.white.opacity(0.85))
+    // MARK: 进度
 
+    private var progressArea: some View {
+        VStack(spacing: 2) {
+            SeekBar(progress: player.duration > 0 ? player.currentTime / player.duration : 0) { ratio in
+                player.seek(to: ratio * max(player.duration, 1))
+            }
             HStack {
                 Text(timeString(player.currentTime))
                 Spacer()
                 Text(timeString(player.duration))
             }
-            .font(.system(size: 11))
-            .foregroundStyle(Color.white.opacity(0.4))
+            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            .foregroundStyle(Trla.ink3)
         }
         .padding(.horizontal, 26)
-        .padding(.top, 4)
     }
 
+    // MARK: 控制
+
     private var controls: some View {
-        HStack(spacing: 34) {
+        HStack(spacing: 0) {
             Button {
                 player.isShuffle.toggle()
             } label: {
                 Image(systemName: "shuffle")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(player.isShuffle ? Color.accentColor : Color.white.opacity(0.45))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(player.isShuffle ? Trla.accent : Trla.ink3)
+                    .frame(width: 52, height: 44)
             }
             .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
 
             Button {
                 player.previous()
             } label: {
                 Image(systemName: "backward.fill")
-                    .font(.system(size: 26))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 25))
+                    .foregroundStyle(Trla.ink)
+                    .frame(width: 56, height: 56)
             }
             .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
 
             Button {
                 player.togglePlayPause()
             } label: {
                 ZStack {
                     Circle()
-                        .fill(Color.white)
-                        .frame(width: 66, height: 66)
+                        .fill(LinearGradient(colors: [Color.white, Color.white.opacity(0.86)],
+                                             startPoint: .top, endPoint: .bottom))
+                        .frame(width: 70, height: 70)
+                        .shadow(color: .white.opacity(0.22), radius: 18, y: 6)
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 26, weight: .semibold))
+                        .font(.system(size: 27, weight: .bold))
                         .foregroundStyle(.black)
+                        .offset(x: player.isPlaying ? 0 : 1.5)
                 }
             }
             .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
 
             Button {
                 player.next()
             } label: {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 26))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 25))
+                    .foregroundStyle(Trla.ink)
+                    .frame(width: 56, height: 56)
             }
             .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
 
             Button {
                 player.cycleRepeatMode()
             } label: {
                 Image(systemName: player.repeatMode.icon)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(player.repeatMode == .off ? Color.white.opacity(0.45) : Color.accentColor)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(player.repeatMode == .off ? Trla.ink3 : Trla.accent)
+                    .frame(width: 52, height: 44)
             }
             .buttonStyle(.plain)
         }
-        .padding(.top, 14)
+        .padding(.horizontal, 22)
+        .padding(.top, 8)
     }
 
-    private var secondaryActions: some View {
-        HStack(spacing: 52) {
+    // MARK: 底部
+
+    private var bottomBar: some View {
+        HStack(spacing: 0) {
             Button {
-                guard let song = player.currentSong else { return }
+                guard let song else { return }
                 library.ensureSong(song)
                 library.toggleLike(song.id)
             } label: {
                 Image(systemName: isLiked ? "heart.fill" : "heart")
-                    .font(.system(size: 19))
-                    .foregroundStyle(isLiked
-                                     ? Color(red: 1.0, green: 0.36, blue: 0.45)
-                                     : Color.white.opacity(0.45))
-                    .frame(width: 26, height: 26)
+                    .font(.system(size: 18))
+                    .foregroundStyle(isLiked ? Trla.accent : Trla.ink3)
+                    .frame(width: 46, height: 42)
             }
             .buttonStyle(.plain)
 
+            Spacer(minLength: 0)
+
             Button {
-                guard let song = player.currentSong else { return }
+                withAnimation(.snappy(duration: 0.28)) {
+                    mode = (mode == .cover ? .lyrics : .cover)
+                }
+            } label: {
+                Image(systemName: mode == .cover ? "text.alignleft" : "photo")
+                    .font(.system(size: 18))
+                    .foregroundStyle(mode == .lyrics ? Trla.accent : Trla.ink3)
+                    .frame(width: 46, height: 42)
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
+
+            Button {
+                guard let song else { return }
                 library.ensureSong(song)
                 DownloadManager.shared.enqueue(song)
             } label: {
                 downloadIcon
-                    .frame(width: 26, height: 26)
+                    .frame(width: 46, height: 42)
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
+
+            Button {
+                showQueue = true
+            } label: {
+                Image(systemName: "list.bullet")
+                    .font(.system(size: 18))
+                    .foregroundStyle(Trla.ink3)
+                    .frame(width: 46, height: 42)
             }
             .buttonStyle(.plain)
         }
-        .padding(.top, 16)
+        .padding(.horizontal, 32)
+        .padding(.top, 6)
     }
 
     private var isLiked: Bool {
-        guard let song = player.currentSong else { return false }
+        guard let song else { return false }
         return library.isLiked(song.id)
     }
 
     @ViewBuilder
     private var downloadIcon: some View {
-        if let song = player.currentSong {
+        if let song {
             if song.isDownloaded {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 19))
-                    .foregroundStyle(Color.green.opacity(0.7))
+                    .font(.system(size: 18))
+                    .foregroundStyle(Color.green.opacity(0.75))
             } else if let phase = downloads.phase(for: song.id), phase.isActive {
-                ProgressView()
-                    .scaleEffect(0.65)
-                    .tint(.white)
+                ProgressView().scaleEffect(0.6).tint(.white)
             } else if let phase = downloads.phase(for: song.id), phase.isFailed {
                 Image(systemName: "arrow.down.circle")
-                    .font(.system(size: 19))
-                    .foregroundStyle(Color.orange.opacity(0.85))
+                    .font(.system(size: 18))
+                    .foregroundStyle(Trla.accent.opacity(0.9))
             } else {
                 Image(systemName: "arrow.down.circle")
-                    .font(.system(size: 19))
-                    .foregroundStyle(Color.white.opacity(0.45))
+                    .font(.system(size: 18))
+                    .foregroundStyle(Trla.ink3)
             }
         }
     }
@@ -407,5 +495,62 @@ struct NowPlayingView: View {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }
         let total = Int(seconds)
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+// MARK: - 播放队列
+
+struct QueueSheet: View {
+    @EnvironmentObject private var player: PlayerEngine
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Trla.backdrop
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(Array(player.queue.enumerated()), id: \.offset) { index, song in
+                            Button {
+                                player.play(song, queue: player.queue)
+                            } label: {
+                                HStack(spacing: 11) {
+                                    CoverArt(song: song, size: 42, corner: 10)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(song.title)
+                                            .font(.system(size: 13.5, weight: .medium))
+                                            .foregroundStyle(song.id == player.currentSong?.id ? Trla.accent : Trla.ink)
+                                            .lineLimit(1)
+                                        Text(song.artist)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(Trla.ink3)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    if song.id == player.currentSong?.id {
+                                        Image(systemName: player.isPlaying ? "waveform" : "pause")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(Trla.accent)
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
+            .navigationTitle("播放队列 \(player.queue.count) 首")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 }
