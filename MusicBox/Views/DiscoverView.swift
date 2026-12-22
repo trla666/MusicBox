@@ -19,6 +19,9 @@ struct DiscoverView: View {
     @State private var squareError: String?
     @State private var hasLoaded = false
     @State private var newSongs: [Song] = []
+    @State private var guessSongs: [Song] = []
+    @State private var guessArtists: [String] = []
+    @State private var isLoadingGuess = false
     @State private var recommend: [MusicSearchService.PlaylistSummary] = []
     @State private var toplists: [MusicSearchService.PlaylistSummary] = []
 
@@ -54,6 +57,7 @@ struct DiscoverView: View {
                 recommendSection
                 toplistSection
                 newSongsSection
+                guessSection
                 localSection
                 Color.clear.frame(height: 8)
             }
@@ -64,6 +68,7 @@ struct DiscoverView: View {
             hasLoaded = true
             loadSquare()
             loadNewSongs()
+            loadGuess()
             loadRecommend()
             loadToplists()
         }
@@ -366,6 +371,120 @@ struct DiscoverView: View {
             if let list, !list.isEmpty { toplists = list }
         }
     }
+
+    // MARK: - 猜你喜欢
+
+    @ViewBuilder
+    private var guessSection: some View {
+        if !guessSongs.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    sectionTitle("猜你喜欢")
+                    if !guessArtists.isEmpty {
+                        Text("因为常听 \(guessArtists.joined(separator: "、"))")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Trla.ink4)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        loadGuess(force: true)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Trla.ink3)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 20)
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(guessSongs) { song in
+                            Button {
+                                player.play(song, queue: guessSongs)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    CoverArt(song: song, size: 126, corner: 18)
+                                        .overlay(alignment: .bottomTrailing) {
+                                            Image(systemName: "sparkles")
+                                                .font(.system(size: 9, weight: .bold))
+                                                .foregroundStyle(.white.opacity(0.85))
+                                                .padding(5)
+                                                .background(Circle().fill(Color.black.opacity(0.35)))
+                                                .padding(6)
+                                        }
+                                    Text(song.title)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundStyle(Trla.ink)
+                                        .lineLimit(1)
+                                    Text(song.artist)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Trla.ink3)
+                                        .lineLimit(1)
+                                }
+                                .frame(width: 126, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 2)
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
+    /// 收藏权重 2、历史权重 1，取最爱听的几个歌手去在线源捞歌，
+    /// 已经在库里的剔掉，保证看到的基本都是没听过的
+    private func loadGuess(force: Bool = false) {
+        guard !isLoadingGuess else { return }
+        if !force && !guessSongs.isEmpty { return }
+
+        var weight: [String: Int] = [:]
+        for song in library.likedSongs where !song.artist.isEmpty {
+            weight[song.artist, default: 0] += 2
+        }
+        for song in library.historySongs where !song.artist.isEmpty {
+            weight[song.artist, default: 0] += 1
+        }
+
+        let artists = weight.sorted { $0.value > $1.value }.prefix(3).map(\.key)
+        guard !artists.isEmpty else {
+            guessSongs = []
+            guessArtists = []
+            return
+        }
+
+        isLoadingGuess = true
+        guessArtists = Array(artists.prefix(2))
+        let platform = sourcePlatform ?? .netease
+        var pool: [Song] = []
+        var remaining = artists.count
+
+        // 三家回调可能落在不同线程，所有计数和赋值都收进主线程，避免竞态
+        for artist in artists {
+            MusicSearchService.shared.search(keyword: artist, limit: 10, offset: 0, platform: platform) { songs, _ in
+                DispatchQueue.main.async {
+                    pool.append(contentsOf: songs ?? [])
+                    remaining -= 1
+                    guard remaining == 0 else { return }
+
+                    let known = Set(library.songs.map(\.id))
+                    var seen = Set<String>()
+                    let fresh = pool.filter { song in
+                        !known.contains(song.id) && seen.insert(song.id).inserted
+                    }
+                    guessSongs = Array(fresh.prefix(12))
+                    isLoadingGuess = false
+                    Diagnostics.log("推荐", "按 \(artists.joined(separator: "/")) 捞出 \(guessSongs.count) 首")
+                }
+            }
+        }
+    }
+
+    // MARK: - 新歌速递
 
     @ViewBuilder
     private var newSongsSection: some View {
