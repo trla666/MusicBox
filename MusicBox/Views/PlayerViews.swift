@@ -330,6 +330,35 @@ struct NowPlayingView: View {
 
     // MARK: 顶栏
 
+    // MARK: 元信息胶囊（音质 / 实际音源）
+
+    private func qualityBadge(_ grade: String) -> String {
+        switch grade {
+        case "flac": return "无损"
+        case "320k": return "320K"
+        default: return "128K"
+        }
+    }
+
+    private func shortSource(_ via: String) -> String {
+        if via.contains("本地") { return "本地文件" }
+        if via.contains("酷我") { return "酷我" }
+        if via.contains("网易云") { return "网易云" }
+        return via.replacingOccurrences(of: "音源脚本 · ", with: "脚本 ")
+    }
+
+    private func metaChip(icon: String, text: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 8, weight: .semibold))
+            Text(text).font(.system(size: 9.5, weight: .medium))
+        }
+        .foregroundStyle(Trla.ink3)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3.5)
+        .background(Capsule().fill(Color.white.opacity(0.06)))
+        .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 0.7))
+    }
+
     private var header: some View {
         HStack {
             CircleIconButton(icon: "chevron.down", size: 38) { dismiss() }
@@ -455,6 +484,16 @@ struct NowPlayingView: View {
                         .foregroundStyle(Trla.ink4)
                     }
                     .buttonStyle(.plain)
+                }
+
+                if song != nil {
+                    HStack(spacing: 6) {
+                        metaChip(icon: "waveform", text: qualityBadge(player.preferredQuality))
+                        if let via = player.resolvedVia {
+                            metaChip(icon: "dot.radiowaves.left.and.right", text: shortSource(via))
+                        }
+                    }
+                    .padding(.top, 2)
                 }
 
                 if let radio = player.radioMessage {
