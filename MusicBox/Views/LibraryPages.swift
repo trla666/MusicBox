@@ -1061,12 +1061,8 @@ struct SearchPageView: View {
                             sectionTitle("本地")
                             songList(localResults)
                         }
-                        if onlineResults.isEmpty && localResults.isEmpty && !isSearching && searchError == nil {
-                            Text("没有找到「\(trimmedKeyword)」")
-                                .font(.system(size: 13))
-                                .foregroundStyle(Color.white.opacity(0.4))
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 50)
+                        if onlineResults.isEmpty && localResults.isEmpty && !isSearching {
+                            emptySearchCard
                         }
                     }
                     .padding(.bottom, 20)
@@ -1253,6 +1249,50 @@ struct SearchPageView: View {
             }
         }
         .padding(.horizontal, 10)
+    }
+
+    /// 搜不到 / 平台报错时，不让人卡死，直接给换平台的路
+    private var emptySearchCard: some View {
+        VStack(spacing: 14) {
+            VStack(spacing: 6) {
+                Text(searchError == nil
+                     ? "没找到「\(trimmedKeyword)」"
+                     : "「\(platform.title)」这边没取到结果")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Trla.ink2)
+                    .multilineTextAlignment(.center)
+
+                Text("换个平台再试一次，四家曲库不一样")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Trla.ink4)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(MusicSearchService.Platform.allCases.filter { $0 != platform }) { item in
+                    Button {
+                        platform = item
+                        onlineResults = []
+                        searchError = nil
+                        runSearch(record: true)
+                    } label: {
+                        Text(item.title)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Color.white.opacity(0.08)))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 26)
+        .padding(.horizontal, 16)
+        .liquidGlass(radius: 20)
+        .padding(.horizontal, 8)
+        .padding(.top, 20)
     }
 
     private var loadMoreButton: some View {

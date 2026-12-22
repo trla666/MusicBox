@@ -13,6 +13,9 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.67.0", date: "2026-12-23", items: [
+            "搜不到或平台报错时，直接给四家平台的快捷切换钮，点一下就换家重搜"
+        ]),
         Entry(version: "0.66.0", date: "2026-12-23", items: [
             "播放页封面背后加了跟封面主色的光晕，歌一换颜色跟着换，播放时会亮一点",
             "封面加了一道细高光边，跟深色背景分得开了"
