@@ -28,6 +28,8 @@ struct Song: Identifiable, Codable, Hashable {
     var songHash: String?
     /// 咪咕 copyrightId
     var copyrightId: String?
+    /// 累计播放次数（旧数据读到 nil，按 0 处理）
+    var playCount: Int?
 
     init(id: String = UUID().uuidString,
          title: String,
@@ -43,7 +45,8 @@ struct Song: Identifiable, Codable, Hashable {
          sourceKey: String? = nil,
          songmid: String? = nil,
          songHash: String? = nil,
-         copyrightId: String? = nil) {
+         copyrightId: String? = nil,
+         playCount: Int? = nil) {
         self.id = id
         self.title = title
         self.artist = artist
@@ -59,6 +62,7 @@ struct Song: Identifiable, Codable, Hashable {
         self.songmid = songmid
         self.songHash = songHash
         self.copyrightId = copyrightId
+        self.playCount = playCount
     }
 
     /// 是否已经在本地（可离线播放）

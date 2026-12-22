@@ -128,9 +128,20 @@ final class LibraryStore: ObservableObject {
     /// 记录一次播放：同一首提到最前，最多留 50 条
     func recordPlay(_ song: Song) {
         guard !song.id.isEmpty else { return }
+
         var list = historySongs.filter { $0.id != song.id }
         list.insert(song, at: 0)
         historySongs = Array(list.prefix(50))
+
+        // 累计播放次数：先确保这首在库里，否则统计会漏掉在线歌
+        if let index = songs.firstIndex(where: { $0.id == song.id }) {
+            songs[index].playCount = (songs[index].playCount ?? 0) + 1
+        } else {
+            var fresh = song
+            fresh.playCount = 1
+            songs.append(fresh)
+        }
+
         save()
     }
 

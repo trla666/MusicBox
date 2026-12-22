@@ -1089,6 +1089,7 @@ struct SettingsPageView: View {
     @State private var showBackupPicker = false
     @State private var dataMessage: String?
     @State private var showChangelog = false
+    @State private var showStats = false
     @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
 
     var body: some View {
@@ -1108,6 +1109,14 @@ struct SettingsPageView: View {
                     row(icon: "arrow.down.circle", title: "已下载", detail: "\(library.downloadedSongs.count) 首")
                     row(icon: "heart", title: "收藏", detail: "\(library.likedSongs.count) 首")
                     row(icon: "clock.arrow.circlepath", title: "最近播放", detail: "\(library.historySongs.count) 首")
+                    Button {
+                        showStats = true
+                    } label: {
+                        row(icon: "chart.bar.xaxis",
+                            title: "聆听统计",
+                            detail: "最常听的歌手和歌")
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 group(title: "数据") {
@@ -1264,6 +1273,10 @@ struct SettingsPageView: View {
         }
         .sheet(isPresented: $showChangelog) {
             NavigationStack { ChangelogView() }
+        }
+        .sheet(isPresented: $showStats) {
+            ListeningStatsView()
+                .environmentObject(library)
         }
         .sheet(isPresented: Binding(get: { backupURL != nil },
                                     set: { if !$0 { backupURL = nil } })) {
