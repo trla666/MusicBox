@@ -671,7 +671,7 @@ struct NowPlayingView: View {
                                                      : Color.white.opacity(0.32))
                                     .multilineTextAlignment(.center)
                                     .frame(maxWidth: .infinity)
-                                    .blur(radius: index == currentLyricIndex ? 0 : 0.4)
+                                    .opacity(index == currentLyricIndex ? 1.0 : 0.84)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)

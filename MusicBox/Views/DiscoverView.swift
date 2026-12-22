@@ -109,7 +109,8 @@ struct DiscoverView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
                     .padding(.top, 6)
                     .transition(.opacity)
             }
@@ -159,9 +160,14 @@ struct DiscoverView: View {
 
     private var titleBar: some View {
         HStack(alignment: .center, spacing: 10) {
-            Text("歌单广场")
-                .font(.system(size: 30, weight: .bold))
-                .foregroundStyle(.white)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("歌单广场")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(.white)
+                Text("\(category) · 每天换一批")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.white.opacity(0.34))
+            }
 
             Spacer()
 
@@ -173,7 +179,8 @@ struct DiscoverView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.8))
                     .frame(width: 38, height: 38)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
             }
             .buttonStyle(.plain)
 
@@ -204,7 +211,8 @@ struct DiscoverView: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
-                .background(.ultraThinMaterial, in: Capsule())
+                .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
             }
 
             // 导入本地歌曲
@@ -215,7 +223,8 @@ struct DiscoverView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 38, height: 38)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
             }
             .buttonStyle(.plain)
         }

@@ -1131,7 +1131,7 @@ struct SearchPageView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 13)
-        .liquidGlass(radius: 24)
+        .liquidGlass(radius: 24, frosted: true)
         .padding(.horizontal, 18)
         .padding(.top, 10)
     }

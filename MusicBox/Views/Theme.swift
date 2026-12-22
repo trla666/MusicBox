@@ -41,6 +41,10 @@ struct GlassPanel: ViewModifier {
     var radius: CGFloat = Trla.r24
     var stroke: Bool = true
     var tint: Color? = nil
+    /// 只有「浮在页面上不动」的元素才开实时毛玻璃（tab 栏 / 迷你条 / 播放控制面板）。
+    /// 列表和卡片一律走轻量档：Material 在 ScrollView 里每帧重新采样背景，
+    /// 滚动时就会一亮一暗地闪，这是发现页闪烁的主因。
+    var frosted: Bool = false
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -48,49 +52,52 @@ struct GlassPanel: ViewModifier {
         content
             .background {
                 ZStack {
-                    // 1. 底材：模糊身后的内容
-                    shape.fill(.ultraThinMaterial)
+                    if frosted {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(Color(red: 0.055, green: 0.055, blue: 0.072).opacity(0.30))
+                    } else {
+                        // 轻量档：不采样身后内容，纯叠层，滚动零闪烁
+                        shape.fill(Color(red: 0.082, green: 0.079, blue: 0.100).opacity(0.90))
+                    }
 
-                    // 2. 折射体：上亮下暗，模拟玻璃厚度
+                    // 折射体：上亮下暗，模拟玻璃厚度
                     shape.fill(
                         LinearGradient(
                             stops: [
-                                .init(color: Color.white.opacity(0.17), location: 0.00),
-                                .init(color: Color.white.opacity(0.055), location: 0.42),
-                                .init(color: Color.white.opacity(0.025), location: 1.00)
+                                .init(color: Color.white.opacity(0.16), location: 0.00),
+                                .init(color: Color.white.opacity(0.050), location: 0.42),
+                                .init(color: Color.white.opacity(0.020), location: 1.00)
                             ],
                             startPoint: .top, endPoint: .bottom
                         )
                     )
 
-                    // 3. 主题染色
                     if let tint {
                         shape.fill(tint.opacity(0.13))
                     }
 
-                    // 4. 左上镜面高光
+                    // 左上镜面高光
                     shape.fill(
                         RadialGradient(
-                            colors: [Color.white.opacity(0.22), Color.white.opacity(0.0)],
+                            colors: [Color.white.opacity(0.20), Color.white.opacity(0.0)],
                             center: UnitPoint(x: 0.16, y: -0.05),
                             startRadius: 0,
-                            endRadius: radius * 2.8
+                            endRadius: radius * 2.6
                         )
                     )
                 }
             }
             .overlay {
                 if stroke {
-                    // 环形高光：四段不等亮，这是液态感最强的一笔
                     shape.strokeBorder(
                         AngularGradient(
                             stops: [
-                                .init(color: Color.white.opacity(0.42), location: 0.00),
-                                .init(color: Color.white.opacity(0.06), location: 0.16),
-                                .init(color: Color.white.opacity(0.18), location: 0.36),
-                                .init(color: Color.white.opacity(0.03), location: 0.60),
-                                .init(color: Color.white.opacity(0.28), location: 0.82),
-                                .init(color: Color.white.opacity(0.42), location: 1.00)
+                                .init(color: Color.white.opacity(0.40), location: 0.00),
+                                .init(color: Color.white.opacity(0.055), location: 0.16),
+                                .init(color: Color.white.opacity(0.16), location: 0.36),
+                                .init(color: Color.white.opacity(0.028), location: 0.60),
+                                .init(color: Color.white.opacity(0.26), location: 0.82),
+                                .init(color: Color.white.opacity(0.40), location: 1.00)
                             ],
                             center: .center
                         ),
@@ -99,32 +106,38 @@ struct GlassPanel: ViewModifier {
                 }
             }
             .overlay(alignment: .top) {
-                // 顶部厚度掠光
+                // 顶部厚度掠光：以前用 plusLighter 混合，会强制离屏合成、跟着滚动一起闪，改成普通白渐变
                 Capsule()
                     .fill(
                         LinearGradient(
-                            colors: [Color.white.opacity(0), Color.white.opacity(0.50), Color.white.opacity(0)],
+                            colors: [Color.white.opacity(0), Color.white.opacity(0.34), Color.white.opacity(0)],
                             startPoint: .leading, endPoint: .trailing
                         )
                     )
                     .frame(height: 1)
                     .padding(.horizontal, radius * 0.9)
                     .padding(.top, 0.5)
-                    .blendMode(.plusLighter)
                     .allowsHitTesting(false)
             }
             .clipShape(shape)
-            .shadow(color: Color.black.opacity(0.40), radius: 18, x: 0, y: 10)
+            // 先合成再投影：不加这行阴影会随内容变化反复重算，滚动时也是闪烁来源
+            .compositingGroup()
+            .shadow(color: Color.black.opacity(frosted ? 0.38 : 0.30),
+                    radius: frosted ? 16 : 9,
+                    x: 0,
+                    y: frosted ? 9 : 5)
     }
 }
 
 extension View {
+    /// 悬浮固定元素用（tab 栏 / 迷你条 / 播放控制面板）：真毛玻璃
     func glassPanel(radius: CGFloat = Trla.r24, stroke: Bool = true) -> some View {
-        modifier(GlassPanel(radius: radius, stroke: stroke))
+        modifier(GlassPanel(radius: radius, stroke: stroke, tint: nil, frosted: true))
     }
 
-    func liquidGlass(radius: CGFloat = Trla.r24, tint: Color? = nil) -> some View {
-        modifier(GlassPanel(radius: radius, stroke: true, tint: tint))
+    /// 列表与卡片用：轻量玻璃，滚动不闪。真要毛玻璃就显式传 frosted: true
+    func liquidGlass(radius: CGFloat = Trla.r24, tint: Color? = nil, frosted: Bool = false) -> some View {
+        modifier(GlassPanel(radius: radius, stroke: true, tint: tint, frosted: frosted))
     }
 }
 
@@ -314,8 +327,8 @@ struct OceanVisualizer: View {
                 draw(in: &ctx, size: size, time: t)
             }
         }
-        .blur(radius: 34)
-        .opacity(0.9)
+        .blur(radius: 26)
+        .opacity(0.92)
         .allowsHitTesting(false)
     }
 

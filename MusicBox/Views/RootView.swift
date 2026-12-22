@@ -67,18 +67,21 @@ struct RootView: View {
         ZStack {
             Trla.backdrop
 
-            // 顶部一层极淡的彩色辉光，避免整屏死黑
-            Circle()
-                .fill(Trla.accent2.opacity(0.18))
-                .frame(width: 420, height: 420)
-                .blur(radius: 120)
-                .offset(x: -120, y: -300)
+            // 顶部彩色辉光：以前是 Circle + blur(120)，每帧重算高斯模糊，
+            // 内容一滚动就跟着闪。换成 RadialGradient，观感几乎一样，成本接近零。
+            RadialGradient(
+                colors: [Trla.accent2.opacity(0.20), Trla.accent2.opacity(0.0)],
+                center: UnitPoint(x: 0.22, y: 0.06),
+                startRadius: 8,
+                endRadius: 300
+            )
 
-            Circle()
-                .fill(Trla.accent.opacity(0.12))
-                .frame(width: 380, height: 380)
-                .blur(radius: 130)
-                .offset(x: 150, y: -240)
+            RadialGradient(
+                colors: [Trla.accent.opacity(0.14), Trla.accent.opacity(0.0)],
+                center: UnitPoint(x: 0.88, y: 0.10),
+                startRadius: 6,
+                endRadius: 270
+            )
         }
         .ignoresSafeArea()
     }
@@ -144,7 +147,7 @@ struct RootView: View {
             }
         }
         .padding(6)
-        .liquidGlass(radius: 26)
+        .liquidGlass(radius: 26, frosted: true)
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
     }
