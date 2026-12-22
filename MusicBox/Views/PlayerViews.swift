@@ -103,6 +103,7 @@ struct NowPlayingView: View {
     /// 「跟着封面」模式下从封面算出来的色板
     @State private var coverPalette: [Color]?
     @State private var coverSaveMessage: String?
+    @State private var posterRequest: LyricPosterRequest?
 
     enum Mode { case cover, lyrics }
 
@@ -217,6 +218,9 @@ struct NowPlayingView: View {
                     }
                 }
         )
+        .sheet(item: $posterRequest) { request in
+            LyricPosterSheet(song: request.song, text: request.text)
+        }
         .sheet(isPresented: $showQueue) {
             QueueSheet()
         }
@@ -517,6 +521,15 @@ struct NowPlayingView: View {
                             }
                             .buttonStyle(.plain)
                             .id(index)
+                            .contextMenu {
+                                if let song, !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                                    Button {
+                                        posterRequest = LyricPosterRequest(song: song, text: line.text)
+                                    } label: {
+                                        Label("生成歌词卡片", systemImage: "photo.on.rectangle.angled")
+                                    }
+                                }
+                            }
                         }
                     }
                     .padding(.vertical, 150)
