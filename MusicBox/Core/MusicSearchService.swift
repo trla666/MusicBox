@@ -443,6 +443,32 @@ final class MusicSearchService {
         }
     }
 
+    /// 搜歌单（网易云 /api/cloudsearch/pc?type=1000）—— 只走网易云，各家就它的歌单库够全
+    func searchPlaylists(keyword: String,
+                         limit: Int = 30,
+                         offset: Int = 0,
+                         completion: @escaping ([PlaylistSummary]?, Int, String?) -> Void) {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { completion([], 0, nil); return }
+        let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        requestJSON(channel: .netease,
+                    path: "/api/cloudsearch/pc?s=\(encoded)&type=1000&limit=\(limit)&offset=\(offset)",
+                    timeout: 12) { root, error in
+            guard let root, let result = root["result"] as? [String: Any] else {
+                if let error { Diagnostics.error("搜歌单", error) }
+                completion(nil, 0, error ?? "歌单搜索失败")
+                return
+            }
+            let list = result["playlists"] as? [[String: Any]] ?? []
+            let total = result["playlistCount"] as? Int ?? list.count
+            let items = list.compactMap {
+                Self.summary($0, coverKeys: ["coverImgUrl", "coverImageUrl", "picUrl"])
+            }
+            Diagnostics.ok("搜歌单", "\(trimmed) → \(items.count)/\(total)")
+            completion(items, total, nil)
+        }
+    }
+
     /// 排行榜（飙升榜、新歌榜、热歌榜……）
     func fetchToplists(completion: @escaping ([PlaylistSummary]?, String?) -> Void) {
         requestJSON(channel: .netease, path: "/api/toplist/detail", timeout: 10) { root, error in

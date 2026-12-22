@@ -1050,6 +1050,23 @@ struct SearchPageView: View {
     @State private var suggestions: [String] = []
     @State private var suggestWork: DispatchWorkItem?
 
+    /// 搜歌还是搜歌单
+    @State private var kind: SearchKind = .songs
+    @State private var playlistResults: [MusicSearchService.PlaylistSummary] = []
+    @State private var playlistTotal = 0
+    @State private var isSearchingPlaylist = false
+    @State private var openedPlaylist: MusicSearchService.PlaylistSummary?
+
+    enum SearchKind: CaseIterable {
+        case songs, playlists
+        var title: String {
+            switch self {
+            case .songs: return "歌曲"
+            case .playlists: return "歌单"
+            }
+        }
+    }
+
     private var trimmedKeyword: String {
         keyword.trimmingCharacters(in: .whitespaces)
     }
@@ -1075,11 +1092,17 @@ struct SearchPageView: View {
                 suggestionList
             }
 
-            platformBar
+            kindBar
+
+            if kind == .songs {
+                platformBar
+            }
             statusBar
 
             if trimmedKeyword.isEmpty {
                 hint
+            } else if kind == .playlists {
+                playlistResultsSection
             } else {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
@@ -1157,6 +1180,171 @@ struct SearchPageView: View {
                         withAnimation(.easeOut(duration: 0.2)) { batchMessage = nil }
                     }
             }
+        }
+        .sheet(item: $openedPlaylist) { item in
+            OnlinePlaylistView(playlistID: item.id, title: item.name, cover: item.cover)
+                .environmentObject(player)
+                .environmentObject(library)
+        }
+    }
+
+    // MARK: 歌曲 / 歌单 切换
+
+    private var kindBar: some View {
+        HStack(spacing: 7) {
+            ForEach(SearchKind.allCases, id: \.self) { item in
+                Button {
+                    guard kind != item else { return }
+                    kind = item
+                    suggestions = []
+                    if !trimmedKeyword.isEmpty { runSearch() }
+                } label: {
+                    Text(item.title)
+                        .font(.system(size: 12, weight: kind == item ? .semibold : .medium))
+                        .foregroundStyle(kind == item ? .black : Trla.ink2)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 6)
+                        .background {
+                            if kind == item {
+                                Capsule().fill(Color.white.opacity(0.92))
+                            } else {
+                                Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.8)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+            if kind == .playlists {
+                Text("歌单搜索走网易云")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Trla.ink4)
+                    .padding(.trailing, 20)
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private var playlistResultsSection: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                if !playlistResults.isEmpty {
+                    HStack(spacing: 8) {
+                        sectionTitle("歌单")
+                        Spacer()
+                        Text("\(playlistTotal) 个")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Trla.ink4)
+                            .padding(.trailing, 22)
+                    }
+
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                        GridItem(.flexible(), spacing: 12)],
+                              spacing: 12) {
+                        ForEach(playlistResults) { item in
+                            PlaylistRowCard(playlist: item)
+                                .contentShape(Rectangle())
+                                .onTapGesture { openedPlaylist = item }
+                        }
+                    }
+                    .padding(.horizontal, 18)
+
+                    if playlistResults.count < playlistTotal {
+                        Button {
+                            loadMorePlaylists()
+                        } label: {
+                            HStack(spacing: 7) {
+                                if isSearchingPlaylist {
+                                    ProgressView().scaleEffect(0.6).tint(.white)
+                                }
+                                Text(isSearchingPlaylist ? "加载中…" : "加载更多")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(Trla.ink2)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .liquidGlass(radius: 16)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isSearchingPlaylist)
+                        .padding(.horizontal, 18)
+                    }
+                } else if isSearchingPlaylist {
+                    HStack(spacing: 8) {
+                        ProgressView().scaleEffect(0.7).tint(.white)
+                        Text("正在找和「\(trimmedKeyword)」有关的歌单…")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.white.opacity(0.5))
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "rectangle.stack.badge.questionmark")
+                                .font(.system(size: 15))
+                                .foregroundStyle(Trla.ink3)
+                            Text("没找到「\(trimmedKeyword)」的歌单")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Trla.ink2)
+                        }
+                        Button {
+                            kind = .songs
+                            runSearch()
+                        } label: {
+                            Text("改成搜歌曲")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(Color.white.opacity(0.9)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                }
+
+                Color.clear.frame(height: 8)
+            }
+            .padding(.bottom, 20)
+        }
+    }
+
+    /// 搜歌单：只走网易云，按页取（type=1000）
+    private func runPlaylistSearch() {
+        guard !trimmedKeyword.isEmpty else { return }
+        isSearchingPlaylist = true
+        searchError = nil
+        MusicSearchService.shared.searchPlaylists(keyword: trimmedKeyword,
+                                                 limit: 30,
+                                                 offset: 0) { items, total, message in
+            isSearchingPlaylist = false
+            if let items {
+                playlistResults = items
+                playlistTotal = total
+            } else {
+                playlistResults = []
+                playlistTotal = 0
+                searchError = message ?? "歌单搜索失败"
+            }
+        }
+    }
+
+    private func loadMorePlaylists() {
+        guard !isSearchingPlaylist, !trimmedKeyword.isEmpty else { return }
+        isSearchingPlaylist = true
+        MusicSearchService.shared.searchPlaylists(keyword: trimmedKeyword,
+                                                 limit: 30,
+                                                 offset: playlistResults.count) { items, total, message in
+            isSearchingPlaylist = false
+            guard let items, !items.isEmpty else {
+                if let message { searchError = message }
+                return
+            }
+            let existing = Set(playlistResults.map { $0.id })
+            playlistResults += items.filter { !existing.contains($0.id) }
+            playlistTotal = max(playlistTotal, total)
         }
     }
 
@@ -1485,6 +1673,10 @@ struct SearchPageView: View {
     private func runSearch(record: Bool = false) {
         guard !trimmedKeyword.isEmpty else { return }
         if record { recordHistory(trimmedKeyword) }
+        if kind == .playlists {
+            runPlaylistSearch()
+            return
+        }
         isSearching = true
         searchError = nil
         hasMore = true
