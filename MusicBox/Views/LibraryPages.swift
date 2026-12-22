@@ -13,6 +13,8 @@ struct LikedView: View {
     @State private var isImporting = false
     @State private var importMessage: String?
     @State private var selectedPlaylist: Playlist?
+    @State private var showNewPlaylist = false
+    @State private var newPlaylistName = ""
 
     private var userPlaylists: [Playlist] {
         library.playlists.filter { $0.id != "liked" }
@@ -30,15 +32,14 @@ struct LikedView: View {
                         .padding(.horizontal, 20)
                 }
 
-                if !userPlaylists.isEmpty {
-                    sectionTitle("歌单")
-                    VStack(spacing: 8) {
-                        ForEach(userPlaylists) { playlist in
-                            playlistRow(playlist)
-                        }
+                sectionTitle("歌单")
+                VStack(spacing: 8) {
+                    ForEach(userPlaylists) { playlist in
+                        playlistRow(playlist)
                     }
-                    .padding(.horizontal, 18)
+                    newPlaylistCard
                 }
+                .padding(.horizontal, 18)
 
                 if !library.historySongs.isEmpty {
                     HStack(alignment: .firstTextBaseline) {
@@ -159,6 +160,18 @@ struct LikedView: View {
         } message: {
             Text("粘贴 https://music.163.com/playlist?id=xxx 这样的链接")
         }
+        .alert("新建歌单", isPresented: $showNewPlaylist) {
+            TextField("歌单名", text: $newPlaylistName)
+            Button("取消", role: .cancel) { newPlaylistName = "" }
+            Button("创建") {
+                let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { return }
+                library.addPlaylist(name: name, songs: [])
+                importMessage = "已创建歌单「\(name)」"
+            }
+        } message: {
+            Text("建好以后可以在任意歌曲上长按，选「加到歌单」")
+        }
     }
 
     private var header: some View {
@@ -238,20 +251,95 @@ struct LikedView: View {
         .buttonStyle(.plain)
     }
 
+    /// 空歌单不是问题，给用户一条能立刻走的路，而不是一屏空白
     private var emptyState: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 9) {
             Image(systemName: "heart")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(Color.white.opacity(0.2))
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(Color.white.opacity(0.16))
+
             Text("还没有收藏")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.6))
-            Text("在播放页点个心，歌就会出现在这里")
-                .font(.system(size: 12))
-                .foregroundStyle(Color.white.opacity(0.35))
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.62))
+
+            Text("播放时点个心，歌就收在这里")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.white.opacity(0.3))
+
+            HStack(spacing: 8) {
+                Button {
+                    NotificationCenter.default.post(name: .trlaOpenDiscover, object: nil)
+                } label: {
+                    Text("去发现找歌")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
+                        .background(
+                            LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.82)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showImport = true
+                } label: {
+                    Text("导入网易云歌单")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Trla.ink2)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
+                        .background(Capsule().stroke(Color.white.opacity(0.15), lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.top, 3)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 60)
+        .padding(.vertical, 22)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.white.opacity(0.035))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.7)
+                )
+        )
+        .padding(.horizontal, 18)
+    }
+
+    /// 歌单区的「新建」虚线卡：不建歌单也能看到入口
+    private var newPlaylistCard: some View {
+        Button {
+            newPlaylistName = ""
+            showNewPlaylist = true
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.white.opacity(0.05))
+                    Image(systemName: "plus")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Trla.ink3)
+                }
+                .frame(width: 46, height: 46)
+
+                Text("新建歌单")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(Trla.ink2)
+
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10),
+                                  style: StrokeStyle(lineWidth: 0.9, dash: [4, 3]))
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private func importPlaylist() {
@@ -1341,6 +1429,7 @@ struct SettingsPageView: View {
     @ObservedObject private var sourceEngine = SourceEngine.shared
     @ObservedObject private var player = PlayerEngine.shared
     @State private var showScripts = false
+    @State private var showHealth = false
     @State private var showSearchBase = false
     @State private var showDiagnostics = false
     @State private var searchBaseDraft = ""
@@ -1477,6 +1566,15 @@ struct SettingsPageView: View {
                             detail: MusicSearchService.shared.baseURL.isEmpty ? "网易云直连 · 自动" : "自定义中转")
                     }
                     .buttonStyle(.plain)
+
+                    Button {
+                        showHealth = true
+                    } label: {
+                        row(icon: "waveform.path.ecg",
+                            title: "音源可用性检测",
+                            detail: "逐项测搜索 / 取链 / 歌词")
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 group(title: "存储") {
@@ -1538,6 +1636,9 @@ struct SettingsPageView: View {
         }
         .sheet(isPresented: $showScripts) {
             SourceScriptsView()
+        }
+        .sheet(isPresented: $showHealth) {
+            SourceHealthView()
         }
         .sheet(isPresented: $showChangelog) {
             NavigationStack { ChangelogView() }

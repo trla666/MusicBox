@@ -67,14 +67,74 @@ final class QQMusicService {
             }
 
             if songs.isEmpty {
-                Diagnostics.error("QQ音乐", "无结果 HTTP \(code)")
-            } else {
-                Diagnostics.ok("QQ音乐", "\(songs.count) 首")
+                Diagnostics.error("QQ音乐", "主接口无结果 HTTP \(code)，转精简搜索")
+                // 2026-12-22 实测：client_search_cp 已被 QQ 收紧，稳定返回 HTTP 500，
+                // 这里兜底到 search 建议接口，虽然只回 4~6 条，但至少能用。
+                self.smartboxSearch(keyword: keyword, completion: completion)
+                return
             }
 
+            Diagnostics.ok("QQ音乐", "\(songs.count) 首")
+
             DispatchQueue.main.async {
-                completion(songs.isEmpty ? nil : songs,
-                           songs.isEmpty ? "QQ 音乐没有搜到结果（HTTP \(code)）" : nil)
+                completion(songs, nil)
+            }
+        }.resume()
+    }
+
+    /// 兜底：搜索建议接口（key=xxx），只回少量结果但没有风控
+    private func smartboxSearch(keyword: String,
+                                completion: @escaping ([Song]?, String?) -> Void) {
+        guard let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=\(encoded)&format=json") else {
+            DispatchQueue.main.async { completion(nil, "关键词无法编码") }
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+
+            guard let data, error == nil else {
+                let reason = error?.localizedDescription ?? "HTTP \(code)"
+                Diagnostics.error("QQ音乐", "精简搜索失败 \(reason)")
+                DispatchQueue.main.async { completion(nil, "QQ 音乐暂时不可用（\(reason)）") }
+                return
+            }
+
+            var songs: [Song] = []
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let box = root["data"] as? [String: Any],
+               let songBox = box["song"] as? [String: Any],
+               let list = songBox["itemlist"] as? [[String: Any]] {
+                for item in list {
+                    guard let mid = item["mid"] as? String, !mid.isEmpty,
+                          let name = item["name"] as? String, !name.isEmpty else { continue }
+                    let singer = (item["singer"] as? String) ?? "未知歌手"
+                    songs.append(Song(id: "tx_\(mid)",
+                                      title: name,
+                                      artist: singer,
+                                      album: "",
+                                      duration: 0,
+                                      coverURL: nil,
+                                      source: "QQ音乐",
+                                      sourceKey: "tx",
+                                      songmid: mid))
+                }
+            }
+
+            Diagnostics.log("QQ音乐", "精简搜索 \(songs.count) 首")
+
+            DispatchQueue.main.async {
+                if songs.isEmpty {
+                    completion(nil, "QQ 音乐接口现在不返回结果了，换网易云试试")
+                } else {
+                    completion(songs, "QQ 完整搜索被收紧，本地只拿到 \(songs.count) 条精简结果")
+                }
             }
         }.resume()
     }

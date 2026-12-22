@@ -3,6 +3,8 @@ import SwiftUI
 extension Notification.Name {
     /// 从发现页的引导卡跳到「设置 → 音源脚本」
     static let trlaOpenScripts = Notification.Name("trla.openScripts")
+    /// 从任何地方跳回「发现」页
+    static let trlaOpenDiscover = Notification.Name("trla.openDiscover")
 }
 
 struct RootView: View {
@@ -52,6 +54,11 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .trlaOpenScripts)) { _ in
             withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
                 tab = .settings
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .trlaOpenDiscover)) { _ in
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                tab = .home
             }
         }
     }
