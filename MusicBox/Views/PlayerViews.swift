@@ -795,16 +795,28 @@ struct NowPlayingView: View {
         .padding(.vertical, 14)
         .background {
             RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .fill(Color.white.opacity(0.055))
+                .fill(
+                    LinearGradient(colors: [Color.white.opacity(0.085), Color.white.opacity(0.032)],
+                                   startPoint: .top, endPoint: .bottom)
+                )
+                .overlay(
+                    // 顶部一层很淡的品牌色，让面板不是纯灰
+                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .fill(
+                            LinearGradient(colors: [Trla.accent.opacity(0.12), Color.clear],
+                                           startPoint: .top,
+                                           endPoint: .center)
+                        )
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 30, style: .continuous)
                         .strokeBorder(
-                            LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.035)],
+                            LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.03)],
                                            startPoint: .top, endPoint: .bottom),
                             lineWidth: 0.8
                         )
                 )
-                .shadow(color: .black.opacity(0.32), radius: 24, y: 12)
+                .shadow(color: .black.opacity(0.34), radius: 22, y: 12)
         }
         .padding(.horizontal, 14)
     }

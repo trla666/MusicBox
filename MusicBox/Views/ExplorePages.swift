@@ -131,7 +131,7 @@ struct OnlinePlaylistView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())
                     .padding(.top, 64)
                     .transition(.opacity)
             }
@@ -150,7 +150,7 @@ struct OnlinePlaylistView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 36, height: 36)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
             }
             .buttonStyle(.plain)
 

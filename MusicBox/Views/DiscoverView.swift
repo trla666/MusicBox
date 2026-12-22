@@ -162,7 +162,7 @@ struct DiscoverView: View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("歌单广场")
-                    .font(.system(size: 30, weight: .bold))
+                    .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(.white)
                 Text("\(category) · 每天换一批")
                     .font(.system(size: 11))

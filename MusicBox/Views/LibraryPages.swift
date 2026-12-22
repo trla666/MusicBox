@@ -469,7 +469,7 @@ struct PlaylistDetailView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())
                         .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.5))
                         .padding(.bottom, 26)
                         .transition(.opacity)
@@ -1143,14 +1143,24 @@ struct SearchPageView: View {
                     } label: {
                         Text(item.title)
                             .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? .black : Color.white.opacity(0.72))
+                            .foregroundStyle(selected ? .white : Color.white.opacity(0.70))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
                             .background {
                                 if selected {
-                                    Capsule().fill(Color.white.opacity(0.92))
+                                    Capsule().fill(
+                                        LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.76)],
+                                                       startPoint: .topLeading,
+                                                       endPoint: .bottomTrailing)
+                                    )
+                                    .overlay(
+                                        Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                                    )
                                 } else {
-                                    Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1)
+                                    Capsule().fill(Color.white.opacity(0.05))
+                                        .overlay(
+                                            Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
+                                        )
                                 }
                             }
                     }
@@ -1253,17 +1263,13 @@ struct SearchPageView: View {
 
     private var hint: some View {
         VStack(spacing: 18) {
-            VStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 34, weight: .light))
-                    .foregroundStyle(Color.white.opacity(0.18))
-                Text("输入歌名或歌手，回车搜索\n同时会搜本地歌库")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.white.opacity(0.35))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 40)
-            }
-            .padding(.top, 30)
+            TrlaEmptyState(
+                icon: "magnifyingglass",
+                title: "搜点什么吧",
+                hint: "输入歌名或歌手，回车搜索\n同时会搜本地歌库",
+                tint: Trla.accent2
+            )
+            .padding(.top, 4)
 
             if !searchHistory.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -1832,21 +1838,34 @@ struct SettingsPageView: View {
     }
 
     private func row(icon: String, title: String, detail: String) -> some View {
-        HStack(spacing: 13) {
+        HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 15))
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(Trla.ink2)
-                .frame(width: 24)
+                .frame(width: 28, height: 28)
+                .background(Color.white.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
             Text(title)
-                .font(.system(size: 15))
+                .font(.system(size: 14.5))
                 .foregroundStyle(.white)
-            Spacer()
+
+            Spacer(minLength: 8)
+
             Text(detail)
                 .font(.system(size: 12))
                 .foregroundStyle(Trla.ink3)
+                .lineLimit(1)
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 15)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .overlay(alignment: .bottom) {
+            // 行间细分隔线，设置页才不会糊成一整块
+            Rectangle()
+                .fill(Color.white.opacity(0.055))
+                .frame(height: 0.6)
+                .padding(.leading, 54)
+        }
     }
 }
 

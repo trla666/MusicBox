@@ -51,7 +51,7 @@ struct AddToPlaylistSheet: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())
                         .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.5))
                         .padding(.bottom, 26)
                         .transition(.opacity)
