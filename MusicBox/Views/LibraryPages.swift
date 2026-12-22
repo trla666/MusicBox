@@ -15,6 +15,8 @@ struct LikedView: View {
     @State private var selectedPlaylist: Playlist?
     @State private var showNewPlaylist = false
     @State private var newPlaylistName = ""
+    /// 点开的收藏歌单（在线）
+    @State private var openedSavedPlaylist: SavedPlaylist?
 
     private var userPlaylists: [Playlist] {
         library.playlists.filter { $0.id != "liked" }
@@ -42,6 +44,26 @@ struct LikedView: View {
                     newPlaylistCard
                 }
                 .padding(.horizontal, 18)
+
+                if !library.savedPlaylists.isEmpty {
+                    HStack(alignment: .firstTextBaseline) {
+                        sectionTitle("收藏的歌单")
+                        Spacer()
+                        Text("\(library.savedPlaylists.count) 个")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Trla.ink4)
+                            .padding(.trailing, 22)
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 12) {
+                            ForEach(library.savedPlaylists) { item in
+                                savedPlaylistCell(item)
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                    }
+                }
 
                 if !library.historySongs.isEmpty {
                     HStack(alignment: .firstTextBaseline) {
@@ -153,6 +175,11 @@ struct LikedView: View {
                 .environmentObject(library)
                 .environmentObject(player)
         }
+        .sheet(item: $openedSavedPlaylist) { item in
+            OnlinePlaylistView(playlistID: item.id, title: item.name, cover: item.cover)
+                .environmentObject(player)
+                .environmentObject(library)
+        }
         .alert("导入网易云歌单", isPresented: $showImport) {
             TextField("歌单链接或 id", text: $importText)
                 .textInputAutocapitalization(.never)
@@ -263,6 +290,44 @@ struct LikedView: View {
                 .foregroundStyle(Color.white.opacity(0.62))
         }
         .padding(.horizontal, 22)
+    }
+
+    /// 收藏的在线歌单：只存元信息，点开再拉歌
+    private func savedPlaylistCell(_ item: SavedPlaylist) -> some View {
+        Button {
+            openedSavedPlaylist = item
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                RemoteCover(url: item.cover, size: 96, corner: 14)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(4)
+                            .background(Color.black.opacity(0.42), in: Circle())
+                            .padding(5)
+                    }
+                Text(item.name)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(width: 96, alignment: .leading)
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                openedSavedPlaylist = item
+            } label: {
+                Label("打开", systemImage: "list.bullet")
+            }
+            Button(role: .destructive) {
+                library.removeSavedPlaylist(item.id)
+            } label: {
+                Label("取消收藏", systemImage: "heart.slash")
+            }
+        }
     }
 
     /// 收藏里还没落地的，一次性排进下载队列

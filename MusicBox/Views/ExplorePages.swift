@@ -250,6 +250,22 @@ struct OnlinePlaylistView: View {
                     .buttonStyle(.plain)
                     .disabled(songs.isEmpty)
                     .opacity(songs.isEmpty ? 0.4 : 1)
+
+                    Button {
+                        let saved = library.toggleSavePlaylist(id: playlistID,
+                                                               name: title,
+                                                               cover: cover,
+                                                               trackCount: songs.count)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        toast = saved ? "已收藏到「收藏 → 我的歌单」" : "已取消收藏"
+                    } label: {
+                        Image(systemName: library.isSavedPlaylist(playlistID) ? "heart.fill" : "heart")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(library.isSavedPlaylist(playlistID) ? Trla.accent : .white)
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.12), in: Circle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 

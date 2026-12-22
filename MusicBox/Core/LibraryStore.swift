@@ -10,6 +10,8 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var playlists: [Playlist] = [.liked]
     /// 最近播放（最新在前，最多 50 条，含在线歌曲）
     @Published private(set) var historySongs: [Song] = []
+    /// 收藏的在线歌单（只存元信息，点进去再拉歌）
+    @Published private(set) var savedPlaylists: [SavedPlaylist] = []
     /// 最近一次导入失败的原因，供界面提示
     @Published var lastImportError: String?
 
@@ -33,6 +35,7 @@ final class LibraryStore: ObservableObject {
         var songs: [Song]
         var playlists: [Playlist]
         var historySongs: [Song]?
+        var savedPlaylists: [SavedPlaylist]?
     }
 
     func load() {
@@ -43,21 +46,55 @@ final class LibraryStore: ObservableObject {
         songs = snapshot.songs
         playlists = snapshot.playlists.isEmpty ? [.liked] : snapshot.playlists
         historySongs = snapshot.historySongs ?? []
+        savedPlaylists = snapshot.savedPlaylists ?? []
     }
 
     func save() {
-        let snapshot = Snapshot(songs: songs, playlists: playlists, historySongs: historySongs)
+        let snapshot = Snapshot(songs: songs, playlists: playlists,
+                                historySongs: historySongs, savedPlaylists: savedPlaylists)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         guard let data = try? encoder.encode(snapshot) else { return }
         try? data.write(to: indexURL, options: .atomic)
     }
 
+    // MARK: - 收藏的在线歌单
+
+    func isSavedPlaylist(_ id: String) -> Bool {
+        savedPlaylists.contains { $0.id == id }
+    }
+
+    /// 点一次收藏，再点取消；返回收藏后的状态
+    @discardableResult
+    func toggleSavePlaylist(id: String,
+                            name: String,
+                            cover: String,
+                            creator: String = "",
+                            trackCount: Int = 0) -> Bool {
+        if let index = savedPlaylists.firstIndex(where: { $0.id == id }) {
+            savedPlaylists.remove(at: index)
+            save()
+            return false
+        }
+        savedPlaylists.insert(
+            SavedPlaylist(id: id, name: name, cover: cover, creator: creator, trackCount: trackCount),
+            at: 0
+        )
+        save()
+        return true
+    }
+
+    func removeSavedPlaylist(_ id: String) {
+        savedPlaylists.removeAll { $0.id == id }
+        save()
+    }
+
     // MARK: - 备份 / 恢复
 
     /// 把歌单、收藏、播放历史导成一个可读 JSON（不含音频文件本身，音频还在沙盒里）
     func exportBackup() -> URL? {
-        let snapshot = Snapshot(songs: songs, playlists: playlists, historySongs: historySongs)
+        let snapshot = Snapshot(songs: songs, playlists: playlists,
+                                historySongs: historySongs, savedPlaylists: savedPlaylists)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
@@ -414,4 +451,14 @@ final class LibraryStore: ObservableObject {
     func song(withID id: String) -> Song? {
         songs.first(where: { $0.id == id })
     }
+}
+
+/// 收藏的在线歌单（不存歌曲列表，只存元信息，避免本地库越来越肿）
+struct SavedPlaylist: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var cover: String
+    var creator: String
+    var trackCount: Int
+    var savedAt: Date = Date()
 }

@@ -4,8 +4,9 @@ import UniformTypeIdentifiers
 
 /// 发现页：歌单广场（含音源切换 / 标签选择 / 最热最新）+ 本地音乐
 struct DiscoverView: View {
+    // 不订阅 player：播放进度每 0.25 秒变一次，
+    // 一既订阅就会把整个歌单广场（几十张玻璃卡片）每秒重建 4 次
     @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var player: PlayerEngine
     @ObservedObject private var sourceEngine = SourceEngine.shared
 
     @State private var showImporter = false
@@ -325,12 +326,9 @@ struct DiscoverView: View {
         } else {
             LazyVStack(spacing: 10) {
                 ForEach(square) { item in
-                    Button {
-                        openedPlaylist = item
-                    } label: {
-                        PlaylistRowCard(playlist: item)
-                    }
-                    .buttonStyle(.plain)
+                    PlaylistRowCard(playlist: item)
+                        .contentShape(Rectangle())
+                        .onTapGesture { openedPlaylist = item }
                 }
             }
             .padding(.horizontal, 18)
@@ -467,7 +465,7 @@ struct DiscoverView: View {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(guessSongs) { song in
                             Button {
-                                player.play(song, queue: guessSongs)
+                                PlayerEngine.shared.play(song, queue: guessSongs)
                             } label: {
                                 VStack(alignment: .leading, spacing: 8) {
                                     CoverArt(song: song, size: 126, corner: 18)
@@ -573,7 +571,7 @@ struct DiscoverView: View {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(newSongs) { song in
                             Button {
-                                player.play(song, queue: newSongs)
+                                PlayerEngine.shared.play(song, queue: newSongs)
                             } label: {
                                 VStack(alignment: .leading, spacing: 8) {
                                     CoverArt(song: song, size: 126, corner: 18)
@@ -668,9 +666,7 @@ struct DiscoverView: View {
                         Button {
                             playSong(song)
                         } label: {
-                            SongRowView(song: song,
-                                        isCurrent: player.currentSong?.id == song.id,
-                                        isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                            SongRowView(song: song, followPlayer: true)
                         }
                         .buttonStyle(.plain)
                     }
@@ -746,7 +742,7 @@ struct DiscoverView: View {
     // MARK: - 行为
 
     private func playSong(_ song: Song) {
-        player.play(song, queue: library.songs)
+        PlayerEngine.shared.play(song, queue: library.songs)
     }
 
     private func handleImport(_ urls: [URL]) {
@@ -787,6 +783,8 @@ struct SortOption: Identifiable {
 struct PlaylistRowCard: View {
     let playlist: MusicSearchService.PlaylistSummary
 
+    @EnvironmentObject private var library: LibraryStore
+
     var body: some View {
         HStack(spacing: 14) {
             RemoteCover(url: playlist.cover, size: 84, corner: 16)
@@ -819,6 +817,27 @@ struct PlaylistRowCard: View {
         }
         .padding(12)
         .liquidGlass(radius: 22)
+        .overlay(alignment: .bottomTrailing) {
+            // 收藏按钮：放在卡片右下角，跟文字不抢位置
+            Button {
+                let saved = library.toggleSavePlaylist(id: playlist.id,
+                                                       name: playlist.name,
+                                                       cover: playlist.cover,
+                                                       creator: playlist.creator,
+                                                       trackCount: playlist.trackCount)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Diagnostics.ok("歌单收藏", "\(saved ? "收藏" : "取消")：\(playlist.name)")
+            } label: {
+                Image(systemName: library.isSavedPlaylist(playlist.id) ? "heart.fill" : "heart")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(library.isSavedPlaylist(playlist.id) ? Trla.accent : Color.white.opacity(0.42))
+                    .frame(width: 32, height: 32)
+                    .background(Color.white.opacity(0.06), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
+            }
+            .buttonStyle(.plain)
+            .padding(12)
+        }
     }
 
     private func metaItem(_ icon: String, _ text: String) -> some View {
@@ -1021,12 +1040,23 @@ struct SongRowView: View {
     /// 多选模式：左侧出现勾选圈，点击由外层切换选中
     var isSelecting: Bool = false
     var isSelected: Bool = false
+    /// 行自己跟随播放器判断高亮。
+    /// 这样外层列表不用订阅 player，播放进度只刷新可见的几行，不再刷整页
+    var followPlayer: Bool = false
 
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
     @State private var showAddToPlaylist = false
     @State private var showInfo = false
     @State private var showComments = false
+
+    private var currentFlag: Bool {
+        followPlayer ? (player.currentSong?.id == song.id) : isCurrent
+    }
+
+    private var playingFlag: Bool {
+        followPlayer ? (player.isPlaying && player.currentSong?.id == song.id) : isPlaying
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -1038,7 +1068,7 @@ struct SongRowView: View {
 
             CoverView(song: song, size: 50, corner: 11)
                 .overlay {
-                    if isCurrent {
+                    if currentFlag {
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .strokeBorder(Trla.accent.opacity(0.55), lineWidth: 1)
                     }
@@ -1047,7 +1077,7 @@ struct SongRowView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
                     .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(isCurrent ? Trla.accent : .white)
+                    .foregroundStyle(currentFlag ? Trla.accent : .white)
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     Text(song.artist)
@@ -1067,7 +1097,7 @@ struct SongRowView: View {
 
             Spacer(minLength: 8)
 
-            if isPlaying {
+            if playingFlag {
                 playingBars
             } else {
                 Text(durationText)
@@ -1079,7 +1109,7 @@ struct SongRowView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
         .background {
-            if isCurrent {
+            if currentFlag {
                 RoundedRectangle(cornerRadius: 15, style: .continuous)
                     .fill(
                         LinearGradient(
@@ -1175,7 +1205,7 @@ struct SongRowView: View {
 
     /// 正在播放的那行：三根跟着时间跳动的小柱，比静态波形图有生命感
     private var playingBars: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: !isPlaying)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: !playingFlag)) { context in
             HStack(alignment: .bottom, spacing: 2) {
                 ForEach(0..<3, id: \.self) { index in
                     bar(index: index, time: context.date.timeIntervalSinceReferenceDate)

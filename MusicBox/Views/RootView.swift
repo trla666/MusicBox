@@ -8,7 +8,9 @@ extension Notification.Name {
 }
 
 struct RootView: View {
-    @EnvironmentObject private var player: PlayerEngine
+    // 这里故意不观察 player：PlayerEngine 的 currentTime 每 0.25 秒变一次，
+    // 一旦这里订阅了，整屏背景渐变 + 所有玻璃卡片每秒要重绘 4次，
+    // 看起来就是「闪眼睛」。进度只让 MiniPlayerView / 播放页自己去订阅。
     @State private var tab: MainTab = .home
     @Namespace private var tabNamespace
     /// 冷启动从启动屏的底色淡入，避免"啪一下"出现内容
@@ -45,15 +47,8 @@ struct RootView: View {
             VStack(spacing: 0) {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .id(tab)
-                    .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .offset(x: 12)),
-                        removal: .opacity
-                    ))
 
                 MiniPlayerView()
-                    .animation(.spring(response: 0.42, dampingFraction: 0.86),
-                               value: player.currentSong?.id)
 
                 tabBar
             }

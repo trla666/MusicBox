@@ -56,8 +56,9 @@ struct GlassPanel: ViewModifier {
                         shape.fill(.ultraThinMaterial)
                         shape.fill(Color(red: 0.055, green: 0.055, blue: 0.072).opacity(0.30))
                     } else {
-                        // 轻量档：不采样身后内容，纯叠层，滚动零闪烁
-                        shape.fill(Color(red: 0.082, green: 0.079, blue: 0.100).opacity(0.90))
+                        // 轻量档：完全不透明实色。半透明就要跟身后内容合成，
+                        // 而身后是滚动中的图片，每帧都得重算 -> 看起来就是一亮一暗地闪
+                        shape.fill(Color(red: 0.082, green: 0.079, blue: 0.100))
                     }
 
                     // 折射体：上亮下暗，模拟玻璃厚度
@@ -76,33 +77,40 @@ struct GlassPanel: ViewModifier {
                         shape.fill(tint.opacity(0.13))
                     }
 
-                    // 左上镜面高光
-                    shape.fill(
-                        RadialGradient(
-                            colors: [Color.white.opacity(0.20), Color.white.opacity(0.0)],
-                            center: UnitPoint(x: 0.16, y: -0.05),
-                            startRadius: 0,
-                            endRadius: radius * 2.6
+                    // 左上镜面高光：只给固定元素。径向渐变在滚动列表里要每帧重算
+                    if frosted {
+                        shape.fill(
+                            RadialGradient(
+                                colors: [Color.white.opacity(0.20), Color.white.opacity(0.0)],
+                                center: UnitPoint(x: 0.16, y: -0.05),
+                                startRadius: 0,
+                                endRadius: radius * 2.6
+                            )
                         )
-                    )
+                    }
                 }
             }
             .overlay {
                 if stroke {
-                    shape.strokeBorder(
-                        AngularGradient(
-                            stops: [
-                                .init(color: Color.white.opacity(0.40), location: 0.00),
-                                .init(color: Color.white.opacity(0.055), location: 0.16),
-                                .init(color: Color.white.opacity(0.16), location: 0.36),
-                                .init(color: Color.white.opacity(0.028), location: 0.60),
-                                .init(color: Color.white.opacity(0.26), location: 0.82),
-                                .init(color: Color.white.opacity(0.40), location: 1.00)
-                            ],
-                            center: .center
-                        ),
-                        lineWidth: 1
-                    )
+                    if frosted {
+                        // 只有固定元素才用环形高光（角度渐变每帧重算）
+                        shape.strokeBorder(
+                            AngularGradient(
+                                stops: [
+                                    .init(color: Color.white.opacity(0.40), location: 0.00),
+                                    .init(color: Color.white.opacity(0.055), location: 0.16),
+                                    .init(color: Color.white.opacity(0.16), location: 0.36),
+                                    .init(color: Color.white.opacity(0.028), location: 0.60),
+                                    .init(color: Color.white.opacity(0.26), location: 0.82),
+                                    .init(color: Color.white.opacity(0.40), location: 1.00)
+                                ],
+                                center: .center
+                            ),
+                            lineWidth: 1
+                        )
+                    } else {
+                        shape.strokeBorder(Color.white.opacity(0.085), lineWidth: 0.9)
+                    }
                 }
             }
             .overlay(alignment: .top) {
@@ -120,12 +128,25 @@ struct GlassPanel: ViewModifier {
                     .allowsHitTesting(false)
             }
             .clipShape(shape)
-            // 先合成再投影：不加这行阴影会随内容变化反复重算，滚动时也是闪烁来源
-            .compositingGroup()
-            .shadow(color: Color.black.opacity(frosted ? 0.38 : 0.30),
-                    radius: frosted ? 16 : 9,
-                    x: 0,
-                    y: frosted ? 9 : 5)
+            // 轻量档不做投影：它本来就是实色矩形，
+            // compositingGroup + shadow 会让滚动时每帧重新光栅化，
+            // 那才是「改了玻璃还在闪」的真凶
+            .modifier(GlassShadow(frosted: frosted))
+    }
+}
+
+/// 只有毛玻璃档（tab 栏 / 迷你条 / 控制面板这类不动的元素）才投影
+private struct GlassShadow: ViewModifier {
+    let frosted: Bool
+
+    func body(content: Content) -> some View {
+        if frosted {
+            content
+                .compositingGroup()
+                .shadow(color: Color.black.opacity(0.38), radius: 16, x: 0, y: 9)
+        } else {
+            content
+        }
     }
 }
 
