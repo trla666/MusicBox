@@ -616,6 +616,8 @@ struct SettingsPageView: View {
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var sourceEngine = SourceEngine.shared
     @State private var showScripts = false
+    @State private var showSearchBase = false
+    @State private var searchBaseDraft = ""
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -645,13 +647,19 @@ struct SettingsPageView: View {
                             detail: "\(sourceEngine.scripts.count) 个 · 启用 \(sourceEngine.scripts.filter(\.isEnabled).count) 个")
                     }
                     .buttonStyle(.plain)
-                    row(icon: "server.rack",
-                        title: "搜索接口",
-                        detail: MusicSearchService.shared.baseURL.contains("workers.dev") ? "wow-origin" : "自定义")
+                    Button {
+                        searchBaseDraft = MusicSearchService.shared.baseURL
+                        showSearchBase = true
+                    } label: {
+                        row(icon: "server.rack",
+                            title: "搜索接口",
+                            detail: MusicSearchService.shared.baseURL.isEmpty ? "网易云直连 · 自动" : "自定义中转")
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 group(title: "关于") {
-                    row(icon: "info.circle", title: "版本", detail: "0.2.0")
+                    row(icon: "info.circle", title: "版本", detail: "0.6.0")
                     row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
                 }
 
@@ -660,6 +668,21 @@ struct SettingsPageView: View {
         }
         .sheet(isPresented: $showScripts) {
             SourceScriptsView()
+        }
+        .alert("自定义搜索中转", isPresented: $showSearchBase) {
+            TextField("https://你的域名", text: $searchBaseDraft)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("保存") {
+                let value = searchBaseDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                MusicSearchService.shared.baseURL = value
+            }
+            Button("恢复自动", role: .destructive) {
+                MusicSearchService.shared.baseURL = ""
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("留空恢复自动：优先网易云直连，不通再走内置 wow-origin。")
         }
     }
 

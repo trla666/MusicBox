@@ -92,7 +92,7 @@ struct DiscoverView: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.white)
 
-            Text("点右上角 + 从「文件」里选歌，\n或者把音频拖进 App 的文件夹")
+            Text("点右上角 + 从「文件」里选歌；\n也可以把音频放进「文件」App → 我的 iPhone → Trla，\n再点右上角刷新按钮")
                 .font(.system(size: 13))
                 .foregroundStyle(Color.white.opacity(0.4))
                 .multilineTextAlignment(.center)
@@ -202,13 +202,18 @@ struct DiscoverView: View {
     private func handleImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
+            library.lastImportError = nil
             var count = 0
             for url in urls {
                 if library.importAudio(from: url) != nil { count += 1 }
             }
-            showToast(count > 0 ? "已导入 \(count) 首" : "导入失败")
-        case .failure:
-            showToast("导入失败")
+            if count > 0 {
+                showToast("已导入 \(count) 首")
+            } else {
+                showToast(library.lastImportError ?? "导入失败")
+            }
+        case .failure(let error):
+            showToast("导入失败：\(error.localizedDescription)")
         }
     }
 

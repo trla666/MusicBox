@@ -1,20 +1,52 @@
 import Foundation
 
-/// 在线搜索、歌单与歌词。搜索走 wow-origin（网易云接口），播放地址交给洛雪音源脚本解析。
+/// 在线搜索、歌单与歌词。播放地址交给洛雪音源脚本解析。
+/// 搜索通道按顺序自动降级：自定义基址 → 网易云官方直连（国内可用）→ wow-origin。
 final class MusicSearchService {
     static let shared = MusicSearchService()
 
     private let defaultsKey = "trla.searchBase"
     static let defaultBase = "https://wow-origin.qq398736530.workers.dev"
+    /// 国内直连（不需要中转，无需登录）
+    static let neteaseBase = "https://music.163.com"
+
+    private static let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
     struct PlaylistFetch {
         var name: String
         var songs: [Song]
     }
 
+    /// 用户自定义的搜索基址；空串代表不使用自定义通道
     var baseURL: String {
-        get { UserDefaults.standard.string(forKey: defaultsKey) ?? Self.defaultBase }
+        get { UserDefaults.standard.string(forKey: defaultsKey) ?? "" }
         set { UserDefaults.standard.set(newValue, forKey: defaultsKey) }
+    }
+
+    /// wow 风格后端当前地址（自定义优先，否则内置）
+    var activeWowBase: String {
+        let custom = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return custom.isEmpty ? Self.defaultBase : custom
+    }
+
+    private enum Channel {
+        case netease          // 网易云官方老接口，GET，国内可直连
+        case wow(String)      // wow-origin 风格中转
+    }
+
+    /// 按优先级排好的通道列表
+    private var channels: [Channel] {
+        var list: [Channel] = []
+        let custom = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !custom.isEmpty {
+            list.append(.wow(custom))
+        }
+        list.append(.netease)
+        let builtin = Self.defaultBase
+        if custom != builtin {
+            list.append(.wow(builtin))
+        }
+        return list
     }
 
     // MARK: - 搜索
@@ -28,41 +60,123 @@ final class MusicSearchService {
             completion([], nil)
             return
         }
-
         let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        requestJSON(path: "/search?keywords=\(encoded)&limit=\(limit)&type=1") { root, error in
-            guard let root else {
-                completion(nil, error ?? "搜索失败")
+        attemptSearch(channels, index: 0, query: encoded, limit: limit, failures: [], completion: completion)
+    }
+
+    private func attemptSearch(_ list: [Channel],
+                               index: Int,
+                               query: String,
+                               limit: Int,
+                               failures: [String],
+                               completion: @escaping ([Song]?, String?) -> Void) {
+        guard index < list.count else {
+            completion(nil, failures.isEmpty ? "搜索失败" : "所有通道不可用：" + failures.joined(separator: " / "))
+            return
+        }
+
+        let channel = list[index]
+        let path: String
+        switch channel {
+        case .netease:
+            path = "/api/search/get?s=\(query)&type=1&limit=\(limit)&offset=0"
+        case .wow:
+            path = "/search?keywords=\(query)&limit=\(limit)&type=1"
+        }
+
+        requestJSON(channel: channel, path: path, timeout: 8) { [weak self] root, error in
+            guard let self else { return }
+
+            var rawSongs: [[String: Any]] = []
+            if let root {
+                if let result = root["result"] as? [String: Any],
+                   let songs = result["songs"] as? [[String: Any]] {
+                    rawSongs = songs
+                } else if let songs = root["songs"] as? [[String: Any]] {
+                    rawSongs = songs
+                }
+            }
+
+            let songs = rawSongs.compactMap { self.mapSong($0) }
+            guard !songs.isEmpty else {
+                var next = failures
+                next.append(error ?? "无结果")
+                self.attemptSearch(list, index: index + 1, query: query, limit: limit,
+                                   failures: next, completion: completion)
                 return
             }
 
-            // 兼容两种结构：{ result: { songs: [] } } 与 { songs: [] }
-            var rawSongs: [[String: Any]] = []
-            if let result = root["result"] as? [String: Any],
-               let songs = result["songs"] as? [[String: Any]] {
-                rawSongs = songs
-            } else if let songs = root["songs"] as? [[String: Any]] {
-                rawSongs = songs
+            // 网易云老接口不给封面，批量补一次
+            if case .netease = channel {
+                self.fillCovers(songs) { filled in completion(filled, nil) }
+            } else {
+                completion(songs, nil)
             }
+        }
+    }
 
-            completion(rawSongs.compactMap { self.mapSong($0) }, nil)
+    /// 用 /api/song/detail 批量补封面，失败就原样返回
+    private func fillCovers(_ songs: [Song], completion: @escaping ([Song]) -> Void) {
+        let ids = songs.compactMap { $0.songmid }.filter { !$0.isEmpty }
+        guard !ids.isEmpty else {
+            completion(songs)
+            return
+        }
+        let bracket = "[" + ids.joined(separator: ",") + "]"
+        let encoded = bracket.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        requestJSON(channel: .netease, path: "/api/song/detail?ids=\(encoded)", timeout: 8) { root, _ in
+            guard let root, let list = root["songs"] as? [[String: Any]] else {
+                completion(songs)
+                return
+            }
+            var covers: [String: String] = [:]
+            for item in list {
+                guard let sid = Self.intValue(item["id"]) else { continue }
+                if let al = item["al"] as? [String: Any],
+                   let pic = al["picUrl"] as? String, !pic.isEmpty {
+                    covers[String(sid)] = pic
+                }
+            }
+            let filled = songs.map { song -> Song in
+                guard (song.coverURL ?? "").isEmpty,
+                      let mid = song.songmid,
+                      let pic = covers[mid] else { return song }
+                var copy = song
+                copy.coverURL = pic
+                return copy
+            }
+            completion(filled)
         }
     }
 
     // MARK: - 歌单
 
     func fetchPlaylist(id: String, completion: @escaping (PlaylistFetch?, String?) -> Void) {
-        requestJSON(path: "/playlist/detail?id=\(id)") { [weak self] root, error in
+        fetchPlaylistViaWow(id: id) { [weak self] result, error in
+            if let result {
+                completion(result, nil)
+                return
+            }
+            self?.fetchPlaylistViaNetease(id: id) { direct, directError in
+                if let direct {
+                    completion(direct, nil)
+                } else {
+                    completion(nil, directError ?? error ?? "歌单获取失败")
+                }
+            }
+        }
+    }
+
+    private func fetchPlaylistViaWow(id: String, completion: @escaping (PlaylistFetch?, String?) -> Void) {
+        let channel = Channel.wow(activeWowBase)
+        requestJSON(channel: channel, path: "/playlist/detail?id=\(id)", timeout: 8) { [weak self] root, error in
             guard let self else { return }
             guard let root else {
                 completion(nil, error ?? "歌单信息获取失败")
                 return
             }
-
-            let detail = root["playlist"] as? [String: Any]
-            let name = detail?["name"] as? String ?? "网易云歌单"
-
-            self.requestJSON(path: "/playlist/track/all?id=\(id)&limit=1000&offset=0") { root2, error2 in
+            let name = (root["playlist"] as? [String: Any])?["name"] as? String ?? "网易云歌单"
+            self.requestJSON(channel: channel, path: "/playlist/track/all?id=\(id)&limit=1000&offset=0", timeout: 12) { root2, error2 in
                 guard let root2 else {
                     completion(nil, error2 ?? "歌曲列表获取失败")
                     return
@@ -78,43 +192,102 @@ final class MusicSearchService {
         }
     }
 
+    /// 直连兜底：老接口会把歌曲塞在 playlist.tracks 里
+    private func fetchPlaylistViaNetease(id: String, completion: @escaping (PlaylistFetch?, String?) -> Void) {
+        requestJSON(channel: .netease, path: "/api/playlist/detail?id=\(id)", timeout: 10) { [weak self] root, error in
+            guard let self else { return }
+            guard let root, let playlist = root["playlist"] as? [String: Any] else {
+                completion(nil, error ?? "歌单获取失败")
+                return
+            }
+            let name = playlist["name"] as? String ?? "网易云歌单"
+            let rawSongs = playlist["tracks"] as? [[String: Any]] ?? []
+            let songs = rawSongs.compactMap { self.mapSong($0) }
+            guard !songs.isEmpty else {
+                completion(nil, "这个歌单没有取到歌曲")
+                return
+            }
+            completion(PlaylistFetch(name: name, songs: songs), nil)
+        }
+    }
+
     // MARK: - 歌词
 
     func fetchLyric(songID: String, completion: @escaping (String?) -> Void) {
-        requestJSON(path: "/lyric?id=\(songID)") { root, _ in
-            guard let root else {
-                completion(nil)
-                return
-            }
-            if let lrc = root["lrc"] as? [String: Any],
-               let text = lrc["lyric"] as? String,
-               !text.isEmpty {
-                completion(text)
-                return
-            }
-            if let text = root["lyric"] as? String, !text.isEmpty {
-                completion(text)
-                return
-            }
+        attemptLyric(channels, index: 0, songID: songID, completion: completion)
+    }
+
+    private func attemptLyric(_ list: [Channel],
+                              index: Int,
+                              songID: String,
+                              completion: @escaping (String?) -> Void) {
+        guard index < list.count else {
             completion(nil)
+            return
         }
+        let channel = list[index]
+        let path: String
+        switch channel {
+        case .netease:
+            path = "/api/song/lyric?id=\(songID)&lv=-1&kv=-1&tv=-1"
+        case .wow:
+            path = "/lyric?id=\(songID)"
+        }
+
+        requestJSON(channel: channel, path: path, timeout: 8) { [weak self] root, _ in
+            if let text = Self.extractLyric(root), !text.isEmpty {
+                completion(text)
+                return
+            }
+            self?.attemptLyric(list, index: index + 1, songID: songID, completion: completion)
+        }
+    }
+
+    private static func extractLyric(_ root: [String: Any]?) -> String? {
+        guard let root else { return nil }
+        if let lrc = root["lrc"] as? [String: Any],
+           let text = lrc["lyric"] as? String, !text.isEmpty {
+            return text
+        }
+        if let text = root["lyric"] as? String, !text.isEmpty {
+            return text
+        }
+        return nil
     }
 
     // MARK: - 内部
 
-    private func requestJSON(path: String,
+    private func requestJSON(channel: Channel,
+                             path: String,
+                             timeout: TimeInterval,
                              completion: @escaping ([String: Any]?, String?) -> Void) {
-        guard let url = URL(string: baseURL + path) else {
+        let base: String
+        switch channel {
+        case .netease:
+            base = Self.neteaseBase
+        case .wow(let host):
+            base = host.hasSuffix("/") ? String(host.dropLast()) : host
+        }
+
+        guard let url = URL(string: base + path) else {
             completion(nil, "地址无效")
             return
         }
+
         var request = URLRequest(url: url)
-        request.timeoutInterval = 15
+        request.timeoutInterval = timeout
+        request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
+        if case .netease = channel {
+            request.setValue(Self.neteaseBase, forHTTPHeaderField: "Referer")
+            request.setValue("os=ios; appver=8.10.90;", forHTTPHeaderField: "Cookie")
+        }
 
         URLSession.shared.dataTask(with: request) { data, _, error in
             DispatchQueue.main.async {
                 if let error {
-                    completion(nil, "网络错误：\(error.localizedDescription)")
+                    let ns = error as NSError
+                    let text = ns.code == NSURLErrorTimedOut ? "请求超时" : error.localizedDescription
+                    completion(nil, "网络错误：\(text)")
                     return
                 }
                 guard let data,
@@ -131,19 +304,32 @@ final class MusicSearchService {
         guard let songID = Self.intValue(dict["id"]) else { return nil }
         let title = dict["name"] as? String ?? "未知歌曲"
 
-        let artistsArray = dict["ar"] as? [[String: Any]] ?? []
-        var artist = artistsArray.compactMap { $0["name"] as? String }.joined(separator: " / ")
-        if artist.isEmpty {
-            artist = dict["artists"] as? String ?? "未知歌手"
+        // 新接口用 ar，官方老接口用 artists（数组）
+        var artist = ""
+        if let ar = dict["ar"] as? [[String: Any]] {
+            artist = ar.compactMap { $0["name"] as? String }.joined(separator: " / ")
+        } else if let artists = dict["artists"] as? [[String: Any]] {
+            artist = artists.compactMap { $0["name"] as? String }.joined(separator: " / ")
+        }
+        if artist.isEmpty { artist = "未知歌手" }
+
+        // 新接口用 al，老接口用 album
+        var albumName = ""
+        var picUrl: String?
+        if let al = dict["al"] as? [String: Any] {
+            albumName = al["name"] as? String ?? ""
+            picUrl = al["picUrl"] as? String
+        } else if let album = dict["album"] as? [String: Any] {
+            albumName = album["name"] as? String ?? ""
+            picUrl = album["picUrl"] as? String
         }
 
-        let albumDict = dict["al"] as? [String: Any]
-        let albumName = albumDict?["name"] as? String ?? ""
-        let picUrl = albumDict?["picUrl"] as? String
-
+        // 新接口 dt，老接口 duration，都是毫秒
         var seconds: Double = 0
         if let dt = Self.intValue(dict["dt"]), dt > 0 {
             seconds = Double(dt) / 1000.0
+        } else if let dur = Self.intValue(dict["duration"]), dur > 0 {
+            seconds = Double(dur) / 1000.0
         }
 
         return Song(id: "wy_\(songID)",

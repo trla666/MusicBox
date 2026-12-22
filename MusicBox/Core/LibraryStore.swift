@@ -8,6 +8,8 @@ final class LibraryStore: ObservableObject {
 
     @Published private(set) var songs: [Song] = []
     @Published private(set) var playlists: [Playlist] = [.liked]
+    /// 最近一次导入失败的原因，供界面提示
+    @Published var lastImportError: String?
 
     private let fm = FileManager.default
 
@@ -55,28 +57,50 @@ final class LibraryStore: ObservableObject {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
-        do {
-            try fm.createDirectory(at: musicDir, withIntermediateDirectories: true)
-        } catch {
-            return nil
-        }
+        try? fm.createDirectory(at: musicDir, withIntermediateDirectories: true)
 
         let fileName = url.lastPathComponent
+        guard !fileName.isEmpty else {
+            lastImportError = "文件没有文件名"
+            return nil
+        }
         let dest = musicDir.appendingPathComponent(fileName)
         if fm.fileExists(atPath: dest.path) {
             try? fm.removeItem(at: dest)
         }
-        do {
-            try fm.copyItem(at: url, to: dest)
-        } catch {
-            return nil
+
+        // 1) 直接拷贝
+        if (try? fm.copyItem(at: url, to: dest)) != nil {
+            return finishImport(fileName: fileName)
         }
 
+        // 2) 走文件协调器（iCloud / 第三方文件提供者常用）
+        var coordinatorError: NSError?
+        var copied = false
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinatorError) { readURL in
+            if (try? fm.copyItem(at: readURL, to: dest)) != nil { copied = true }
+        }
+        if copied { return finishImport(fileName: fileName) }
+
+        // 3) 读进内存再落盘（小文件、受限路径兜底）
+        if let data = try? Data(contentsOf: url), !data.isEmpty,
+           (try? data.write(to: dest, options: .atomic)) != nil {
+            return finishImport(fileName: fileName)
+        }
+
+        let reason = coordinatorError?.localizedDescription
+            ?? "无法读取文件（若是 iCloud 文件，请先在「文件」App 里下载到本机）"
+        lastImportError = "\(fileName)：\(reason)"
+        return nil
+    }
+
+    private func finishImport(fileName: String) -> Song {
         let title = (fileName as NSString).deletingPathExtension
         let song = Song(title: title, localFile: fileName, source: "本地")
         songs.append(song)
         save()
         refreshMetadata(for: song.id)
+        lastImportError = nil
         return song
     }
 
