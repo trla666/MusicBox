@@ -343,6 +343,18 @@ final class PlayerEngine: ObservableObject {
     }
 
     /// 批量塞进队列尾部（搜索结果「加入队列」用），已在队列里的跳过
+    /// 插到当前这首后面：下一首就放它，队列其它歌顺延
+    func insertNext(_ song: Song) {
+        queue.removeAll { $0.id == song.id }
+        if let current = currentSong,
+           let index = queue.firstIndex(where: { $0.id == current.id }) {
+            queue.insert(song, at: min(index + 1, queue.count))
+        } else {
+            queue.insert(song, at: 0)
+        }
+        Diagnostics.log("队列", "《\(song.title)》插到下一首，共 \(queue.count) 首")
+    }
+
     func appendToQueue(_ songs: [Song]) {
         guard !songs.isEmpty else { return }
         var known = Set(queue.map(\.id))

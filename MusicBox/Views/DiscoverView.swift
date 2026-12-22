@@ -962,9 +962,12 @@ struct SongRowView: View {
     let song: Song
     var isCurrent: Bool = false
     var isPlaying: Bool = false
+    /// 在某个歌单详情里时传进来，菜单才会出现"从歌单移除"
+    var removalPlaylistID: String? = nil
 
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
+    @State private var showAddToPlaylist = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -1022,25 +1025,61 @@ struct SongRowView: View {
         }
         .contextMenu {
             Button {
-                player.play(song)
+                playNow()
             } label: {
                 Label("播放", systemImage: "play.fill")
             }
 
             Button {
+                player.insertNext(song)
+            } label: {
+                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+
+            Button {
+                library.ensureSong(song)
                 library.toggleLike(song.id)
             } label: {
                 Label(library.isLiked(song.id) ? "取消收藏" : "收藏",
                       systemImage: library.isLiked(song.id) ? "heart.slash" : "heart")
             }
 
+            Button {
+                showAddToPlaylist = true
+            } label: {
+                Label("加到歌单", systemImage: "text.badge.plus")
+            }
+
             if song.localFile == nil {
                 Button {
+                    library.ensureSong(song)
                     DownloadManager.shared.enqueue(song)
                 } label: {
                     Label("下载到本地", systemImage: "arrow.down.circle")
                 }
             }
+
+            if let playlistID = removalPlaylistID {
+                Divider()
+                Button(role: .destructive) {
+                    library.removeSong(song.id, fromPlaylist: playlistID)
+                } label: {
+                    Label("从歌单移除", systemImage: "minus.circle")
+                }
+            }
+        }
+        .sheet(isPresented: $showAddToPlaylist) {
+            AddToPlaylistSheet(song: song)
+                .environmentObject(library)
+        }
+    }
+
+    /// 点"播放"时不要破坏当前队列：歌本来在队列里就原地播，否则单曲开一个新队列
+    private func playNow() {
+        if player.queue.contains(where: { $0.id == song.id }) {
+            player.play(song)
+        } else {
+            player.play(song, queue: [song])
         }
     }
 

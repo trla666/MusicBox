@@ -355,6 +355,15 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
+    /// 把一首歌加进指定歌单（已经在了就不重复加，新加的放最前）
+    func addSong(_ songID: String, toPlaylist id: String) {
+        guard id != "liked" else { return }
+        guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
+        guard !playlists[index].songIDs.contains(songID) else { return }
+        playlists[index].songIDs.insert(songID, at: 0)
+        save()
+    }
+
     /// 把一首歌从歌单里拿掉（歌本身还在歌库里）
     func removeSong(_ songID: String, fromPlaylist id: String) {
         guard id != "liked" else { return }

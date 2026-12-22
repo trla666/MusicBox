@@ -314,20 +314,10 @@ struct PlaylistDetailView: View {
                             } label: {
                                 SongRowView(song: song,
                                             isCurrent: player.currentSong?.id == song.id,
-                                            isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                                            isPlaying: player.isPlaying && player.currentSong?.id == song.id,
+                                            removalPlaylistID: isLikedList ? nil : playlistID)
                             }
                             .buttonStyle(.plain)
-                            .contextMenu {
-                                Button {
-                                    player.play(song, queue: songs)
-                                } label: { Label("立即播放", systemImage: "play.fill") }
-                                if !isLikedList {
-                                    Button(role: .destructive) {
-                                        library.removeSong(song.id, fromPlaylist: playlistID)
-                                        flash("已移出歌单")
-                                    } label: { Label("从歌单移除", systemImage: "minus.circle") }
-                                }
-                            }
                         }
                     }
                 }
