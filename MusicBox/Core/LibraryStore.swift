@@ -53,6 +53,76 @@ final class LibraryStore: ObservableObject {
         try? data.write(to: indexURL, options: .atomic)
     }
 
+    // MARK: - 备份 / 恢复
+
+    /// 把歌单、收藏、播放历史导成一个可读 JSON（不含音频文件本身，音频还在沙盒里）
+    func exportBackup() -> URL? {
+        let snapshot = Snapshot(songs: songs, playlists: playlists, historySongs: historySongs)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(snapshot) else {
+            Diagnostics.error("备份", "编码失败")
+            return nil
+        }
+
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmm"
+        let url = documentsDir.appendingPathComponent("Trla备份-\(f.string(from: Date())).json")
+        do {
+            try data.write(to: url, options: .atomic)
+            Diagnostics.ok("备份", "导出 \(songs.count) 首 / \(playlists.count) 个歌单")
+            return url
+        } catch {
+            Diagnostics.error("备份", "写入失败 \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// 从备份恢复：按 id 去重合并，只增不删，绝不覆盖现有数据和本地音频
+    func importBackup(from url: URL) -> String {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+        guard let data = try? Data(contentsOf: url) else {
+            return "读不到这个文件"
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let snapshot = try? decoder.decode(Snapshot.self, from: data) else {
+            return "不像是 Trla 的备份文件"
+        }
+
+        var known = Set(songs.map(\.id))
+        var addedSongs = 0
+        for song in snapshot.songs where !known.contains(song.id) {
+            songs.append(song)
+            known.insert(song.id)
+            addedSongs += 1
+        }
+
+        var addedLists = 0
+        for list in snapshot.playlists {
+            if let idx = playlists.firstIndex(where: { $0.id == list.id }) {
+                playlists[idx].songIDs = Array(Set(playlists[idx].songIDs).union(list.songIDs))
+            } else {
+                playlists.append(list)
+                addedLists += 1
+            }
+        }
+        if !playlists.contains(where: { $0.id == "liked" }) {
+            playlists.insert(.liked, at: 0)
+        }
+
+        if historySongs.isEmpty, let history = snapshot.historySongs {
+            historySongs = history
+        }
+
+        save()
+        Diagnostics.ok("备份", "恢复 \(addedSongs) 首 / 新增 \(addedLists) 个歌单")
+        return "合并了 \(addedSongs) 首、\(addedLists) 个歌单"
+    }
+
     // MARK: - 播放历史
 
     /// 记录一次播放：同一首提到最前，最多留 50 条

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // MARK: - 收藏
 
@@ -892,6 +893,9 @@ struct SettingsPageView: View {
     @State private var showDiagnostics = false
     @State private var searchBaseDraft = ""
     @State private var storageMessage: String?
+    @State private var backupURL: URL?
+    @State private var showBackupPicker = false
+    @State private var dataMessage: String?
     @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
 
     var body: some View {
@@ -911,6 +915,31 @@ struct SettingsPageView: View {
                     row(icon: "arrow.down.circle", title: "已下载", detail: "\(library.downloadedSongs.count) 首")
                     row(icon: "heart", title: "收藏", detail: "\(library.likedSongs.count) 首")
                     row(icon: "clock.arrow.circlepath", title: "最近播放", detail: "\(library.historySongs.count) 首")
+                }
+
+                group(title: "数据") {
+                    Button {
+                        if let url = library.exportBackup() {
+                            backupURL = url
+                            dataMessage = "已生成 \(url.lastPathComponent)"
+                        } else {
+                            dataMessage = "导出失败，去诊断看日志"
+                        }
+                    } label: {
+                        row(icon: "square.and.arrow.up",
+                            title: "导出备份",
+                            detail: dataMessage ?? "歌单/收藏/历史 存成 JSON")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        showBackupPicker = true
+                    } label: {
+                        row(icon: "square.and.arrow.down",
+                            title: "从备份恢复",
+                            detail: "只增不删，不覆盖现有")
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 group(title: "播放") {
@@ -1024,6 +1053,19 @@ struct SettingsPageView: View {
         }
         .sheet(isPresented: $showScripts) {
             SourceScriptsView()
+        }
+        .sheet(isPresented: Binding(get: { backupURL != nil },
+                                    set: { if !$0 { backupURL = nil } })) {
+            if let url = backupURL {
+                ShareSheet(items: [url])
+            }
+        }
+        .sheet(isPresented: $showBackupPicker) {
+            SystemFilePicker(types: [.json], allowsMultiple: false) { urls in
+                showBackupPicker = false
+                guard let url = urls.first else { return }
+                dataMessage = library.importBackup(from: url)
+            }
         }
         .alert("自定义搜索中转", isPresented: $showSearchBase) {
             TextField("https://你的域名", text: $searchBaseDraft)
@@ -1178,4 +1220,16 @@ struct SettingsPageView: View {
         .padding(.horizontal, 15)
         .padding(.vertical, 15)
     }
+}
+
+// MARK: - 分享
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
