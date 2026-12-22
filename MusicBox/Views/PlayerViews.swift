@@ -414,7 +414,7 @@ struct NowPlayingView: View {
     }
 
     private var currentLyricIndex: Int? {
-        LRCParser.index(at: player.currentTime, in: lyricLines)
+        LRCParser.index(at: player.currentTime - player.lyricOffset, in: lyricLines)
     }
 
     private var lyricsStage: some View {
@@ -436,7 +436,7 @@ struct NowPlayingView: View {
                         ForEach(Array(lyricLines.enumerated()), id: \.element.id) { index, line in
                             // 点歌词直接跳到那一句（LyricLine.time 是毫秒）
                             Button {
-                                player.seek(to: line.time / 1000)
+                                player.seek(to: line.time / 1000 + player.lyricOffset)
                                 if !player.isPlaying { player.resume() }
                             } label: {
                                 Text(line.text)
@@ -482,6 +482,44 @@ struct NowPlayingView: View {
             LinearGradient(colors: [.clear, .white, .white, .clear],
                            startPoint: .top, endPoint: .bottom)
         )
+        .overlay(alignment: .topTrailing) {
+            if !lyricLines.isEmpty {
+                lyricOffsetMenu
+                    .padding(.trailing, 22)
+            }
+        }
+    }
+
+    /// 歌词对不齐时手动校准，正数表示把歌词往后推
+    private var lyricOffsetMenu: some View {
+        Menu {
+            ForEach([-1.0, -0.5, -0.3, 0.0, 0.3, 0.5, 1.0], id: \.self) { value in
+                Button {
+                    player.setLyricOffset(value)
+                } label: {
+                    Text(abs(player.lyricOffset - value) < 0.01
+                         ? "✓ \(offsetText(value))"
+                         : offsetText(value))
+                }
+            }
+            Button("恢复默认") { player.setLyricOffset(0) }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "waveform.badge.magnifyingglass")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(offsetText(player.lyricOffset))
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(Trla.ink2)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Color.white.opacity(0.06)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
+        }
+    }
+
+    private func offsetText(_ value: Double) -> String {
+        abs(value) < 0.01 ? "歌词同步" : String(format: "歌词 %+.1fs", value)
     }
 
     // MARK: 进度

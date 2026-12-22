@@ -25,6 +25,8 @@ final class PlayerEngine: ObservableObject {
 
     /// 睡眠定时剩余秒数（0 = 未启用）
     @Published private(set) var sleepRemaining: Int = 0
+    /// 歌词整体偏移（秒）。LRC 时间轴不准时，用它把歌词整体前后挪
+    @Published private(set) var lyricOffset: Double = UserDefaults.standard.double(forKey: "trla.lyricOffset")
 
     /// 播放倍速（0.5x ~ 2.0x）
     @Published private(set) var playbackRate: Float = 1.0
@@ -54,6 +56,13 @@ final class PlayerEngine: ObservableObject {
     }
 
     /// 开启睡眠定时（分钟），到点自动暂停
+    func setLyricOffset(_ value: Double) {
+        let clamped = max(-3, min(3, value))
+        lyricOffset = clamped
+        UserDefaults.standard.set(clamped, forKey: "trla.lyricOffset")
+        Diagnostics.log("歌词", "偏移调到 \(String(format: "%.1f", clamped))s")
+    }
+
     func startSleepTimer(minutes: Int) {
         sleepTimer?.invalidate()
         sleepTimer = nil
