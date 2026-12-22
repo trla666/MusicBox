@@ -277,14 +277,39 @@ final class CoverCache {
                                                    qos: .userInitiated,
                                                    attributes: .concurrent)
 
+    /// 远程封面的磁盘缓存。设置页「缓存管理」直接管这一块：
+    /// 容量可改、可清空，和本地数据（Music / Covers）分得清清楚楚。
+    /// 容量初值从 UserDefaults 读，之后随时可以 applyDiskLimit 改。
+    static let diskCache: URLCache = {
+        let mb = UserDefaults.standard.integer(forKey: CacheStore.limitKey)
+        let cap = (mb <= 0 ? CacheStore.defaultLimit.rawValue : mb) * 1024 * 1024
+        return URLCache(memoryCapacity: 32 * 1024 * 1024,
+                        diskCapacity: cap,
+                        diskPath: "trla_cover")
+    }()
+
+    /// 磁盘缓存当前占用（字节）
+    var diskUsage: Int { Self.diskCache.currentDiskUsage }
+
+    /// 磁盘缓存容量上限（字节）
+    var diskCapacity: Int { Self.diskCache.diskCapacity }
+
+    /// 改上限：URLCache 的 diskCapacity 运行时可改，超出的旧数据由系统自然淘汰
+    func applyDiskLimit(_ bytes: Int) {
+        Self.diskCache.diskCapacity = max(bytes, 8 * 1024 * 1024)
+    }
+
+    /// 清空磁盘缓存（网络封面）
+    func clearDisk() {
+        Self.diskCache.removeAllCachedResponses()
+    }
+
     private init() {
         memory.countLimit = 320
         memory.totalCostLimit = 80 * 1024 * 1024
 
         let config = URLSessionConfiguration.default
-        config.urlCache = URLCache(memoryCapacity: 32 * 1024 * 1024,
-                                   diskCapacity: 256 * 1024 * 1024,
-                                   diskPath: "trla_cover")
+        config.urlCache = Self.diskCache
         config.requestCachePolicy = .returnCacheDataElseLoad
         config.timeoutIntervalForRequest = 12
         session = URLSession(configuration: config)

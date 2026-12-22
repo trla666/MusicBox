@@ -62,8 +62,6 @@ struct DiscoverView: View {
                 recommendSection
                 toplistSection
                 newSongsSection
-                guessSection
-                localSection
                 Color.clear.frame(height: 8)
             }
             .padding(.top, 10)
@@ -73,7 +71,6 @@ struct DiscoverView: View {
             hasLoaded = true
             loadSquare()
             loadNewSongs()
-            loadGuess()
             loadRecommend()
             loadToplists()
         }

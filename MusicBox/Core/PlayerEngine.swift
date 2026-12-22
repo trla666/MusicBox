@@ -108,14 +108,41 @@ final class PlayerEngine: ObservableObject {
         }
     }
 
-    enum RepeatMode: String, CaseIterable {
-        case off, all, one
+    /// 四种「放完这首之后干什么」。
+    /// 以前是三档、而且前两档共用一张 `repeat` 图标，只有颜色不同，用户根本看不出自己在哪一档；
+    /// 现在四档四个形状、并且点一下弹菜单而不是逐档轮换，不用背顺序。
+    enum RepeatMode: String, CaseIterable, Identifiable {
+        case off        // 顺序播放：播完队尾就停
+        case all        // 列表循环
+        case one        // 单曲循环
+        case radio      // 漫游：队尾按当前歌手接着推
+
+        var id: String { rawValue }
 
         var icon: String {
             switch self {
-            case .off: return "repeat"
+            case .off: return "arrow.right"
             case .all: return "repeat"
             case .one: return "repeat.1"
+            case .radio: return "infinity"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .off: return "顺序播放"
+            case .all: return "列表循环"
+            case .one: return "单曲循环"
+            case .radio: return "漫游续歌"
+            }
+        }
+
+        var hint: String {
+            switch self {
+            case .off: return "播完就停"
+            case .all: return "播完回到第一首"
+            case .one: return "这首一直重播"
+            case .radio: return "队尾自动推同歌手"
             }
         }
     }
@@ -770,7 +797,10 @@ final class PlayerEngine: ObservableObject {
     func next() {
         guard !queue.isEmpty, let current = currentSong else { return }
         if isShuffle {
-            if let random = queue.randomElement(), queue.count > 1 {
+            // 随机时从「除当前这首以外」里抽。以前直接用 queue.randomElement()，
+            // 有概率抽到自己，用户点了下一首却还在唱同一首，看着像没反应。
+            let pool = queue.count > 1 ? queue.filter { $0.id != current.id } : queue
+            if let random = pool.randomElement() {
                 play(random)
                 return
             }
@@ -779,11 +809,16 @@ final class PlayerEngine: ObservableObject {
         let nextIndex = index + 1
         if nextIndex < queue.count {
             play(queue[nextIndex])
-        } else if repeatMode == .all {
+            return
+        }
+        // 走到队尾：只按 repeatMode 决定，不再看 autoRadio。
+        // 以前 autoRadio 默认开着，导致「顺序播放」永远停不下来，看着像循环关不掉。
+        switch repeatMode {
+        case .all:
             play(queue[0])
-        } else if autoRadio && !isRadioLoading {
-            continueRadio()
-        } else {
+        case .radio:
+            if isRadioLoading { pause() } else { continueRadio() }
+        case .off, .one:
             pause()
         }
     }
@@ -841,11 +876,15 @@ final class PlayerEngine: ObservableObject {
     }
 
     func cycleRepeatMode() {
-        switch repeatMode {
-        case .off: repeatMode = .all
-        case .all: repeatMode = .one
-        case .one: repeatMode = .off
-        }
+        let all = RepeatMode.allCases
+        let index = all.firstIndex(of: repeatMode) ?? 0
+        repeatMode = all[(index + 1) % all.count]
+    }
+
+    /// 菜单里直接选档：点哪个是哪个，不用记轮换顺序
+    func setRepeatMode(_ mode: RepeatMode) {
+        guard mode != repeatMode else { return }
+        repeatMode = mode
     }
 
     private func handleItemEnded() {

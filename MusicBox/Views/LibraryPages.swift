@@ -2,6 +2,111 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+// MARK: - 本地歌曲
+
+/// 「我的音乐」从发现页搬到这里：本地导入和下载落盘的全部歌曲。
+/// 独立成页是因为动辄上百首，直接摊在收藏页会把「我喜欢」挤出屏幕外。
+struct LocalSongsView: View {
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showImporter = false
+    @State private var toast: String?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                summaryBar
+
+                if library.songs.isEmpty {
+                    ScrollView { emptyState.padding(.top, 28) }
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(spacing: 4) {
+                            ForEach(library.songs) { song in
+                                SongRowView(song: song, followPlayer: true)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 10)
+                    }
+                }
+            }
+            .background(Trla.bg0)
+            .navigationTitle("本地歌曲")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showImporter = true } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showImporter) {
+                SystemFilePicker(types: [.audio], allowsMultiple: true) { urls in
+                    showImporter = false
+                    guard !urls.isEmpty else { return }
+                    library.lastImportError = nil
+                    var count = 0
+                    for url in urls {
+                        if library.importAudio(from: url) != nil { count += 1 }
+                    }
+                    showToast(count > 0 ? "已导入 \(count) 首" : (library.lastImportError ?? "导入失败"))
+                }
+                .ignoresSafeArea()
+            }
+            .trlaToast(toast, edge: .top)
+        }
+    }
+
+    private var summaryBar: some View {
+        HStack(spacing: 8) {
+            Text("\(library.songs.count) 首")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Trla.ink2)
+            Spacer()
+            Button {
+                library.rescanFolder()
+                showToast("本地已有 \(library.songs.count) 首")
+            } label: {
+                Label("刷新", systemImage: "arrow.clockwise")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Trla.ink2)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Trla.w(0.07), in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+    }
+
+    private var emptyState: some View {
+        TrlaEmptyState(
+            icon: "square.and.arrow.down",
+            title: "还没有本地歌曲",
+            hint: "点右上角 + 从「文件」选歌；\n或把音频放进「文件」→ 我的 iPhone → Trla，再点刷新",
+            actionTitle: "导入歌曲",
+            action: { showImporter = true }
+        )
+        .padding(.horizontal, 18)
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(.easeOut(duration: 0.15)) { toast = text }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            withAnimation(.easeIn(duration: 0.2)) { toast = nil }
+        }
+    }
+}
+
 // MARK: - 收藏
 
 struct LikedView: View {
@@ -16,6 +121,8 @@ struct LikedView: View {
     @State private var newPlaylistName = ""
     /// 点开的收藏歌单（在线）
     @State private var openedSavedPlaylist: SavedPlaylist?
+    /// 本地歌曲全列表（统计条第三格点进来）
+    @State private var showLocalSongs = false
 
     private var userPlaylists: [Playlist] {
         library.playlists.filter { $0.id != "liked" }
@@ -243,14 +350,20 @@ struct LikedView: View {
                      icon: "music.note.list",
                      tint: Trla.accent2)
             statDivider
-            statCell(value: "\(library.likedSongs.filter { $0.localFile != nil }.count)",
-                     label: "已下载",
-                     icon: "arrow.down.circle.fill",
-                     tint: Color(red: 0.42, green: 0.80, blue: 0.68))
+            statCell(value: "\(library.songs.count)",
+                     label: "本地歌曲",
+                     icon: "internaldrive.fill",
+                     tint: Color(red: 0.42, green: 0.80, blue: 0.68),
+                     action: { showLocalSongs = true })
         }
         .padding(.vertical, 13)
         .liquidGlass(radius: 20)
         .padding(.horizontal, 18)
+        .sheet(isPresented: $showLocalSongs) {
+            LocalSongsView()
+                .environmentObject(library)
+                .environmentObject(PlayerEngine.shared)
+        }
     }
 
     private var statDivider: some View {
@@ -259,7 +372,20 @@ struct LikedView: View {
             .frame(width: 0.8, height: 28)
     }
 
-    private func statCell(value: String, label: String, icon: String, tint: Color) -> some View {
+    @ViewBuilder
+    private func statCell(value: String, label: String, icon: String, tint: Color,
+                          action: (() -> Void)? = nil) -> some View {
+        if let action {
+            Button(action: action) {
+                statCellBody(value: value, label: label, icon: icon, tint: tint)
+            }
+            .buttonStyle(.plain)
+        } else {
+            statCellBody(value: value, label: label, icon: icon, tint: tint)
+        }
+    }
+
+    private func statCellBody(value: String, label: String, icon: String, tint: Color) -> some View {
         VStack(spacing: 5) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
@@ -275,6 +401,7 @@ struct LikedView: View {
                 .foregroundStyle(Trla.w(0.42))
         }
         .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
     }
 
     
@@ -532,10 +659,11 @@ struct PlaylistDetailView: View {
                                     PlayerEngine.shared.play(song, queue: songs)
                                 }
                             } label: {
-                                SongRowView(song: song, followPlayer: true,
+                                SongRowView(song: song,
                                             removalPlaylistID: isLikedList ? nil : playlistID,
                                             isSelecting: isSelecting,
-                                            isSelected: selection.contains(song.id))
+                                            isSelected: selection.contains(song.id),
+                                            followPlayer: true)
                             }
                             .buttonStyle(.plain)
                         }
@@ -1988,6 +2116,12 @@ struct SettingsPageView: View {
     @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
     @AppStorage("trla.miniLyric") private var showMiniLyric = true
     @AppStorage(TrlaAppearance.defaultsKey) private var appearanceRaw = TrlaAppearance.dark.rawValue
+    @AppStorage(CacheStore.limitKey) private var cacheLimitMB = CacheStore.defaultLimit.rawValue
+
+    /// 当前缓存上限档位（读写 UserDefaults 那一份，保证和 CacheStore 一致）
+    private var cacheLimit: CacheStore.Limit {
+        CacheStore.Limit(rawValue: cacheLimitMB) ?? CacheStore.defaultLimit
+    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -2096,12 +2230,11 @@ struct SettingsPageView: View {
                     }
                     .tint(Trla.accent)
 
-                    Toggle(isOn: $player.autoRadio) {
-                        row(icon: "infinity",
-                            title: "队列放完自动续歌",
-                            detail: player.autoRadio ? "按当前歌手接着推" : "放完就停")
-                    }
-                    .tint(Trla.accent)
+                    // 播完的行为已经并进播放页循环按钮的四档菜单（顺序/列表循环/单曲循环/漫游续歌）。
+                    // 这里不再放开关，否则两处都能改同一件事，用户改哪个都不知道。
+                    row(icon: "repeat",
+                        title: "播完怎么播",
+                        detail: "在播放页循环按钮里选")
 
                     Menu {
                         Button("关闭") { player.startSleepTimer(minutes: 0) }
@@ -2160,13 +2293,43 @@ struct SettingsPageView: View {
                 }
 
                 group(title: "存储") {
-                    row(icon: "internaldrive", title: "已下载音频", detail: Self.humanSize(Self.directorySize(AppPaths.musicDir)))
-                    row(icon: "photo", title: "封面缓存", detail: Self.humanSize(Self.directorySize(AppPaths.coverDir)))
+                    row(icon: "internaldrive", title: "已下载音频", detail: CacheStore.human(CacheStore.musicBytes))
+                    row(icon: "photo", title: "本地封面", detail: CacheStore.human(CacheStore.localCoverBytes))
+                    row(icon: "square.stack.3d.down.right",
+                        title: "网络封面缓存",
+                        detail: "\(CacheStore.human(CacheStore.coverCacheBytes)) / \(cacheLimit.label)")
+
+                    Button {
+                        let all = CacheStore.Limit.allCases
+                        let index = all.firstIndex(of: cacheLimit) ?? 0
+                        let next = all[(index + 1) % all.count]
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            cacheLimitMB = next.rawValue
+                            CoverCache.shared.applyDiskLimit(next.bytes)
+                        }
+                    } label: {
+                        row(icon: "slider.horizontal.3",
+                            title: "缓存上限",
+                            detail: "\(cacheLimit.label) · 点一下换档")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        CacheStore.clearCoverCache()
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        storageMessage = "网络缓存已清空"
+                    } label: {
+                        row(icon: "trash",
+                            title: "清空网络缓存",
+                            detail: storageMessage ?? "不动下载的歌和本地封面")
+                    }
+                    .buttonStyle(.plain)
 
                     Button {
                         cleanUnusedCovers()
                     } label: {
-                        row(icon: "trash", title: "清理未使用的封面", detail: storageMessage ?? "只删没被歌曲引用的")
+                        row(icon: "trash", title: "清理未使用的封面", detail: "只删没被歌曲引用的")
                     }
                     .buttonStyle(.plain)
 

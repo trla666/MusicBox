@@ -162,6 +162,11 @@ struct NowPlayingView: View {
     @State private var lyricRefetching = false
     @State private var lyricRefetchMessage: String?
     @State private var posterRequest: LyricPosterRequest?
+    /// 循环模式菜单：点循环按钮弹出，选完即收（不轮换，不用记顺序）
+    @State private var showRepeatMenu = false
+    /// 底部一行回执（「已打开随机播放」这种）
+    @State private var toastText: String?
+    @State private var toastWork: DispatchWorkItem?
 
     enum Mode { case cover, lyrics }
 
@@ -240,6 +245,20 @@ struct NowPlayingView: View {
                         try? await Task.sleep(nanoseconds: 1_500_000_000)
                         withAnimation(.easeOut(duration: 0.2)) { coverSaveMessage = nil }
                     }
+            }
+        }
+        .overlay(alignment: .top) {
+            // 模式开关的回执，跟封面保存提示同一个位置和质感，避免又多一套样式
+            if let toastText {
+                Text(toastText)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Trla.ink)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .liquidGlass(radius: 16)
+                    .padding(.top, 96)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
             }
         }
         .preferredColorScheme(.dark)
@@ -725,61 +744,134 @@ struct NowPlayingView: View {
 
     /// 进度条 + 播放控制装进一块独立玻璃板（参考歌一刀/QQ 音乐那种"底仓"结构）
     private var controlPanel: some View {
-        VStack(spacing: 2) {
-            progressArea
-            controls
-        }
-        .padding(.vertical, 14)
-        .background {
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .fill(
-                    LinearGradient(colors: [Trla.w(0.085), Trla.w(0.032)],
-                                   startPoint: .top, endPoint: .bottom)
-                )
-                .overlay(
-                    // 顶部一层很淡的品牌色，让面板不是纯灰
-                    RoundedRectangle(cornerRadius: 30, style: .continuous)
-                        .fill(
-                            LinearGradient(colors: [Trla.accent.opacity(0.12), Color.clear],
-                                           startPoint: .top,
-                                           endPoint: .center)
-                        )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 30, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(colors: [Trla.w(0.20), Trla.w(0.03)],
-                                           startPoint: .top, endPoint: .bottom),
-                            lineWidth: 0.8
-                        )
-                )
-                .shadow(color: .black.opacity(0.34), radius: 22, y: 12)
+        ZStack(alignment: .topTrailing) {
+            VStack(spacing: 2) {
+                progressArea
+                controls
+            }
+            .padding(.vertical, 14)
+            .background {
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .fill(
+                        LinearGradient(colors: [Trla.w(0.085), Trla.w(0.032)],
+                                       startPoint: .top, endPoint: .bottom)
+                    )
+                    .overlay(
+                        // 顶部一层很淡的品牌色，让面板不是纯灰
+                        RoundedRectangle(cornerRadius: 30, style: .continuous)
+                            .fill(
+                                LinearGradient(colors: [Trla.accent.opacity(0.12), Color.clear],
+                                               startPoint: .top,
+                                               endPoint: .center)
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 30, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(colors: [Trla.w(0.20), Trla.w(0.03)],
+                                               startPoint: .top, endPoint: .bottom),
+                                lineWidth: 0.8
+                            )
+                    )
+                    .shadow(color: .black.opacity(0.34), radius: 22, y: 12)
+            }
+
+            // 模式菜单：靠 offset 浮到面板上方。offset 不参与布局，所以能画到面板外面
+            if showRepeatMenu {
+                repeatMenuPanel
+                    .padding(.trailing, 8)
+                    .offset(y: -206)
+                    .zIndex(30)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottomTrailing)))
+            }
         }
         .padding(.horizontal, 14)
+    }
+
+    /// 四行模式菜单：点哪个是哪个，当前档打勾。不做逐档轮换——四档轮换等于让用户背顺序。
+    private var repeatMenuPanel: some View {
+        VStack(spacing: 0) {
+            ForEach(PlayerEngine.RepeatMode.allCases) { item in
+                Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    player.setRepeatMode(item)
+                    withAnimation(.easeOut(duration: 0.14)) { showRepeatMenu = false }
+                    showToast(item.hint.isEmpty ? item.title : "\(item.title) · \(item.hint)")
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(width: 20)
+                            .foregroundStyle(player.repeatMode == item ? Trla.accent : Trla.ink2)
+                        Text(item.title)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Trla.ink)
+                        Spacer(minLength: 10)
+                        if player.repeatMode == item {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Trla.accent)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 44)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(width: 190)
+        .background {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Trla.bg1)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Trla.w(0.10), lineWidth: 0.8)
+                )
+                .shadow(color: .black.opacity(0.42), radius: 18, y: 8)
+        }
+    }
+
+    /// 一句话回执，1.6 秒自己消失
+    private func showToast(_ text: String) {
+        toastWork?.cancel()
+        withAnimation(.easeOut(duration: 0.16)) { toastText = text }
+        let work = DispatchWorkItem {
+            withAnimation(.easeIn(duration: 0.2)) { toastText = nil }
+        }
+        toastWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
     }
 
     // MARK: 进度
 
     private var progressArea: some View {
-        PlaybackProgressArea(duration: player.duration) { ratio in
-            player.seek(to: ratio * max(player.duration, 1))
-        }
+        // 排法二：随机放进度条左头、循环放右头。它们是「改播放行为」的开关，
+        // 不该跟「上一首/下一首」混在一行里——那种混排让人分不清哪个是切歌哪个是改模式。
+        PlaybackProgressArea(
+            duration: player.duration,
+            onSeek: { ratio in player.seek(to: ratio * max(player.duration, 1)) },
+            isShuffle: player.isShuffle,
+            onShuffle: {
+                player.isShuffle.toggle()
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                showToast(player.isShuffle ? "已打开随机播放" : "已关闭随机播放")
+            },
+            repeatIcon: player.repeatMode.icon,
+            repeatActive: player.repeatMode != .off,
+            onRepeat: {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                withAnimation(.easeOut(duration: 0.16)) { showRepeatMenu.toggle() }
+            }
+        )
     }
 
     // MARK: 控制
 
     private var controls: some View {
         HStack(spacing: 0) {
-            Button {
-                player.isShuffle.toggle()
-            } label: {
-                Image(systemName: "shuffle")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(player.isShuffle ? Trla.accent : Trla.ink3)
-                    .frame(width: 52, height: 44)
-            }
-            .buttonStyle(.plain)
-
             Spacer(minLength: 0)
 
             Button {
@@ -824,19 +916,9 @@ struct NowPlayingView: View {
             .buttonStyle(.plain)
 
             Spacer(minLength: 0)
-
-            Button {
-                player.cycleRepeatMode()
-            } label: {
-                Image(systemName: player.repeatMode.icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(player.repeatMode == .off ? Trla.ink3 : Trla.accent)
-                    .frame(width: 52, height: 44)
-            }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 22)
-        .padding(.top, 8)
+        .padding(.top, 6)
     }
 
     // MARK: 底部
@@ -963,13 +1045,30 @@ private struct PlaybackProgressArea: View {
 
     let duration: Double
     let onSeek: (Double) -> Void
+    var isShuffle: Bool = false
+    var onShuffle: () -> Void = {}
+    var repeatIcon: String = "repeat"
+    var repeatActive: Bool = false
+    var onRepeat: () -> Void = {}
 
     @ObservedObject private var progress = PlaybackProgress.shared
 
+    /// 左右两个模式按钮的宽度，时间行要按它缩进才能跟进度条两端对齐
+    private let sideWidth: CGFloat = 40
+    private let gap: CGFloat = 8
+
     var body: some View {
         VStack(spacing: 2) {
-            SeekBar(progress: duration > 0 ? min(max(progress.time / duration, 0), 1) : 0,
-                    onSeek: onSeek)
+            HStack(spacing: gap) {
+                modeButton(icon: "shuffle",
+                           active: isShuffle,
+                           action: onShuffle)
+                SeekBar(progress: duration > 0 ? min(max(progress.time / duration, 0), 1) : 0,
+                        onSeek: onSeek)
+                modeButton(icon: repeatIcon,
+                           active: repeatActive,
+                           action: onRepeat)
+            }
             HStack {
                 Text(Self.timeText(progress.time))
                 Spacer()
@@ -977,8 +1076,24 @@ private struct PlaybackProgressArea: View {
             }
             .font(.system(size: 10.5, weight: .medium).monospacedDigit())
             .foregroundStyle(Trla.ink3)
+            .padding(.horizontal, sideWidth + gap)
         }
-        .padding(.horizontal, 26)
+        .padding(.horizontal, 12)
+    }
+
+    private func modeButton(icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(active ? Trla.accent : Trla.ink3)
+                .frame(width: sideWidth, height: sideWidth)
+                .background {
+                    Circle()
+                        .fill(active ? Trla.accent.opacity(0.16) : Color.clear)
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
     }
 
     static func timeText(_ seconds: Double) -> String {

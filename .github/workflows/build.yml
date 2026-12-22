@@ -64,13 +64,13 @@ jobs:
           mkdir -p build/Payload
           cp -R build/MusicBox.xcarchive/Products/Applications/MusicBox.app build/Payload/
           cd build
-          zip -qry MusicBox.ipa Payload
-          ls -lh MusicBox.ipa
-          echo "IPA_SIZE=$(du -h MusicBox.ipa | cut -f1)" >> $GITHUB_ENV
+          zip -qry Trla.ipa Payload
+          ls -lh Trla.ipa
+          echo "IPA_SIZE=$(du -h Trla.ipa | cut -f1)" >> $GITHUB_ENV
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: MusicBox-unsigned-ipa
-          path: build/MusicBox.ipa
+          name: Trla-unsigned-ipa
+          path: build/Trla.ipa
           if-no-files-found: error

@@ -16,6 +16,8 @@ struct MusicBoxApp: App {
     init() {
         // 先握手一次诊断日志，保证启动就有会话头，崩溃时有地方写
         Diagnostics.log("启动", "App 初始化完成")
+        // 网络封面缓存超上限就清一次。只在这里做一次，不设定时任务——省电，也不会听着歌被清。
+        CacheStore.enforceLimitIfNeeded()
     }
 
     var body: some Scene {
