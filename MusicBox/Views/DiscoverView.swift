@@ -103,19 +103,7 @@ struct DiscoverView: View {
                 .environmentObject(PlayerEngine.shared)
                 .environmentObject(library)
         }
-        .overlay(alignment: .top) {
-            if let toast {
-                Text(toast)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
-                    .padding(.top, 6)
-                    .transition(.opacity)
-            }
-        }
+        .trlaToast(toast, edge: .top)
     }
 
     // MARK: - 顶部
@@ -128,7 +116,7 @@ struct DiscoverView: View {
             HStack(spacing: 12) {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .frame(width: 38, height: 38)
                     .background(
                         LinearGradient(colors: [Trla.accent, Trla.accent2],
@@ -139,7 +127,7 @@ struct DiscoverView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("还没导入音源脚本")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Trla.ink)
                     Text("不导也能靠酷我兜底，导了才是完整曲库")
                         .font(.system(size: 11))
                         .foregroundStyle(Trla.ink3)
@@ -164,7 +152,7 @@ struct DiscoverView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("歌单广场")
                     .font(.system(size: 33, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
 
                 Spacer()
 
@@ -174,10 +162,10 @@ struct DiscoverView: View {
                 } label: {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.82))
+                        .foregroundStyle(Trla.w(0.82))
                         .frame(width: 36, height: 36)
                         .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
+                        .overlay(Circle().strokeBorder(Trla.w(0.07), lineWidth: 0.8))
                 }
                 .buttonStyle(.plain)
 
@@ -187,17 +175,17 @@ struct DiscoverView: View {
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Trla.ink)
                         .frame(width: 36, height: 36)
                         .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
+                        .overlay(Circle().strokeBorder(Trla.w(0.07), lineWidth: 0.8))
                 }
                 .buttonStyle(.plain)
             }
 
             Text("\(category) · 每天换一批 · 共 \(square.count) 个")
                 .font(.system(size: 11.5))
-                .foregroundStyle(Color.white.opacity(0.34))
+                .foregroundStyle(Trla.w(0.34))
         }
         .padding(.horizontal, 18)
     }
@@ -232,10 +220,10 @@ struct DiscoverView: View {
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(Trla.ink3)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Trla.ink)
             .padding(.horizontal, 11)
             .padding(.vertical, 7)
-            .background(Color.white.opacity(0.07), in: Capsule())
+            .background(Trla.w(0.07), in: Capsule())
             .fixedSize()
         }
     }
@@ -255,10 +243,10 @@ struct DiscoverView: View {
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(Trla.ink3)
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Trla.ink)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 7)
-                .background(Color.white.opacity(0.07), in: Capsule())
+                .background(Trla.w(0.07), in: Capsule())
                 .fixedSize()
             }
             .buttonStyle(.plain)
@@ -276,7 +264,7 @@ struct DiscoverView: View {
                     } label: {
                         Text(option.label)
                             .font(.system(size: 13, weight: sort == option.key ? .semibold : .regular))
-                            .foregroundStyle(sort == option.key ? Color.white : Color.white.opacity(0.4))
+                            .foregroundStyle(sort == option.key ? Trla.ink : Trla.w(0.4))
                     }
                     .buttonStyle(.plain)
                 }
@@ -292,14 +280,16 @@ struct DiscoverView: View {
         if let platform = sourcePlatform, !platform.hasPlaylistSquare {
             tipCard("「\(sourceName)」没有公开的歌单接口，歌单广场只在网易云可用。\n想听 \(sourceName) 的歌，去搜索页切到它搜。")
         } else if isLoadingSquare && square.isEmpty {
-            VStack(spacing: 10) {
-                ProgressView().tint(.white)
-                Text("正在加载歌单…")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.white.opacity(0.4))
+            // 骨架屏：卡片位置和加载完一样，不会"先转圈再跳出来"
+            SkeletonPulse {
+                LazyVStack(spacing: 10) {
+                    ForEach(0..<5, id: \.self) { _ in
+                        SkeletonPlaylistRow()
+                    }
+                }
+                .padding(.horizontal, 18)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 40)
+            .padding(.top, 2)
         } else if let squareError, square.isEmpty {
             VStack(spacing: 12) {
                 Text(squareError)
@@ -312,10 +302,10 @@ struct DiscoverView: View {
                 } label: {
                     Text("重试")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Trla.bg0)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 8)
-                        .background(Color.white, in: Capsule())
+                        .background(Trla.ink, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -338,12 +328,12 @@ struct DiscoverView: View {
     private func tipCard(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 12))
-            .foregroundStyle(Color.white.opacity(0.45))
+            .foregroundStyle(Trla.w(0.45))
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 24)
             .padding(.horizontal, 20)
-            .background(Color.white.opacity(0.04),
+            .background(Trla.w(0.04),
                         in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .padding(.horizontal, 18)
     }
@@ -356,7 +346,7 @@ struct DiscoverView: View {
         if sourcePlatform == .netease, !recommend.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    sectionTitle("为你推荐")
+                    SectionHeader(text: "为你推荐")
                     Spacer()
                     Button {
                         loadRecommend()
@@ -393,7 +383,7 @@ struct DiscoverView: View {
     private var toplistSection: some View {
         if sourcePlatform == .netease, !toplists.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                sectionTitle("排行榜")
+                SectionHeader(text: "排行榜")
                     .padding(.leading, 20)
                     .padding(.trailing, 20)
 
@@ -442,7 +432,7 @@ struct DiscoverView: View {
         if !guessSongs.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    sectionTitle("猜你喜欢")
+                    SectionHeader(text: "猜你喜欢")
                     if !guessArtists.isEmpty {
                         Text("因为常听 \(guessArtists.joined(separator: "、"))")
                             .font(.system(size: 10.5))
@@ -472,7 +462,7 @@ struct DiscoverView: View {
                                         .overlay(alignment: .bottomTrailing) {
                                             Image(systemName: "sparkles")
                                                 .font(.system(size: 9, weight: .bold))
-                                                .foregroundStyle(.white.opacity(0.85))
+                                                .foregroundStyle(Trla.w(0.85))
                                                 .padding(5)
                                                 .background(Circle().fill(Color.black.opacity(0.35)))
                                                 .padding(6)
@@ -554,7 +544,7 @@ struct DiscoverView: View {
         if !newSongs.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    sectionTitle("新歌速递")
+                    SectionHeader(text: "新歌速递")
                     Spacer()
                     Button {
                         loadNewSongs()
@@ -610,7 +600,7 @@ struct DiscoverView: View {
     private var localSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                sectionTitle("我的音乐")
+                SectionHeader(text: "我的音乐")
                 Spacer()
                 Button {
                     library.rescanFolder()
@@ -618,15 +608,15 @@ struct DiscoverView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.6))
+                        .foregroundStyle(Trla.w(0.6))
                         .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.07), in: Circle())
+                        .background(Trla.w(0.07), in: Circle())
                 }
                 .buttonStyle(.plain)
 
                 Text("\(library.songs.count) 首")
                     .font(.system(size: 12))
-                    .foregroundStyle(Color.white.opacity(0.35))
+                    .foregroundStyle(Trla.w(0.35))
                     .padding(.trailing, 18)
             }
 
@@ -644,12 +634,12 @@ struct DiscoverView: View {
                                         CoverView(song: song, size: 118, corner: 16)
                                         Text(song.title)
                                             .font(.system(size: 12.5, weight: .medium))
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(Trla.ink)
                                             .lineLimit(1)
                                             .frame(width: 118, alignment: .leading)
                                         Text(song.artist)
                                             .font(.system(size: 10.5))
-                                            .foregroundStyle(Color.white.opacity(0.4))
+                                            .foregroundStyle(Trla.w(0.4))
                                             .lineLimit(1)
                                             .frame(width: 118, alignment: .leading)
                                     }
@@ -684,7 +674,7 @@ struct DiscoverView: View {
             actionTitle: "导入歌曲",
             action: { showImporter = true }
         )
-        .background(Color.white.opacity(0.035),
+        .background(Trla.w(0.035),
                     in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .padding(.horizontal, 18)
     }
@@ -695,19 +685,7 @@ struct DiscoverView: View {
 
     // MARK: - 小组件
 
-    private func sectionTitle(_ text: String) -> some View {
-        HStack(spacing: 9) {
-            RoundedRectangle(cornerRadius: 1.6, style: .continuous)
-                .fill(LinearGradient(colors: [Trla.accent, Trla.accent2],
-                                     startPoint: .top, endPoint: .bottom))
-                .frame(width: 3, height: 15)
-
-            Text(text)
-                .font(.system(size: 19, weight: .bold))
-                .foregroundStyle(.white)
-        }
-        .padding(.horizontal, 18)
-    }
+    
 
     // MARK: - 数据
 
@@ -792,14 +770,14 @@ struct PlaylistRowCard: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text(playlist.name)
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 if !playlist.creator.isEmpty {
                     Text(playlist.creator)
                         .font(.system(size: 12))
-                        .foregroundStyle(Color.white.opacity(0.42))
+                        .foregroundStyle(Trla.w(0.52))
                         .lineLimit(1)
                 }
 
@@ -830,10 +808,10 @@ struct PlaylistRowCard: View {
             } label: {
                 Image(systemName: library.isSavedPlaylist(playlist.id) ? "heart.fill" : "heart")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(library.isSavedPlaylist(playlist.id) ? Trla.accent : Color.white.opacity(0.42))
+                    .foregroundStyle(library.isSavedPlaylist(playlist.id) ? Trla.accent : Trla.w(0.52))
                     .frame(width: 32, height: 32)
-                    .background(Color.white.opacity(0.06), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
+                    .background(Trla.w(0.08), in: Circle())
+                    .overlay(Circle().strokeBorder(Trla.w(0.12), lineWidth: 0.7))
             }
             .buttonStyle(.plain)
             .padding(12)
@@ -847,7 +825,7 @@ struct PlaylistRowCard: View {
             Text(text)
                 .font(.system(size: 11))
         }
-        .foregroundStyle(Color.white.opacity(0.35))
+        .foregroundStyle(Trla.w(0.45))
     }
 
     private var playCountText: String {
@@ -887,14 +865,14 @@ struct TagPickerSheet: View {
                     HStack {
                         Text("标签选择")
                             .font(.system(size: 22, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Trla.ink)
                         Spacer()
                         Button {
                             dismiss()
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 24))
-                                .foregroundStyle(Color.white.opacity(0.28))
+                                .foregroundStyle(Trla.w(0.28))
                         }
                         .buttonStyle(.plain)
                     }
@@ -925,14 +903,14 @@ struct TagPickerSheet: View {
         } label: {
             Text(title)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(selected ? .white : Color.white.opacity(0.7))
+                .foregroundStyle(selected ? Trla.ink : Trla.w(0.7))
                 .padding(.horizontal, 18)
                 .padding(.vertical, 9)
                 .background {
                     if selected {
-                        Capsule().fill(Color.white.opacity(0.18))
+                        Capsule().fill(Trla.w(0.18))
                     } else {
-                        Capsule().fill(Color.white.opacity(0.08))
+                        Capsule().fill(Trla.w(0.08))
                     }
                 }
         }
@@ -943,7 +921,7 @@ struct TagPickerSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.5))
+                .foregroundStyle(Trla.w(0.5))
 
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(tags, id: \.self) { tag in
@@ -953,16 +931,16 @@ struct TagPickerSheet: View {
                     } label: {
                         Text(tag)
                             .font(.system(size: 12.5))
-                            .foregroundStyle(selected ? Color.black : Color.white.opacity(0.8))
+                            .foregroundStyle(selected ? Trla.bg0 : Trla.w(0.8))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                             .background {
                                 if selected {
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(Color.white.opacity(0.9))
+                                        .fill(Trla.ink)
                                 } else {
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(Color.white.opacity(0.07))
+                                        .fill(Trla.w(0.07))
                                 }
                             }
                     }
@@ -987,14 +965,14 @@ struct RecentPlaySheet: View {
                 HStack {
                     Text("最近播放")
                         .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Trla.ink)
                     Spacer()
                     Button {
                         dismiss()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 24))
-                            .foregroundStyle(Color.white.opacity(0.28))
+                            .foregroundStyle(Trla.w(0.28))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1043,19 +1021,26 @@ struct SongRowView: View {
     /// 行自己跟随播放器判断高亮。
     /// 这样外层列表不用订阅 player，播放进度只刷新可见的几行，不再刷整页
     var followPlayer: Bool = false
+    /// 行点击。传进来之后由行自己处理，外层不要再包 Button
+    /// （包着 Button 的话，行里的 ⋯ 菜单会被外层吞掉点不到）
+    var onTap: (() -> Void)? = nil
+    /// 右侧常驻的 ⋯：功能不用再靠"猜长按"
+    var showsMenu: Bool = true
 
     @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var player: PlayerEngine
+    /// 只订阅「哪首在播 / 在不在播」，不订阅播放器本身：
+    /// 播放进度每 0.25 秒刷新一次，订阅了整个播放器，列表所有可见行都会跟着重算
+    @ObservedObject private var nowPlaying = NowPlayingState.shared
     @State private var showAddToPlaylist = false
     @State private var showInfo = false
     @State private var showComments = false
 
     private var currentFlag: Bool {
-        followPlayer ? (player.currentSong?.id == song.id) : isCurrent
+        followPlayer ? (nowPlaying.currentSongID == song.id) : isCurrent
     }
 
     private var playingFlag: Bool {
-        followPlayer ? (player.isPlaying && player.currentSong?.id == song.id) : isPlaying
+        followPlayer ? (nowPlaying.isPlaying && nowPlaying.currentSongID == song.id) : isPlaying
     }
 
     var body: some View {
@@ -1063,7 +1048,7 @@ struct SongRowView: View {
             if isSelecting {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(isSelected ? Trla.accent : Color.white.opacity(0.22))
+                    .foregroundStyle(isSelected ? Trla.accent : Trla.w(0.22))
             }
 
             CoverView(song: song, size: 50, corner: 11)
@@ -1077,20 +1062,20 @@ struct SongRowView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
                     .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(currentFlag ? Trla.accent : .white)
+                    .foregroundStyle(currentFlag ? Trla.accent : Trla.ink)
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     Text(song.artist)
                         .font(.system(size: 12))
-                        .foregroundStyle(Color.white.opacity(0.42))
+                        .foregroundStyle(Trla.w(0.52))
                         .lineLimit(1)
                     if song.localFile == nil {
                         Text(song.source)
                             .font(.system(size: 9))
-                            .foregroundStyle(Color.white.opacity(0.3))
+                            .foregroundStyle(Trla.w(0.36))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
-                            .background(Color.white.opacity(0.07), in: Capsule())
+                            .background(Trla.w(0.07), in: Capsule())
                     }
                 }
             }
@@ -1103,7 +1088,7 @@ struct SongRowView: View {
                 Text(durationText)
                     .font(.system(size: 11))
                     .monospacedDigit()
-                    .foregroundStyle(Color.white.opacity(0.3))
+                    .foregroundStyle(Trla.w(0.36))
             }
         }
         .padding(.horizontal, 8)
@@ -1131,7 +1116,7 @@ struct SongRowView: View {
             }
 
             Button {
-                player.insertNext(song)
+                PlayerEngine.shared.insertNext(song)
             } label: {
                 Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
@@ -1187,7 +1172,7 @@ struct SongRowView: View {
         .sheet(isPresented: $showInfo) {
             SongInfoSheet(song: song)
                 .environmentObject(library)
-                .environmentObject(player)
+                .environmentObject(PlayerEngine.shared)
         }
         .sheet(isPresented: $showComments) {
             CommentSheet(song: song)
@@ -1196,10 +1181,10 @@ struct SongRowView: View {
 
     /// 点"播放"时不要破坏当前队列：歌本来在队列里就原地播，否则单曲开一个新队列
     private func playNow() {
-        if player.queue.contains(where: { $0.id == song.id }) {
-            player.play(song)
+        if PlayerEngine.shared.queue.contains(where: { $0.id == song.id }) {
+            PlayerEngine.shared.play(song)
         } else {
-            player.play(song, queue: [song])
+            PlayerEngine.shared.play(song, queue: [song])
         }
     }
 

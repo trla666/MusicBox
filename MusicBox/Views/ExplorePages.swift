@@ -23,7 +23,7 @@ struct RemoteCover: View {
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .stroke(Color.white.opacity(0.06), lineWidth: 0.5)
+                .stroke(Trla.w(0.06), lineWidth: 0.5)
         )
         .task(id: url) { load() }
     }
@@ -41,10 +41,10 @@ struct RemoteCover: View {
 
     private var placeholder: some View {
         ZStack {
-            Color.white.opacity(0.07)
+            Trla.w(0.07)
             Image(systemName: "music.note")
                 .font(.system(size: max(size * 0.26, 12), weight: .light))
-                .foregroundStyle(Color.white.opacity(0.22))
+                .foregroundStyle(Trla.w(0.22))
         }
     }
 }
@@ -66,7 +66,7 @@ struct PlaylistCard: View {
                                 .font(.system(size: 9.5, weight: .medium))
                                 .monospacedDigit()
                         }
-                        .foregroundStyle(Color.white.opacity(0.94))
+                        .foregroundStyle(Trla.w(0.94))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
                         .background(Color.black.opacity(0.44), in: Capsule())
@@ -75,7 +75,7 @@ struct PlaylistCard: View {
                 }
             Text(playlist.name)
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(Trla.ink)
                 .lineLimit(2)
                 .frame(width: width, alignment: .leading)
         }
@@ -98,7 +98,6 @@ struct OnlinePlaylistView: View {
     let title: String
     let cover: String
 
-    @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
 
@@ -139,7 +138,7 @@ struct OnlinePlaylistView: View {
             if let toast {
                 Text(toast)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())
@@ -159,7 +158,7 @@ struct OnlinePlaylistView: View {
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .frame(width: 36, height: 36)
                     .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
             }
@@ -169,7 +168,7 @@ struct OnlinePlaylistView: View {
 
             Text(title)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Trla.ink)
                 .lineLimit(1)
                 .frame(maxWidth: 200)
 
@@ -177,7 +176,7 @@ struct OnlinePlaylistView: View {
 
             Color.clear.frame(width: 36, height: 36)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
         .padding(.top, 8)
         .padding(.bottom, 6)
         .background(
@@ -187,100 +186,118 @@ struct OnlinePlaylistView: View {
         )
     }
 
+    /// 已经下到本地的首数（按 id 或本地文件判断），用来告诉用户"这单能不能离线听"
+    private var downloadedCount: Int {
+        let ids = Set(library.downloadedSongs.map { $0.id })
+        return songs.filter { $0.localFile != nil || ids.contains($0.id) }.count
+    }
+
+    private var headerSubtitle: String {
+        if songs.isEmpty { return "加载中…" }
+        if downloadedCount > 0 { return "\(songs.count) 首 · 已下载 \(downloadedCount) 首" }
+        return "\(songs.count) 首"
+    }
+
     private var header: some View {
-        HStack(alignment: .center, spacing: 14) {
-            RemoteCover(url: cover, size: 96, corner: 18)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 14) {
+                RemoteCover(url: cover, size: 96, corner: 18)
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text(title)
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(title)
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(Trla.ink)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
 
-                Text(songs.isEmpty ? "加载中…" : "\(songs.count) 首")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.white.opacity(0.4))
-
-                HStack(spacing: 8) {
-                    Button {
-                        playAll()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "play.fill").font(.system(size: 11, weight: .bold))
-                            Text("播放全部").font(.system(size: 13, weight: .semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(
-                            LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.78)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(songs.isEmpty)
-                    .opacity(songs.isEmpty ? 0.4 : 1)
-
-                    Button {
-                        shuffleAll()
-                    } label: {
-                        Image(systemName: "shuffle")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.12), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(songs.isEmpty)
-                    .opacity(songs.isEmpty ? 0.4 : 1)
-
-                    Button {
-                        downloadAll()
-                    } label: {
-                        Image(systemName: "arrow.down.circle")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.12), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(songs.isEmpty)
-                    .opacity(songs.isEmpty ? 0.4 : 1)
-
-                    Button {
-                        let saved = library.toggleSavePlaylist(id: playlistID,
-                                                               name: title,
-                                                               cover: cover,
-                                                               trackCount: songs.count)
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        toast = saved ? "已收藏到「收藏 → 我的歌单」" : "已取消收藏"
-                    } label: {
-                        Image(systemName: library.isSavedPlaylist(playlistID) ? "heart.fill" : "heart")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(library.isSavedPlaylist(playlistID) ? Trla.accent : .white)
-                            .frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.12), in: Circle())
-                    }
-                    .buttonStyle(.plain)
+                    Text(headerSubtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Trla.w(0.5))
+                        .monospacedDigit()
                 }
+
+                Spacer(minLength: 0)
             }
 
-            Spacer(minLength: 0)
+            actionRow
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
         .padding(.top, 56)
+    }
+
+    /// 四个操作独立一行。之前挤在标题右边，加了收藏之后在窄屏上会被压扁溢出
+    private var actionRow: some View {
+        HStack(spacing: 10) {
+            Button {
+                playAll()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("播放全部")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(Trla.ink)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(
+                    LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.82)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: Capsule()
+                )
+                .overlay(Capsule().strokeBorder(Trla.w(0.18), lineWidth: 0.8))
+            }
+            .buttonStyle(PressableRow())
+            .disabled(songs.isEmpty)
+            .opacity(songs.isEmpty ? 0.4 : 1)
+
+            roundAction(icon: "shuffle", active: PlayerEngine.shared.isShuffle) {
+                shuffleAll()
+            }
+            .disabled(songs.isEmpty)
+            .opacity(songs.isEmpty ? 0.4 : 1)
+
+            roundAction(icon: "arrow.down.circle", active: false) {
+                downloadAll()
+            }
+            .disabled(songs.isEmpty)
+            .opacity(songs.isEmpty ? 0.4 : 1)
+
+            roundAction(icon: library.isSavedPlaylist(playlistID) ? "heart.fill" : "heart",
+                        active: library.isSavedPlaylist(playlistID),
+                        tint: Trla.accent) {
+                let saved = library.toggleSavePlaylist(id: playlistID,
+                                                       name: title,
+                                                       cover: cover,
+                                                       trackCount: songs.count)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                toast = saved ? "已收藏到「收藏 → 我的歌单」" : "已取消收藏"
+            }
+        }
+    }
+
+    /// 统一的圆形操作钮：淡底 + 细描边，亮起时用品牌色
+    private func roundAction(icon: String,
+                             active: Bool,
+                             tint: Color = Trla.ink,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(active ? tint : Trla.w(0.88))
+                .frame(width: 40, height: 40)
+                .background(Trla.w(active ? 0.13 : 0.075), in: Circle())
+                .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
+        }
+        .buttonStyle(PressableRow())
     }
 
     private var loadingView: some View {
         VStack(spacing: 10) {
-            ProgressView().tint(.white)
+            ProgressView().tint(Trla.ink)
             Text("正在加载歌单…")
                 .font(.system(size: 12))
-                .foregroundStyle(Color.white.opacity(0.4))
+                .foregroundStyle(Trla.w(0.4))
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 60)
@@ -290,7 +307,7 @@ struct OnlinePlaylistView: View {
         VStack(spacing: 10) {
             Image(systemName: "exclamationmark.bubble")
                 .font(.system(size: 30, weight: .light))
-                .foregroundStyle(Color.white.opacity(0.2))
+                .foregroundStyle(Trla.w(0.2))
             Text(text)
                 .font(.system(size: 13))
                 .foregroundStyle(Color.orange.opacity(0.9))
@@ -303,10 +320,10 @@ struct OnlinePlaylistView: View {
             } label: {
                 Text("重试")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Trla.bg0)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)
-                    .background(Color.white, in: Capsule())
+                    .background(Trla.ink, in: Capsule())
             }
             .buttonStyle(.plain)
         }
@@ -318,23 +335,21 @@ struct OnlinePlaylistView: View {
         LazyVStack(spacing: 2) {
             ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                 Button {
-                    player.play(song, queue: songs)
+                    PlayerEngine.shared.play(song, queue: songs)
                 } label: {
                     HStack(spacing: 10) {
                         Text("\(index + 1)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(0.3))
-                            .frame(width: 22, alignment: .trailing)
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Trla.w(0.34))
+                            .frame(width: 26, alignment: .trailing)
 
-                        SongRowView(song: song,
-                                    isCurrent: player.currentSong?.id == song.id,
-                                    isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                        SongRowView(song: song, followPlayer: true)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableRow())
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 12)
     }
 
     // MARK: - 行为
@@ -353,15 +368,15 @@ struct OnlinePlaylistView: View {
 
     private func playAll() {
         guard let first = songs.first else { return }
-        player.isShuffle = false
-        player.play(first, queue: songs)
+        PlayerEngine.shared.isShuffle = false
+        PlayerEngine.shared.play(first, queue: songs)
     }
 
     private func shuffleAll() {
         guard !songs.isEmpty else { return }
-        player.isShuffle = true
+        PlayerEngine.shared.isShuffle = true
         let start = songs.randomElement() ?? songs[0]
-        player.play(start, queue: songs)
+        PlayerEngine.shared.play(start, queue: songs)
         showToast("随机播放整个歌单")
     }
 

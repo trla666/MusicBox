@@ -36,7 +36,7 @@ struct AlbumSheet: View {
                 if isLoading {
                     Spacer()
                     VStack(spacing: 10) {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(Trla.ink)
                         Text("正在找《\(album)》…")
                             .font(.system(size: 12))
                             .foregroundStyle(Trla.ink3)
@@ -61,7 +61,7 @@ struct AlbumSheet: View {
                                     .foregroundStyle(Trla.ink3)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
-                                    .background(Capsule().fill(Color.white.opacity(0.07)))
+                                    .background(Capsule().fill(Trla.w(0.07)))
 
                                 if !isExact {
                                     Text("模糊匹配")
@@ -88,7 +88,7 @@ struct AlbumSheet: View {
                                     }
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 7)
-                                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                                    .background(Capsule().fill(Trla.w(0.12)))
                                     .foregroundStyle(Trla.ink)
                                 }
                                 .buttonStyle(.plain)
@@ -127,7 +127,7 @@ struct AlbumSheet: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(album)
                     .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Text(artist.isEmpty ? "专辑" : "\(artist) · 专辑")
@@ -143,7 +143,7 @@ struct AlbumSheet: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 24))
-                    .foregroundStyle(Color.white.opacity(0.28))
+                    .foregroundStyle(Trla.w(0.28))
             }
             .buttonStyle(.plain)
         }

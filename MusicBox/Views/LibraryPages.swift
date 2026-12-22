@@ -6,7 +6,6 @@ import UniformTypeIdentifiers
 
 struct LikedView: View {
     @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var player: PlayerEngine
 
     @State private var showImport = false
     @State private var importText = ""
@@ -33,10 +32,10 @@ struct LikedView: View {
                     Text(importMessage)
                         .font(.system(size: 12))
                         .foregroundStyle(Color.orange.opacity(0.85))
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, 18)
                 }
 
-                sectionTitle("歌单")
+                SectionHeader(text: "歌单")
                 VStack(spacing: 8) {
                     ForEach(userPlaylists) { playlist in
                         playlistRow(playlist)
@@ -47,12 +46,12 @@ struct LikedView: View {
 
                 if !library.savedPlaylists.isEmpty {
                     HStack(alignment: .firstTextBaseline) {
-                        sectionTitle("收藏的歌单")
+                        SectionHeader(text: "收藏的歌单")
                         Spacer()
                         Text("\(library.savedPlaylists.count) 个")
                             .font(.system(size: 10.5))
                             .foregroundStyle(Trla.ink4)
-                            .padding(.trailing, 22)
+                            .padding(.trailing, 18)
                     }
 
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -67,7 +66,7 @@ struct LikedView: View {
 
                 if !library.historySongs.isEmpty {
                     HStack(alignment: .firstTextBaseline) {
-                        sectionTitle("最近播放")
+                        SectionHeader(text: "最近播放")
                         Spacer()
                         if library.historySongs.count > 12 {
                             Text("\(library.historySongs.count) 首")
@@ -83,19 +82,19 @@ struct LikedView: View {
                                 .foregroundStyle(Trla.ink3)
                         }
                         .buttonStyle(.plain)
-                        .padding(.trailing, 22)
+                        .padding(.trailing, 18)
                     }
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(Array(library.historySongs.prefix(12))) { song in
                                 Button {
-                                    player.play(song, queue: library.historySongs)
+                                    PlayerEngine.shared.play(song, queue: library.historySongs)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 6) {
                                         CoverView(song: song, size: 96, corner: 14)
                                         Text(song.title)
                                             .font(.system(size: 11.5, weight: .medium))
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(Trla.ink)
                                             .lineLimit(1)
                                             .frame(width: 96, alignment: .leading)
                                     }
@@ -103,10 +102,10 @@ struct LikedView: View {
                                 .buttonStyle(.plain)
                                 .contextMenu {
                                     Button {
-                                        player.play(song, queue: library.historySongs)
+                                        PlayerEngine.shared.play(song, queue: library.historySongs)
                                     } label: { Label("播放", systemImage: "play.fill") }
                                     Button {
-                                        player.insertNext(song)
+                                        PlayerEngine.shared.insertNext(song)
                                     } label: { Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward") }
                                     Button(role: .destructive) {
                                         library.removeHistory(song.id)
@@ -119,14 +118,14 @@ struct LikedView: View {
                 }
 
                 HStack(alignment: .firstTextBaseline) {
-                    sectionTitle("我喜欢")
+                    SectionHeader(text: "我喜欢")
                     Spacer()
                     if !library.likedSongs.isEmpty {
                         let pending = library.likedSongs.filter { $0.localFile == nil }.count
                         Button {
                             guard let first = library.likedSongs.randomElement() else { return }
-                            player.isShuffle = true
-                            player.play(first, queue: library.likedSongs)
+                            PlayerEngine.shared.isShuffle = true
+                            PlayerEngine.shared.play(first, queue: library.likedSongs)
                         } label: {
                             Image(systemName: "shuffle")
                                 .font(.system(size: 12, weight: .semibold))
@@ -145,7 +144,7 @@ struct LikedView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(pending == 0)
-                        .padding(.trailing, 22)
+                        .padding(.trailing, 18)
                     }
                 }
 
@@ -155,13 +154,11 @@ struct LikedView: View {
                     LazyVStack(spacing: 4) {
                         ForEach(library.likedSongs) { song in
                             Button {
-                                player.play(song, queue: library.likedSongs)
+                                PlayerEngine.shared.play(song, queue: library.likedSongs)
                             } label: {
-                                SongRowView(song: song,
-                                            isCurrent: player.currentSong?.id == song.id,
-                                            isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                                SongRowView(song: song, followPlayer: true)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableRow())
                         }
                     }
                     .padding(.horizontal, 10)
@@ -173,11 +170,11 @@ struct LikedView: View {
         .sheet(item: $selectedPlaylist) { playlist in
             PlaylistDetailView(playlistID: playlist.id)
                 .environmentObject(library)
-                .environmentObject(player)
+                .environmentObject(PlayerEngine.shared)
         }
         .sheet(item: $openedSavedPlaylist) { item in
             OnlinePlaylistView(playlistID: item.id, title: item.name, cover: item.cover)
-                .environmentObject(player)
+                .environmentObject(PlayerEngine.shared)
                 .environmentObject(library)
         }
         .alert("导入网易云歌单", isPresented: $showImport) {
@@ -207,16 +204,16 @@ struct LikedView: View {
         HStack(alignment: .firstTextBaseline) {
             Text("收藏")
                 .font(.system(size: 32, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Trla.ink)
 
             Spacer()
 
             if isImporting {
                 HStack(spacing: 6) {
-                    ProgressView().scaleEffect(0.6).tint(.white)
+                    ProgressView().scaleEffect(0.6).tint(Trla.ink)
                     Text("导入中…")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color.white.opacity(0.45))
+                        .foregroundStyle(Trla.w(0.45))
                 }
             } else {
                 Button {
@@ -224,7 +221,7 @@ struct LikedView: View {
                 } label: {
                     Label("导入歌单", systemImage: "square.and.arrow.down")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color.white.opacity(0.5))
+                        .foregroundStyle(Trla.w(0.5))
                 }
                 .buttonStyle(.plain)
             }
@@ -258,7 +255,7 @@ struct LikedView: View {
 
     private var statDivider: some View {
         Rectangle()
-            .fill(Color.white.opacity(0.07))
+            .fill(Trla.w(0.07))
             .frame(width: 0.8, height: 28)
     }
 
@@ -274,23 +271,13 @@ struct LikedView: View {
                     .monospacedDigit()
             }
             Text(label)
-                .font(.system(size: 10.5))
-                .foregroundStyle(Trla.ink4)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(Trla.w(0.42))
         }
         .frame(maxWidth: .infinity)
     }
 
-    private func sectionTitle(_ text: String) -> some View {
-        HStack(spacing: 7) {
-            Capsule()
-                .fill(Trla.accent.opacity(0.85))
-                .frame(width: 2.5, height: 11)
-            Text(text)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.62))
-        }
-        .padding(.horizontal, 22)
-    }
+    
 
     /// 收藏的在线歌单：只存元信息，点开再拉歌
     private func savedPlaylistCell(_ item: SavedPlaylist) -> some View {
@@ -302,16 +289,22 @@ struct LikedView: View {
                     .overlay(alignment: .bottomTrailing) {
                         Image(systemName: "heart.fill")
                             .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Trla.ink)
                             .padding(4)
                             .background(Color.black.opacity(0.42), in: Circle())
                             .padding(5)
                     }
                 Text(item.name)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                    .frame(width: 96, alignment: .leading)
+
+                Text(savedPlaylistMeta(item))
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Trla.ink4)
+                    .lineLimit(1)
                     .frame(width: 96, alignment: .leading)
             }
         }
@@ -322,6 +315,12 @@ struct LikedView: View {
             } label: {
                 Label("打开", systemImage: "list.bullet")
             }
+            Button {
+                downloadSavedPlaylist(item)
+            } label: {
+                Label("下载整单（离线听）", systemImage: "arrow.down.circle")
+            }
+
             Button(role: .destructive) {
                 library.removeSavedPlaylist(item.id)
             } label: {
@@ -330,7 +329,36 @@ struct LikedView: View {
         }
     }
 
+    /// 把一个收藏的在线歌单整单排进下载队列 —— 收藏只是地址，真要离线听还得把文件拉下来
+    private func downloadSavedPlaylist(_ item: SavedPlaylist) {
+        importMessage = "正在取「\(item.name)」的曲目…"
+        MusicSearchService.shared.fetchPlaylist(id: item.id) { fetch, message in
+            guard let fetch, !fetch.songs.isEmpty else {
+                importMessage = message ?? "这个歌单没取到歌曲"
+                return
+            }
+            let targets = fetch.songs.filter { $0.localFile == nil }
+            guard !targets.isEmpty else {
+                importMessage = "「\(item.name)」里的歌都已经下载过了"
+                return
+            }
+            for song in targets {
+                library.ensureSong(song)
+                DownloadManager.shared.enqueue(song)
+            }
+            importMessage = "「\(item.name)」已排入下载 \(targets.count) 首，去「下载」页看进度"
+            Diagnostics.ok("整单下载", "\(item.name) → \(targets.count) 首")
+        }
+    }
+
     /// 收藏里还没落地的，一次性排进下载队列
+    private func savedPlaylistMeta(_ item: SavedPlaylist) -> String {
+        var parts: [String] = []
+        if item.trackCount > 0 { parts.append("\(item.trackCount) 首") }
+        if !item.creator.isEmpty { parts.append(item.creator) }
+        return parts.isEmpty ? "歌单" : parts.joined(separator: " · ")
+    }
+
     private func downloadAllLiked() {
         let targets = library.likedSongs.filter { $0.localFile == nil }
         guard !targets.isEmpty else { return }
@@ -351,18 +379,18 @@ struct LikedView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(playlist.name)
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Trla.ink)
                         .lineLimit(1)
                     Text("\(playlist.songIDs.count) 首")
                         .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.35))
+                        .foregroundStyle(Trla.w(0.35))
                 }
 
                 Spacer(minLength: 8)
 
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.2))
+                    .foregroundStyle(Trla.w(0.2))
             }
             .padding(12)
             .liquidGlass(radius: 18)
@@ -393,7 +421,7 @@ struct LikedView: View {
             HStack(spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.white.opacity(0.05))
+                        .fill(Trla.w(0.05))
                     Image(systemName: "plus")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Trla.ink3)
@@ -409,7 +437,7 @@ struct LikedView: View {
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10),
+                    .strokeBorder(Trla.w(0.10),
                                   style: StrokeStyle(lineWidth: 0.9, dash: [4, 3]))
             )
         }
@@ -460,7 +488,6 @@ struct LikedView: View {
 struct PlaylistDetailView: View {
     let playlistID: String
     @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var player: PlayerEngine
     @Environment(\.dismiss) private var dismiss
 
     @State private var renaming = false
@@ -502,12 +529,10 @@ struct PlaylistDetailView: View {
                                 if isSelecting {
                                     toggleSelect(song.id)
                                 } else {
-                                    player.play(song, queue: songs)
+                                    PlayerEngine.shared.play(song, queue: songs)
                                 }
                             } label: {
-                                SongRowView(song: song,
-                                            isCurrent: player.currentSong?.id == song.id,
-                                            isPlaying: player.isPlaying && player.currentSong?.id == song.id,
+                                SongRowView(song: song, followPlayer: true,
                                             removalPlaylistID: isLikedList ? nil : playlistID,
                                             isSelecting: isSelecting,
                                             isSelected: selection.contains(song.id))
@@ -536,11 +561,11 @@ struct PlaylistDetailView: View {
                 if let toast {
                     Text(toast)
                         .font(.system(size: 12))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Trla.ink)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.5))
+                        .overlay(Capsule().stroke(Trla.w(0.12), lineWidth: 0.5))
                         .padding(.bottom, 26)
                         .transition(.opacity)
                 }
@@ -578,8 +603,8 @@ struct PlaylistDetailView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         guard let first = songs.first else { return }
-                        player.isShuffle = false
-                        player.play(first, queue: songs)
+                        PlayerEngine.shared.isShuffle = false
+                        PlayerEngine.shared.play(first, queue: songs)
                     } label: {
                         Image(systemName: "play.fill")
                     }
@@ -588,8 +613,8 @@ struct PlaylistDetailView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
-                            player.isShuffle = true
-                            if let first = songs.randomElement() { player.play(first, queue: songs) }
+                            PlayerEngine.shared.isShuffle = true
+                            if let first = songs.randomElement() { PlayerEngine.shared.play(first, queue: songs) }
                         } label: { Label("随机播放", systemImage: "shuffle") }
                         .disabled(songs.isEmpty)
 
@@ -625,7 +650,7 @@ struct PlaylistDetailView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(TrlaAppearance.storedScheme)
     }
 
     // MARK: 多选批量
@@ -644,7 +669,7 @@ struct PlaylistDetailView: View {
                     .foregroundStyle(Trla.ink2)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.8))
+                    .background(Capsule().stroke(Trla.w(0.16), lineWidth: 0.8))
             }
             .buttonStyle(.plain)
 
@@ -759,7 +784,7 @@ struct PlaylistDetailView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(playlist?.name ?? "歌单")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
@@ -770,12 +795,12 @@ struct PlaylistDetailView: View {
                 HStack(spacing: 8) {
                     Button {
                         guard let first = songs.first else { return }
-                        player.isShuffle = false
-                        player.play(first, queue: songs)
+                        PlayerEngine.shared.isShuffle = false
+                        PlayerEngine.shared.play(first, queue: songs)
                     } label: {
                         Label("播放全部", systemImage: "play.fill")
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Trla.ink)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
                             .background(
@@ -787,15 +812,15 @@ struct PlaylistDetailView: View {
                     .buttonStyle(.plain)
 
                     Button {
-                        player.isShuffle = true
-                        if let first = songs.randomElement() { player.play(first, queue: songs) }
+                        PlayerEngine.shared.isShuffle = true
+                        if let first = songs.randomElement() { PlayerEngine.shared.play(first, queue: songs) }
                     } label: {
                         Image(systemName: "shuffle")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(Trla.ink2)
                             .padding(.horizontal, 11)
                             .padding(.vertical, 7)
-                            .background(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.8))
+                            .background(Capsule().stroke(Trla.w(0.16), lineWidth: 0.8))
                     }
                     .buttonStyle(.plain)
                 }
@@ -849,51 +874,170 @@ struct PlaylistDetailView: View {
 
 struct DownloadsView: View {
     @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var player: PlayerEngine
     @ObservedObject private var downloads = DownloadManager.shared
 
+    /// 多选删除
+    @State private var selecting = false
+    @State private var selection: Set<String> = []
+    @State private var confirmDelete = false
+    @State private var toast: String?
+
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                header
+        ZStack(alignment: .bottom) {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    header
 
-                if !downloads.items.isEmpty {
-                    LazyVStack(spacing: 10) {
-                        ForEach(downloads.items) { item in
-                            taskRow(item)
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                }
-
-                if library.downloadedSongs.isEmpty && downloads.items.isEmpty {
-                    emptyState
-                } else if !library.downloadedSongs.isEmpty {
-                    LazyVStack(spacing: 4) {
-                        ForEach(library.downloadedSongs) { song in
-                            Button {
-                                player.play(song, queue: library.downloadedSongs)
-                            } label: {
-                                SongRowView(song: song,
-                                            isCurrent: player.currentSong?.id == song.id,
-                                            isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                    if !downloads.items.isEmpty {
+                        LazyVStack(spacing: 10) {
+                            ForEach(downloads.items) { item in
+                                taskRow(item)
                             }
-                            .buttonStyle(.plain)
                         }
+                        .padding(.horizontal, 18)
                     }
-                    .padding(.horizontal, 10)
-                }
 
-                Color.clear.frame(height: 8)
+                    if library.downloadedSongs.isEmpty && downloads.items.isEmpty {
+                        emptyState
+                    } else if !library.downloadedSongs.isEmpty {
+                        LazyVStack(spacing: 4) {
+                            ForEach(library.downloadedSongs) { song in
+                                Button {
+                                    if selecting {
+                                        toggle(song.id)
+                                    } else {
+                                        PlayerEngine.shared.play(song, queue: library.downloadedSongs)
+                                    }
+                                } label: {
+                                    SongRowView(song: song,
+                                                isSelecting: selecting,
+                                                isSelected: selection.contains(song.id),
+                                                followPlayer: !selecting)
+                                }
+                                .buttonStyle(PressableRow())
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        deleteOne(song)
+                                    } label: {
+                                        Label("删除下载", systemImage: "trash")
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                    }
+
+                    Color.clear.frame(height: selecting ? 62 : 8)
+                }
+            }
+
+            if selecting {
+                selectionBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .trlaToast(toast)
+        .confirmationDialog("删除 \(selection.count) 首已下载歌曲？",
+                            isPresented: $confirmDelete,
+                            titleVisibility: .visible) {
+            Button("删除", role: .destructive) { deleteSelected() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("本地音频文件会被删掉，同时从收藏和歌单里移除。")
+        }
+    }
+
+    // MARK: - 多选
+
+    private var selectionBar: some View {
+        HStack(spacing: 14) {
+            Button {
+                let all = Set(library.downloadedSongs.map(\.id))
+                withAnimation(.easeOut(duration: 0.15)) {
+                    selection = (selection.count == all.count && !all.isEmpty) ? [] : all
+                }
+            } label: {
+                Text(selection.count == library.downloadedSongs.count && !selection.isEmpty ? "全不选" : "全选")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Trla.ink2)
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
+
+            Button {
+                guard !selection.isEmpty else { return }
+                confirmDelete = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(selection.isEmpty ? "删除" : "删除 \(selection.count) 首")
+                        .font(.system(size: 13.5, weight: .semibold))
+                }
+                .foregroundStyle(selection.isEmpty ? Trla.ink3 : Color.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(
+                    Capsule().fill(selection.isEmpty
+                                   ? AnyShapeStyle(Trla.w(0.06))
+                                   : AnyShapeStyle(Trla.danger))
+                )
+            }
+            .buttonStyle(PressableRow())
+            .disabled(selection.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .liquidGlass(radius: 22)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(.easeOut(duration: 0.15)) { toast = text }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            if toast == text {
+                withAnimation(.easeIn(duration: 0.2)) { toast = nil }
+            }
+        }
+    }
+
+    private func toggle(_ id: String) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        if selection.contains(id) {
+            selection.remove(id)
+        } else {
+            selection.insert(id)
+        }
+    }
+
+    private func deleteOne(_ song: Song) {
+        let ids: Set<String> = [song.id]
+        library.deleteDownloads(ids)
+        downloads.forget(ids)
+        showToast("已删除《\(song.title)》")
+    }
+
+    private func deleteSelected() {
+        let ids = selection
+        guard !ids.isEmpty else { return }
+        let n = ids.count
+        library.deleteDownloads(ids)
+        downloads.forget(ids)
+        withAnimation(.easeOut(duration: 0.18)) {
+            selection.removeAll()
+            selecting = false
+        }
+        showToast("已删除 \(n) 首")
     }
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             Text("下载")
                 .font(.system(size: 32, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Trla.ink)
 
             Spacer()
 
@@ -915,16 +1059,31 @@ struct DownloadsView: View {
             if downloads.activeCount > 0 {
                 Text("\(downloads.activeCount) 个进行中")
                     .font(.system(size: 12))
-                    .foregroundStyle(Color.white.opacity(0.4))
+                    .foregroundStyle(Trla.w(0.4))
             } else if !downloads.items.isEmpty {
                 Button {
                     downloads.clearFinished()
                 } label: {
                     Text("清除记录")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color.white.opacity(0.45))
+                        .foregroundStyle(Trla.w(0.45))
                 }
                 .buttonStyle(.plain)
+            }
+
+            if !library.downloadedSongs.isEmpty {
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        selecting.toggle()
+                        if !selecting { selection.removeAll() }
+                    }
+                } label: {
+                    Text(selecting ? "完成" : "选择")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(selecting ? Trla.accent : Trla.ink2)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 12)
             }
         }
         .padding(.horizontal, 18)
@@ -938,11 +1097,11 @@ struct DownloadsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.song.title)
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .lineLimit(1)
                 Text(item.song.artist)
                     .font(.system(size: 11))
-                    .foregroundStyle(Color.white.opacity(0.4))
+                    .foregroundStyle(Trla.w(0.4))
                     .lineLimit(1)
                 statusView(item.phase)
             }
@@ -965,7 +1124,7 @@ struct DownloadsView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 16))
-                    .foregroundStyle(Color.white.opacity(0.22))
+                    .foregroundStyle(Trla.w(0.22))
             }
             .buttonStyle(.plain)
         }
@@ -977,18 +1136,18 @@ struct DownloadsView: View {
     private func statusView(_ phase: DownloadManager.Phase) -> some View {
         switch phase {
         case .waiting:
-            statusText("排队中", color: Color.white.opacity(0.35))
+            statusText("排队中", color: Trla.w(0.35))
         case .resolving:
-            statusText("正在向音源要地址…", color: Color.white.opacity(0.35))
+            statusText("正在向音源要地址…", color: Trla.w(0.35))
         case .downloading(let progress):
             HStack(spacing: 8) {
                 ProgressView(value: progress)
                     .progressViewStyle(.linear)
-                    .tint(.white.opacity(0.7))
+                    .tint(Trla.w(0.7))
                     .frame(width: 120)
                 Text("\(Int(progress * 100))%")
                     .font(.system(size: 10))
-                    .foregroundStyle(Color.white.opacity(0.4))
+                    .foregroundStyle(Trla.w(0.4))
             }
             .padding(.top, 2)
         case .finished:
@@ -1000,7 +1159,7 @@ struct DownloadsView: View {
                 Text(message)
                     .lineLimit(1)
                 Text("· 点右侧重试")
-                    .foregroundStyle(Color.white.opacity(0.3))
+                    .foregroundStyle(Trla.w(0.3))
             }
             .font(.system(size: 11))
             .foregroundStyle(Color.orange.opacity(0.9))
@@ -1028,7 +1187,6 @@ struct DownloadsView: View {
 
 struct SearchPageView: View {
     @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var player: PlayerEngine
     @ObservedObject private var sourceEngine = SourceEngine.shared
 
     @State private var keyword = ""
@@ -1108,11 +1266,11 @@ struct SearchPageView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         if !onlineResults.isEmpty {
                             HStack(spacing: 8) {
-                                sectionTitle(platform.badge)
+                                SectionHeader(text: platform.badge)
                                 Spacer()
 
                                 Button {
-                                    player.appendToQueue(onlineResults)
+                                    PlayerEngine.shared.appendToQueue(onlineResults)
                                     batchMessage = "已加入队列 \(onlineResults.count) 首"
                                 } label: {
                                     Text("排队")
@@ -1120,25 +1278,25 @@ struct SearchPageView: View {
                                         .foregroundStyle(Trla.ink2)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
-                                        .background(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.8))
+                                        .background(Capsule().stroke(Trla.w(0.16), lineWidth: 0.8))
                                 }
                                 .buttonStyle(.plain)
 
                                 Button {
                                     guard let first = onlineResults.first else { return }
-                                    player.isShuffle = false
-                                    player.play(first, queue: onlineResults)
+                                    PlayerEngine.shared.isShuffle = false
+                                    PlayerEngine.shared.play(first, queue: onlineResults)
                                 } label: {
                                     Text("全部播放")
                                         .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(.black)
+                                        .foregroundStyle(Trla.bg0)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
-                                        .background(Capsule().fill(Color.white.opacity(0.9)))
+                                        .background(Capsule().fill(Trla.ink))
                                 }
                                 .buttonStyle(.plain)
                             }
-                            .padding(.trailing, 22)
+                            .padding(.trailing, 18)
 
                             songList(onlineResults)
                             if hasMore {
@@ -1146,8 +1304,18 @@ struct SearchPageView: View {
                             }
                         }
                         if !localResults.isEmpty {
-                            sectionTitle("本地")
+                            SectionHeader(text: "本地")
                             songList(localResults)
+                        }
+                        if onlineResults.isEmpty && localResults.isEmpty && isSearching {
+                            SkeletonPulse {
+                                VStack(spacing: 4) {
+                                    ForEach(0..<6, id: \.self) { _ in
+                                        SkeletonSongRow()
+                                    }
+                                }
+                            }
+                            .padding(.top, 4)
                         }
                         if onlineResults.isEmpty && localResults.isEmpty && !isSearching {
                             emptySearchCard
@@ -1169,7 +1337,7 @@ struct SearchPageView: View {
             if let message = batchMessage {
                 Text(message)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .liquidGlass(radius: 16)
@@ -1183,7 +1351,7 @@ struct SearchPageView: View {
         }
         .sheet(item: $openedPlaylist) { item in
             OnlinePlaylistView(playlistID: item.id, title: item.name, cover: item.cover)
-                .environmentObject(player)
+                .environmentObject(PlayerEngine.shared)
                 .environmentObject(library)
         }
     }
@@ -1201,14 +1369,14 @@ struct SearchPageView: View {
                 } label: {
                     Text(item.title)
                         .font(.system(size: 12, weight: kind == item ? .semibold : .medium))
-                        .foregroundStyle(kind == item ? .black : Trla.ink2)
+                        .foregroundStyle(kind == item ? Trla.bg0 : Trla.ink2)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 6)
                         .background {
                             if kind == item {
-                                Capsule().fill(Color.white.opacity(0.92))
+                                Capsule().fill(Trla.ink)
                             } else {
-                                Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.8)
+                                Capsule().stroke(Trla.w(0.16), lineWidth: 0.8)
                             }
                         }
                 }
@@ -1222,7 +1390,7 @@ struct SearchPageView: View {
                     .padding(.trailing, 20)
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 18)
     }
 
     private var playlistResultsSection: some View {
@@ -1230,17 +1398,15 @@ struct SearchPageView: View {
             VStack(alignment: .leading, spacing: 14) {
                 if !playlistResults.isEmpty {
                     HStack(spacing: 8) {
-                        sectionTitle("歌单")
+                        SectionHeader(text: "歌单")
                         Spacer()
                         Text("\(playlistTotal) 个")
                             .font(.system(size: 10.5))
                             .foregroundStyle(Trla.ink4)
-                            .padding(.trailing, 22)
+                            .padding(.trailing, 18)
                     }
 
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
-                                        GridItem(.flexible(), spacing: 12)],
-                              spacing: 12) {
+                    LazyVStack(spacing: 10) {
                         ForEach(playlistResults) { item in
                             PlaylistRowCard(playlist: item)
                                 .contentShape(Rectangle())
@@ -1255,7 +1421,7 @@ struct SearchPageView: View {
                         } label: {
                             HStack(spacing: 7) {
                                 if isSearchingPlaylist {
-                                    ProgressView().scaleEffect(0.6).tint(.white)
+                                    ProgressView().scaleEffect(0.6).tint(Trla.ink)
                                 }
                                 Text(isSearchingPlaylist ? "加载中…" : "加载更多")
                                     .font(.system(size: 12.5, weight: .medium))
@@ -1270,14 +1436,15 @@ struct SearchPageView: View {
                         .padding(.horizontal, 18)
                     }
                 } else if isSearchingPlaylist {
-                    HStack(spacing: 8) {
-                        ProgressView().scaleEffect(0.7).tint(.white)
-                        Text("正在找和「\(trimmedKeyword)」有关的歌单…")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.white.opacity(0.5))
+                    SkeletonPulse {
+                        VStack(spacing: 10) {
+                            ForEach(0..<4, id: \.self) { _ in
+                                SkeletonPlaylistRow()
+                            }
+                        }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 4)
                 } else {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
@@ -1294,14 +1461,14 @@ struct SearchPageView: View {
                         } label: {
                             Text("改成搜歌曲")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.black)
+                                .foregroundStyle(Trla.bg0)
                                 .padding(.horizontal, 13)
                                 .padding(.vertical, 7)
-                                .background(Capsule().fill(Color.white.opacity(0.9)))
+                                .background(Capsule().fill(Trla.ink))
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 18)
                     .padding(.top, 8)
                 }
 
@@ -1352,13 +1519,13 @@ struct SearchPageView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 15))
-                .foregroundStyle(Color.white.opacity(0.4))
+                .foregroundStyle(Trla.w(0.4))
 
             TextField("", text: $keyword,
-                      prompt: Text("搜歌名、歌手").foregroundStyle(Color.white.opacity(0.35)))
+                      prompt: Text("搜歌名、歌手").foregroundStyle(Trla.w(0.35)))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .foregroundStyle(.white)
+                .foregroundStyle(Trla.ink)
                 .submitLabel(.search)
                 .onSubmit { runSearch(record: true) }
                 .onChange(of: keyword) { _, value in
@@ -1369,7 +1536,7 @@ struct SearchPageView: View {
             if isSearching {
                 ProgressView()
                     .scaleEffect(0.7)
-                    .tint(.white)
+                    .tint(Trla.ink)
             } else if !keyword.isEmpty {
                 Button {
                     keyword = ""
@@ -1377,7 +1544,7 @@ struct SearchPageView: View {
                     searchError = nil
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(Color.white.opacity(0.3))
+                        .foregroundStyle(Trla.w(0.3))
                 }
                 .buttonStyle(.plain)
             }
@@ -1406,7 +1573,7 @@ struct SearchPageView: View {
                     } label: {
                         Text(item.title)
                             .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? .white : Color.white.opacity(0.70))
+                            .foregroundStyle(selected ? Trla.ink : Trla.w(0.70))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
                             .background {
@@ -1417,12 +1584,12 @@ struct SearchPageView: View {
                                                        endPoint: .bottomTrailing)
                                     )
                                     .overlay(
-                                        Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                                        Capsule().strokeBorder(Trla.w(0.18), lineWidth: 0.8)
                                     )
                                 } else {
-                                    Capsule().fill(Color.white.opacity(0.05))
+                                    Capsule().fill(Trla.w(0.05))
                                         .overlay(
-                                            Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
+                                            Capsule().strokeBorder(Trla.w(0.12), lineWidth: 0.8)
                                         )
                                 }
                             }
@@ -1432,7 +1599,7 @@ struct SearchPageView: View {
 
                 Text(platform.note)
                     .font(.system(size: 11))
-                    .foregroundStyle(Color.white.opacity(0.32))
+                    .foregroundStyle(Trla.w(0.32))
                     .padding(.leading, 2)
             }
             .padding(.horizontal, 18)
@@ -1441,64 +1608,39 @@ struct SearchPageView: View {
 
     @ViewBuilder
     private var statusBar: some View {
-        if player.isResolving {
-            HStack(spacing: 8) {
-                ProgressView().scaleEffect(0.65).tint(.white)
-                Text("正在向音源要播放地址…")
+        Group {
+            if let searchError {
+                HStack(spacing: 8) {
+                    Image(systemName: "wifi.exclamationmark")
+                    Text(ErrText.human(searchError)).lineLimit(3)
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Color.orange.opacity(0.85))
+                .padding(.horizontal, 18)
+            } else if kind == .songs && !sourceEngine.isLoaded {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle")
+                    Text("没有加载到音源脚本，去设置里开启")
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Color.orange.opacity(0.7))
+                .padding(.horizontal, 18)
+            } else {
+                // 解析状态跟播放器走，单独成块，搜索页本身不订阅播放器
+                PlaybackResolveHint()
             }
-            .font(.system(size: 12))
-            .foregroundStyle(Color.white.opacity(0.5))
-            .padding(.horizontal, 20)
-        } else if let error = player.errorMessage {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                Text(ErrText.human(error)).lineLimit(3)
-            }
-            .font(.system(size: 12))
-            .foregroundStyle(Color.orange.opacity(0.85))
-            .padding(.horizontal, 20)
-        } else if let searchError {
-            HStack(spacing: 8) {
-                Image(systemName: "wifi.exclamationmark")
-                Text(ErrText.human(searchError)).lineLimit(3)
-            }
-            .font(.system(size: 12))
-            .foregroundStyle(Color.orange.opacity(0.85))
-            .padding(.horizontal, 20)
-        } else if !sourceEngine.isLoaded {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.circle")
-                Text("没有加载到音源脚本，去设置里开启")
-            }
-            .font(.system(size: 12))
-            .foregroundStyle(Color.orange.opacity(0.7))
-            .padding(.horizontal, 20)
         }
-    }
-
-    private func sectionTitle(_ text: String) -> some View {
-        HStack(spacing: 7) {
-            Capsule()
-                .fill(Trla.accent.opacity(0.85))
-                .frame(width: 2.5, height: 11)
-            Text(text)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.62))
-        }
-        .padding(.horizontal, 22)
     }
 
     private func songList(_ songs: [Song]) -> some View {
         LazyVStack(spacing: 4) {
             ForEach(songs) { song in
                 Button {
-                    player.play(song, queue: mergedQueue)
+                    PlayerEngine.shared.play(song, queue: mergedQueue)
                 } label: {
-                    SongRowView(song: song,
-                                isCurrent: player.currentSong?.id == song.id,
-                                isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                    SongRowView(song: song, followPlayer: true)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableRow())
             }
         }
         .padding(.horizontal, 10)
@@ -1530,11 +1672,11 @@ struct SearchPageView: View {
                     } label: {
                         Text(item.title)
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Trla.ink)
                             .padding(.horizontal, 13)
                             .padding(.vertical, 7)
-                            .background(Capsule().fill(Color.white.opacity(0.08)))
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+                            .background(Capsule().fill(Trla.w(0.08)))
+                            .overlay(Capsule().strokeBorder(Trla.w(0.14), lineWidth: 0.8))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1554,7 +1696,7 @@ struct SearchPageView: View {
         } label: {
             HStack(spacing: 7) {
                 if isLoadingMore {
-                    ProgressView().scaleEffect(0.7).tint(.white)
+                    ProgressView().scaleEffect(0.7).tint(Trla.ink)
                     Text("正在取下一页…")
                 } else {
                     Image(systemName: "arrow.down.circle")
@@ -1576,10 +1718,12 @@ struct SearchPageView: View {
     private var hint: some View {
         VStack(spacing: 18) {
             TrlaEmptyState(
-                icon: "magnifyingglass",
-                title: "搜点什么吧",
-                hint: "输入歌名或歌手，回车搜索\n同时会搜本地歌库",
-                tint: Trla.accent2
+                icon: kind == .playlists ? "rectangle.stack" : "magnifyingglass",
+                title: kind == .playlists ? "找歌单" : "搜点什么吧",
+                hint: kind == .playlists
+                    ? "输歌手、风格或场景，比如「周杰伦」「粤语」「通勤」\n结果点开就能整单播"
+                    : "输入歌名或歌手，回车搜索\n同时会搜本地歌库",
+                tint: kind == .playlists ? Trla.accent : Trla.accent2
             )
             .padding(.top, 4)
 
@@ -1608,7 +1752,7 @@ struct SearchPageView: View {
                                 } label: {
                                     Text(word)
                                         .font(.system(size: 12.5))
-                                        .foregroundStyle(.white.opacity(0.86))
+                                        .foregroundStyle(Trla.w(0.86))
                                         .lineLimit(1)
                                         .padding(.horizontal, 13)
                                         .padding(.vertical, 8)
@@ -1621,7 +1765,7 @@ struct SearchPageView: View {
                     }
                     .scrollClipDisabled()
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 18)
             }
 
             if !hotWords.isEmpty {
@@ -1640,7 +1784,7 @@ struct SearchPageView: View {
                                     } label: {
                                         Text(word)
                                             .font(.system(size: 12.5))
-                                            .foregroundStyle(.white.opacity(0.86))
+                                            .foregroundStyle(Trla.w(0.86))
                                             .lineLimit(1)
                                             .padding(.horizontal, 13)
                                             .padding(.vertical, 8)
@@ -1653,7 +1797,7 @@ struct SearchPageView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 18)
             }
         }
         .frame(maxWidth: .infinity)
@@ -1793,7 +1937,7 @@ struct SearchPageView: View {
 
                 if index < suggestions.count - 1 {
                     Rectangle()
-                        .fill(Color.white.opacity(0.05))
+                        .fill(Trla.w(0.05))
                         .frame(height: 0.6)
                         .padding(.leading, 38)
                 }
@@ -1843,18 +1987,54 @@ struct SettingsPageView: View {
     @State private var showStats = false
     @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
     @AppStorage("trla.miniLyric") private var showMiniLyric = true
+    @AppStorage(TrlaAppearance.defaultsKey) private var appearanceRaw = TrlaAppearance.dark.rawValue
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 24) {
                 Text("设置")
                     .font(.system(size: 32, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .padding(.horizontal, 18)
                     .padding(.top, 10)
 
                 brandCard
                     .padding(.horizontal, 18)
+
+                group(title: "外观") {
+                    HStack(spacing: 8) {
+                        ForEach(TrlaAppearance.allCases) { item in
+                            Button {
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    appearanceRaw = item.rawValue
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: item.icon)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                    Text(item.label)
+                                        .font(.system(size: 12.5,
+                                                      weight: appearanceRaw == item.rawValue ? .semibold : .regular))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                }
+                                .foregroundStyle(appearanceRaw == item.rawValue ? Trla.bg0 : Trla.ink2)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(
+                                    appearanceRaw == item.rawValue
+                                        ? AnyShapeStyle(Trla.ink)
+                                        : AnyShapeStyle(Trla.w(0.06)),
+                                    in: Capsule()
+                                )
+                            }
+                            .buttonStyle(PressableRow())
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                }
 
                 group(title: "歌库") {
                     row(icon: "music.note.list", title: "本地歌曲", detail: "\(library.songs.count) 首")
@@ -2097,13 +2277,13 @@ struct SettingsPageView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
+                        .strokeBorder(Trla.w(0.12), lineWidth: 0.8)
                 )
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("Trla")
                     .font(.system(size: 21, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                 Text("本地歌库 + 自定义音源 · 不需要账号")
                     .font(.system(size: 12))
                     .foregroundStyle(Trla.ink3)
@@ -2116,7 +2296,7 @@ struct SettingsPageView: View {
                 .foregroundStyle(Trla.ink2)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
-                .background(Capsule().fill(Color.white.opacity(0.08)))
+                .background(Capsule().fill(Trla.w(0.08)))
         }
         .padding(14)
         .modifier(GlassPanel(radius: Trla.r18, stroke: true))
@@ -2195,7 +2375,7 @@ struct SettingsPageView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.42))
+                .foregroundStyle(Trla.w(0.42))
                 .padding(.horizontal, 26)
             VStack(spacing: 0) { content() }
                 .liquidGlass(radius: 22)
@@ -2226,12 +2406,12 @@ struct SettingsPageView: View {
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(Trla.ink2)
                 .frame(width: 28, height: 28)
-                .background(Color.white.opacity(0.06),
+                .background(Trla.w(0.06),
                             in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             Text(title)
                 .font(.system(size: 14.5))
-                .foregroundStyle(.white)
+                .foregroundStyle(Trla.ink)
 
             Spacer(minLength: 8)
 
@@ -2245,7 +2425,7 @@ struct SettingsPageView: View {
         .overlay(alignment: .bottom) {
             // 行间细分隔线，设置页才不会糊成一整块
             Rectangle()
-                .fill(Color.white.opacity(0.055))
+                .fill(Trla.w(0.055))
                 .frame(height: 0.6)
                 .padding(.leading, 54)
         }
@@ -2262,4 +2442,32 @@ struct ShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// 播放地址解析 / 报错提示
+/// 单独订阅播放器：搜索页本身不订阅，播放时进度每 0.25 秒更新也不会带着整页重绘
+struct PlaybackResolveHint: View {
+    @ObservedObject private var player = PlayerEngine.shared
+
+    var body: some View {
+        Group {
+            if player.isResolving {
+                HStack(spacing: 8) {
+                    ProgressView().scaleEffect(0.65).tint(Trla.ink)
+                    Text("正在向音源要播放地址…")
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Trla.w(0.5))
+                .padding(.horizontal, 18)
+            } else if let error = player.errorMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                    Text(ErrText.human(error)).lineLimit(3)
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Color.orange.opacity(0.85))
+                .padding(.horizontal, 18)
+            }
+        }
+    }
 }

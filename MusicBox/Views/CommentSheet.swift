@@ -41,7 +41,7 @@ struct CommentSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(TrlaAppearance.storedScheme)
         .task {
             guard !asked else { return }
             asked = true
@@ -139,14 +139,14 @@ struct CommentSheet: View {
                 } label: {
                     Text(title)
                         .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? .black : Color.white.opacity(0.7))
+                        .foregroundStyle(selected ? Trla.bg0 : Trla.w(0.7))
                         .padding(.horizontal, 15)
                         .padding(.vertical, 6)
                         .background {
                             if selected {
-                                Capsule().fill(Color.white.opacity(0.92))
+                                Capsule().fill(Trla.ink)
                             } else {
-                                Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1)
+                                Capsule().stroke(Trla.w(0.16), lineWidth: 1)
                             }
                         }
                 }
@@ -171,7 +171,7 @@ struct CommentSheet: View {
         VStack(spacing: 12) {
             Image(systemName: "bubble.left.and.exclamationmark.bubble.right")
                 .font(.system(size: 26, weight: .light))
-                .foregroundStyle(Color.white.opacity(0.30))
+                .foregroundStyle(Trla.w(0.30))
             Text(ErrText.human(message))
                 .font(.system(size: 12.5))
                 .foregroundStyle(Trla.ink3)
@@ -182,10 +182,10 @@ struct CommentSheet: View {
             } label: {
                 Text("重试")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Trla.bg0)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 8)
-                    .background(Capsule().fill(Color.white.opacity(0.9)))
+                    .background(Capsule().fill(Trla.ink))
             }
             .buttonStyle(.plain)
         }
@@ -197,7 +197,7 @@ struct CommentSheet: View {
         VStack(spacing: 14) {
             Image(systemName: "bubble.left.and.text.bubble.right")
                 .font(.system(size: 32, weight: .light))
-                .foregroundStyle(Color.white.opacity(0.22))
+                .foregroundStyle(Trla.w(0.22))
 
             Text("评论只支持网易云曲库")
                 .font(.system(size: 14, weight: .semibold))
@@ -281,7 +281,7 @@ struct CommentSheet: View {
                     image.resizable().scaledToFill()
                 } else {
                     ZStack {
-                        Circle().fill(Color.white.opacity(0.08))
+                        Circle().fill(Trla.w(0.08))
                         fallback
                     }
                 }
@@ -290,7 +290,7 @@ struct CommentSheet: View {
             .clipShape(Circle())
         } else {
             ZStack {
-                Circle().fill(Color.white.opacity(0.08))
+                Circle().fill(Trla.w(0.08))
                 fallback
             }
             .frame(width: 34, height: 34)

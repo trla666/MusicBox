@@ -49,13 +49,38 @@ final class LibraryStore: ObservableObject {
         savedPlaylists = snapshot.savedPlaylists ?? []
     }
 
+    /// 合并写盘：0.5 秒内的多次改动只落一次盘，且编码和写入都在后台线程。
+    /// 以前每收藏一首 / 每记一次播放都在主线程全量编码 + 原子写，库一大就掉帧。
+    private var saveWork: DispatchWorkItem?
+
     func save() {
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.saveWork = nil
+            self?.writeNow()
+        }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    /// 必须立刻落盘的场合（App 要进后台、导入/删除刚结束）用它
+    func saveImmediately() {
+        saveWork?.cancel()
+        saveWork = nil
+        writeNow()
+    }
+
+    private func writeNow() {
+        // 快照在主线程取，编码和写文件丢后台，不占 UI 线程
         let snapshot = Snapshot(songs: songs, playlists: playlists,
                                 historySongs: historySongs, savedPlaylists: savedPlaylists)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(snapshot) else { return }
-        try? data.write(to: indexURL, options: .atomic)
+        let url = indexURL
+        DispatchQueue.global(qos: .utility).async {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            guard let data = try? encoder.encode(snapshot) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     // MARK: - 收藏的在线歌单
@@ -342,6 +367,29 @@ final class LibraryStore: ObservableObject {
             playlists[i].songIDs.removeAll { $0 == song.id }
         }
         save()
+    }
+
+    /// 批量删除下载：库里一次性摘掉，本地文件丢到后台删，只写一次盘。
+    /// 单曲删除也走这里，省得两套逻辑各写各的
+    func deleteDownloads(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        let files = songs.filter { ids.contains($0.id) }.compactMap(\.localFile)
+        songs.removeAll { ids.contains($0.id) }
+        for i in playlists.indices {
+            playlists[i].songIDs.removeAll { ids.contains($0) }
+        }
+        // 播放队列里还留着的话一起摘掉，不然下一首会去点一个已经没有文件的地址
+        PlayerEngine.shared.forgetSongs(ids)
+        save()
+
+        guard !files.isEmpty else { return }
+        let fm = self.fm
+        let dir = musicDir
+        DispatchQueue.global(qos: .utility).async {
+            for name in files {
+                try? fm.removeItem(at: dir.appendingPathComponent(name))
+            }
+        }
     }
 
     // MARK: - 喜欢

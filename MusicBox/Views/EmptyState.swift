@@ -36,7 +36,7 @@ struct TrlaEmptyState: View {
                     Button(action: action) {
                         Text(actionTitle)
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Trla.ink)
                             .padding(.horizontal, 17)
                             .padding(.vertical, 8.5)
                             .background(
@@ -56,7 +56,7 @@ struct TrlaEmptyState: View {
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8.5)
                                 .background(
-                                    Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                                    Capsule().strokeBorder(Trla.w(0.14), lineWidth: 0.8)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -81,7 +81,7 @@ struct TrlaEmptyState: View {
 
             Circle()
                 .strokeBorder(
-                    LinearGradient(colors: [Color.white.opacity(0.15), Color.white.opacity(0.02)],
+                    LinearGradient(colors: [Trla.w(0.15), Trla.w(0.02)],
                                    startPoint: .top,
                                    endPoint: .bottom),
                     lineWidth: 0.8
@@ -90,7 +90,7 @@ struct TrlaEmptyState: View {
             Image(systemName: icon)
                 .font(.system(size: 25, weight: .light))
                 .foregroundStyle(
-                    LinearGradient(colors: [Color.white.opacity(0.84), Color.white.opacity(0.32)],
+                    LinearGradient(colors: [Trla.w(0.84), Trla.w(0.32)],
                                    startPoint: .top,
                                    endPoint: .bottom)
                 )

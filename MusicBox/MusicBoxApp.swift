@@ -3,6 +3,16 @@ import SwiftUI
 @main
 struct MusicBoxApp: App {
 
+    /// 退到后台就算正常收尾；下次启动若发现上次没走到这一步，诊断页会直接说「上次异常退出」
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// 外观：默认深色，设置页可切成浅色或跟随系统
+    @AppStorage(TrlaAppearance.defaultsKey) private var appearanceRaw = TrlaAppearance.dark.rawValue
+
+    private var scheme: ColorScheme? {
+        (TrlaAppearance(rawValue: appearanceRaw) ?? .dark).scheme
+    }
+
     init() {
         // 先握手一次诊断日志，保证启动就有会话头，崩溃时有地方写
         Diagnostics.log("启动", "App 初始化完成")
@@ -13,7 +23,14 @@ struct MusicBoxApp: App {
             RootView()
                 .environmentObject(LibraryStore.shared)
                 .environmentObject(PlayerEngine.shared)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(scheme)
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .background {
+                        Diagnostics.shared.markCleanExit()
+                        // 写盘是节流的，进后台先把攒着的改动落一次，别丢
+                        LibraryStore.shared.saveImmediately()
+                    }
+                }
         }
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 extension Notification.Name {
     /// 从发现页的引导卡跳到「设置 → 音源脚本」
@@ -12,6 +13,9 @@ struct RootView: View {
     // 一旦这里订阅了，整屏背景渐变 + 所有玻璃卡片每秒要重绘 4次，
     // 看起来就是「闪眼睛」。进度只让 MiniPlayerView / 播放页自己去订阅。
     @State private var tab: MainTab = .home
+    /// 访问过的标签页留在视图树里：切回来不重新拉数据、滚动位置也还在。
+    /// 没访问过的页面不实例化，首帧只渲染发现页。
+    @State private var visited: Set<MainTab> = [.home]
     @Namespace private var tabNamespace
     /// 冷启动从启动屏的底色淡入，避免"啪一下"出现内容
     @State private var appeared = false
@@ -54,6 +58,7 @@ struct RootView: View {
             }
         }
         .opacity(appeared ? 1 : 0)
+        .toastLayer()
         .onAppear {
             withAnimation(.easeOut(duration: 0.32)) { appeared = true }
         }
@@ -94,17 +99,22 @@ struct RootView: View {
 
     @ViewBuilder
     private var content: some View {
-        switch tab {
-        case .home:
-            DiscoverView()
-        case .search:
-            SearchPageView()
-        case .library:
-            LikedView()
-        case .downloads:
-            DownloadsView()
-        case .settings:
-            SettingsPageView()
+        ZStack {
+            if visited.contains(.home) {
+                DiscoverView().tabPage(tab == .home)
+            }
+            if visited.contains(.search) {
+                SearchPageView().tabPage(tab == .search)
+            }
+            if visited.contains(.library) {
+                LikedView().tabPage(tab == .library)
+            }
+            if visited.contains(.downloads) {
+                DownloadsView().tabPage(tab == .downloads)
+            }
+            if visited.contains(.settings) {
+                SettingsPageView().tabPage(tab == .settings)
+            }
         }
     }
 
@@ -113,6 +123,8 @@ struct RootView: View {
             ForEach(MainTab.allCases, id: \.rawValue) { item in
                 let selected = tab == item
                 Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    visited.insert(item)
                     withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
                         tab = item
                     }
@@ -122,9 +134,9 @@ struct RootView: View {
                             .font(.system(size: 17, weight: .semibold))
                             .scaleEffect(selected ? 1.05 : 1.0)
                         Text(item.title)
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                     }
-                    .foregroundStyle(selected ? Color.black.opacity(0.86) : Trla.ink3)
+                    .foregroundStyle(selected ? Trla.bg0.opacity(0.86) : Trla.w(0.45))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
                     .background {
@@ -133,7 +145,7 @@ struct RootView: View {
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                                     .fill(
                                         LinearGradient(
-                                            colors: [Color.white.opacity(0.97), Color.white.opacity(0.82)],
+                                            colors: [Trla.ink, Trla.ink.opacity(0.88)],
                                             startPoint: .top, endPoint: .bottom
                                         )
                                     )
@@ -141,9 +153,9 @@ struct RootView: View {
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                                     .fill(Trla.accent.opacity(0.09))
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.85), lineWidth: 0.8)
+                                    .strokeBorder(Trla.ink.opacity(0.10), lineWidth: 0.8)
                             }
-                            .shadow(color: Color.black.opacity(0.30), radius: 9, x: 0, y: 4)
+                            .shadow(color: Color.black.opacity(0.26), radius: 8, x: 0, y: 4)
                             .matchedGeometryEffect(id: "tabPill", in: tabNamespace)
                         }
                     }
@@ -153,8 +165,20 @@ struct RootView: View {
             }
         }
         .padding(6)
-        .liquidGlass(radius: 26, frosted: true)
+        // 底栏常驻且上方一直在滚，frosted 的 ultraThinMaterial 每帧都要重算；
+        // 换实色档几乎看不出差别，但滚动成本和"透上去发灰"的观感问题一起没了
+        .liquidGlass(radius: 26)
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
+    }
+}
+
+private extension View {
+    /// 标签页的显示 / 隐藏：隐藏的页面留在内存里保状态，但不吃点击、不响应手势
+    func tabPage(_ active: Bool) -> some View {
+        self
+            .opacity(active ? 1 : 0)
+            .allowsHitTesting(active)
+            .disabled(!active)
     }
 }

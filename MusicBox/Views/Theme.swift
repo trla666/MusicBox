@@ -1,35 +1,118 @@
 import SwiftUI
 import UIKit
 import CoreImage
+import ImageIO
 
 // MARK: - 设计令牌
 
 enum Trla {
 
-    // 底色：比纯黑稍暖一点，接近 Waca 的深色底
-    static let bg0 = Color(red: 0.043, green: 0.043, blue: 0.055)
-    static let bg1 = Color(red: 0.075, green: 0.072, blue: 0.092)
+    // MARK: 深浅两套灰阶
 
-    static let ink = Color.white
-    static let ink2 = Color.white.opacity(0.62)
-    static let ink3 = Color.white.opacity(0.34)
-    static let ink4 = Color.white.opacity(0.16)
+    /// 同一个灰在深浅两种外观下的值。深色沿用原来的配色，浅色是按白底重新配过的
+    static func shade(_ dark: Double, _ light: Double) -> Color {
+        Color(uiColor: UIColor { traits in
+            UIColor(white: traits.userInterfaceStyle == .dark ? dark : light, alpha: 1)
+        })
+    }
 
-    static let glass = Color.white.opacity(0.055)
-    static let glassStrong = Color.white.opacity(0.10)
-    static let hairline = Color.white.opacity(0.07)
+    /// 旧写法 `Color.white.opacity(x)` 的等价物：深色是提亮的白，浅色换成压暗的墨。
+    /// 白底上的灰衰减更快，所以浅色的透明度单独给，默认乘 1.45
+    static func w(_ darkAlpha: Double, _ lightAlpha: Double? = nil) -> Color {
+        let light = lightAlpha ?? min(1, darkAlpha * 1.45)
+        return Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(white: 1, alpha: darkAlpha)
+                : UIColor(white: 0.03, alpha: light)
+        })
+    }
+
+    // 底色：深色比纯黑稍暖一点，浅色是略微偏暖的白
+    static let bg0 = shade(0.043, 0.965)
+    static let bg1 = shade(0.075, 0.925)
+
+    static let ink = w(1.0, 0.94)
+    static let ink2 = w(0.62, 0.58)
+    static let ink3 = w(0.38, 0.42)
+    /// 四级文字：只用于真正的边角信息（计数、来源标注）。
+    /// 原来是 0.16，在深色底上基本看不见，统一提到 0.24
+    static let ink4 = w(0.24, 0.30)
+
+    static let glass = w(0.055, 0.05)
+    static let glassStrong = w(0.10, 0.07)
+    static let hairline = w(0.07, 0.075)
 
     static let accent = Color(red: 1.0, green: 0.42, blue: 0.52)
     static let accent2 = Color(red: 0.52, green: 0.62, blue: 1.0)
+    /// 删除这类不可撤销操作
+    static let danger = Color(red: 0.90, green: 0.26, blue: 0.32)
 
     static let r18: CGFloat = 18
     static let r24: CGFloat = 24
 
-    static var backdrop: some View {
-        LinearGradient(colors: [bg1, bg0, Color.black.opacity(0.98)],
-                       startPoint: .top, endPoint: .bottom)
-            .ignoresSafeArea()
+    static var backdrop: some View { TrlaBackdrop() }
+}
+
+/// 页面底色：深色两块深灰压到近黑，浅色从暖白过渡到浅灰，
+/// 切换外观时只换这一层，上层所有卡片/文字自动跟着变
+struct TrlaBackdrop: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Group {
+            if scheme == .dark {
+                LinearGradient(colors: [Trla.bg1, Trla.bg0, Color.black.opacity(0.98)],
+                               startPoint: .top, endPoint: .bottom)
+            } else {
+                LinearGradient(colors: [Color(white: 0.988), Color(white: 0.955), Color(white: 0.928)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .ignoresSafeArea()
     }
+}
+
+// MARK: - 外观
+
+/// 深色 / 浅色 / 跟随系统。默认深色，跟以前的观感一致
+enum TrlaAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max"
+        case .dark: return "moon"
+        }
+    }
+
+    /// nil 就是交回系统，iOS 自己按日间/夜间切
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    static let defaultsKey = "trla.appearance"
+
+    /// sheet / 全屏页是独立呈现，拿不到 App 层的 preferredColorScheme，得自己读一次
+    static var stored: TrlaAppearance {
+        TrlaAppearance(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .dark
+    }
+
+    static var storedScheme: ColorScheme? { stored.scheme }
 }
 
 // MARK: - 液态玻璃
@@ -46,39 +129,49 @@ struct GlassPanel: ViewModifier {
     /// 滚动时就会一亮一暗地闪，这是发现页闪烁的主因。
     var frosted: Bool = false
 
+    @Environment(\.colorScheme) private var scheme
+
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let dark = scheme == .dark
 
         content
             .background {
                 ZStack {
                     if frosted {
                         shape.fill(.ultraThinMaterial)
-                        shape.fill(Color(red: 0.055, green: 0.055, blue: 0.072).opacity(0.30))
+                        shape.fill(dark
+                                   ? Color(red: 0.055, green: 0.055, blue: 0.072).opacity(0.30)
+                                   : Color.white.opacity(0.55))
                     } else {
                         // 轻量档：完全不透明实色。半透明就要跟身后内容合成，
                         // 而身后是滚动中的图片，每帧都得重算 -> 看起来就是一亮一暗地闪
-                        shape.fill(Color(red: 0.082, green: 0.079, blue: 0.100))
+                        // 浅色下它就是一张干净的白色卡片
+                        shape.fill(dark
+                                   ? Color(red: 0.082, green: 0.079, blue: 0.100)
+                                   : Color(white: 0.998))
                     }
 
-                    // 折射体：上亮下暗，模拟玻璃厚度
-                    shape.fill(
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.white.opacity(0.16), location: 0.00),
-                                .init(color: Color.white.opacity(0.050), location: 0.42),
-                                .init(color: Color.white.opacity(0.020), location: 1.00)
-                            ],
-                            startPoint: .top, endPoint: .bottom
+                    // 折射体：上亮下暗，模拟玻璃厚度。白卡上看不出这层，浅色直接不画
+                    if dark {
+                        shape.fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.white.opacity(0.16), location: 0.00),
+                                    .init(color: Color.white.opacity(0.050), location: 0.42),
+                                    .init(color: Color.white.opacity(0.020), location: 1.00)
+                                ],
+                                startPoint: .top, endPoint: .bottom
+                            )
                         )
-                    )
+                    }
 
                     if let tint {
-                        shape.fill(tint.opacity(0.13))
+                        shape.fill(tint.opacity(dark ? 0.13 : 0.10))
                     }
 
                     // 左上镜面高光：只给固定元素。径向渐变在滚动列表里要每帧重算
-                    if frosted {
+                    if frosted && dark {
                         shape.fill(
                             RadialGradient(
                                 colors: [Color.white.opacity(0.20), Color.white.opacity(0.0)],
@@ -92,7 +185,7 @@ struct GlassPanel: ViewModifier {
             }
             .overlay {
                 if stroke {
-                    if frosted {
+                    if frosted && dark {
                         // 只有固定元素才用环形高光（角度渐变每帧重算）
                         shape.strokeBorder(
                             AngularGradient(
@@ -109,14 +202,17 @@ struct GlassPanel: ViewModifier {
                             lineWidth: 1
                         )
                     } else {
-                        shape.strokeBorder(Color.white.opacity(0.085), lineWidth: 0.9)
+                        // 浅色白卡靠一条极淡的灰边勾轮廓
+                        shape.strokeBorder(dark ? Color.white.opacity(0.085)
+                                                : Color.black.opacity(0.055), lineWidth: 0.9)
                     }
                 }
             }
             .overlay(alignment: .top) {
                 // 顶部厚度掠光：以前用 plusLighter 混合，会强制离屏合成、跟着滚动一起闪，改成普通白渐变
-                Capsule()
-                    .fill(
+                if dark {
+                    Capsule()
+                        .fill(
                         LinearGradient(
                             colors: [Color.white.opacity(0), Color.white.opacity(0.34), Color.white.opacity(0)],
                             startPoint: .leading, endPoint: .trailing
@@ -126,6 +222,7 @@ struct GlassPanel: ViewModifier {
                     .padding(.horizontal, radius * 0.9)
                     .padding(.top, 0.5)
                     .allowsHitTesting(false)
+                }
             }
             .clipShape(shape)
             // 轻量档不做投影：它本来就是实色矩形，
@@ -139,11 +236,14 @@ struct GlassPanel: ViewModifier {
 private struct GlassShadow: ViewModifier {
     let frosted: Bool
 
+    @Environment(\.colorScheme) private var scheme
+
     func body(content: Content) -> some View {
         if frosted {
             content
                 .compositingGroup()
-                .shadow(color: Color.black.opacity(0.38), radius: 16, x: 0, y: 9)
+                .shadow(color: Color.black.opacity(scheme == .dark ? 0.38 : 0.10),
+                        radius: 16, x: 0, y: 9)
         } else {
             content
         }
@@ -164,14 +264,18 @@ extension View {
 
 // MARK: - 封面缓存（列表滚动不再反复解码）
 
-/// 封面双缓存：内存 LRU + 磁盘 URLSession 缓存。
+/// 封面双缓存：内存 LRU + 磁盘 URLSession 缓存 + 后台降采样。
 /// 之前 CoverArt 每次 body 都 `Data(contentsOf:)` + `UIImage(data:)`，
-/// 一屏 30 行滚起来就是 30 次同步解码，掉帧都出在这。
+/// 一屏 30 行滚起来就是 30 次主线程同步解码，掉帧都出在这。
+/// 现在：命中内存直接给；没命中就去后台线程读盘 + 缩到显示尺寸，再回主线程。
 final class CoverCache {
     static let shared = CoverCache()
 
     private let memory = NSCache<NSString, UIImage>()
     private let session: URLSession
+    private static let decodeQueue = DispatchQueue(label: "trla.cover.decode",
+                                                   qos: .userInitiated,
+                                                   attributes: .concurrent)
 
     private init() {
         memory.countLimit = 320
@@ -186,9 +290,9 @@ final class CoverCache {
         session = URLSession(configuration: config)
     }
 
-    /// 本地封面文件（DownloadManager 落盘的）
-    func image(forFile file: String) -> UIImage? {
-        let key = "f:\(file)" as NSString
+    /// 本地封面文件（DownloadManager 落盘的）——同步版，只给弹层这类一次性场景用
+    func image(forFile file: String, tier: String = "") -> UIImage? {
+        let key = "f:\(file)\(tier)" as NSString
         if let hit = memory.object(forKey: key) { return hit }
 
         let url = AppPaths.coverDir.appendingPathComponent(file)
@@ -197,14 +301,33 @@ final class CoverCache {
         return image
     }
 
-    /// 已在内存里的远程封面（同步命中，用于首帧不留白）
-    func cached(_ address: String) -> UIImage? {
-        memory.object(forKey: "u:\(address)" as NSString)
+    /// 本地封面异步读 + 降采样
+    func loadFile(_ file: String, pixel: CGFloat, tier: String = "", completion: @escaping (UIImage?) -> Void) {
+        let key = "f:\(file)\(tier)" as NSString
+        if let hit = memory.object(forKey: key) {
+            completion(hit)
+            return
+        }
+        let url = AppPaths.coverDir.appendingPathComponent(file)
+        Self.decodeQueue.async {
+            guard let data = try? Data(contentsOf: url),
+                  let image = self.downsample(data, pixel: pixel) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            self.memory.setObject(image, forKey: key, cost: self.cost(of: image))
+            DispatchQueue.main.async { completion(image) }
+        }
     }
 
-    /// 拉取远程封面，下完写进内存缓存
-    func load(_ address: String, completion: @escaping (UIImage?) -> Void) {
-        let key = "u:\(address)" as NSString
+    /// 已在内存里的远程封面（同步命中，用于首帧不留白）
+    func cached(_ address: String, tier: String = "") -> UIImage? {
+        memory.object(forKey: "u:\(address)\(tier)" as NSString)
+    }
+
+    /// 拉取远程封面，下完降采样再进内存缓存
+    func load(_ address: String, pixel: CGFloat = 320, tier: String = "", completion: @escaping (UIImage?) -> Void) {
+        let key = "u:\(address)\(tier)" as NSString
         if let hit = memory.object(forKey: key) {
             completion(hit)
             return
@@ -218,7 +341,7 @@ final class CoverCache {
         request.setValue("image/*", forHTTPHeaderField: "Accept")
 
         session.dataTask(with: request) { [weak self] data, _, _ in
-            guard let self, let data, let image = UIImage(data: data) else {
+            guard let self, let data, let image = self.downsample(data, pixel: pixel) else {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
@@ -227,8 +350,23 @@ final class CoverCache {
         }.resume()
     }
 
+    /// 缩到显示尺寸再解码，内存和滚动帧率都省
+    private func downsample(_ data: Data, pixel: CGFloat) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(pixel, 48)
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return UIImage(data: data)
+        }
+        return UIImage(cgImage: cg)
+    }
+
     private func cost(of image: UIImage) -> Int {
-        Int(image.size.width * image.size.height * 4)
+        Int(image.size.width * image.scale * image.size.height * image.scale * 4)
     }
 
     /// 清空内存缓存（设置页「清理封面缓存」调用）
@@ -244,11 +382,12 @@ struct CoverArt: View {
     var size: CGFloat = 54
     var corner: CGFloat = 12
 
+    @State private var local: UIImage?
     @State private var remote: UIImage?
 
     var body: some View {
         ZStack {
-            if let image = localImage ?? remote {
+            if let image = local ?? remote {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -258,7 +397,14 @@ struct CoverArt: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .task(id: song.coverURL) { loadRemote() }
+        .task(id: cacheKey) { await load() }
+    }
+
+    /// 大图独档：播放页要高清，列表要省内存，别互相污染
+    private var tier: String { size >= 200 ? "|lg" : "" }
+
+    private var cacheKey: String {
+        "\(song.id)|\(song.coverFile ?? "")|\(song.coverURL ?? "")"
     }
 
     private var placeholder: some View {
@@ -271,22 +417,35 @@ struct CoverArt: View {
         }
     }
 
-    private var localImage: UIImage? {
-        guard let file = song.coverFile else { return nil }
-        return CoverCache.shared.image(forFile: file)
-    }
+    private func load() async {
+        let pixel = size * 3
+        // 大图（播放页 >200pt）单独一档缓存，避免复用到列表里的小缩略图
+            
+        // 1. 本地落盘的封面优先
+        if let file = song.coverFile {
+            if let hit = CoverCache.shared.image(forFile: file, tier: tier) {
+                local = hit
+                return
+            }
+            let image = await withCheckedContinuation { (cont: CheckedContinuation<UIImage?, Never>) in
+                CoverCache.shared.loadFile(file, pixel: pixel, tier: tier) { cont.resume(returning: $0) }
+            }
+            if let image {
+                local = image
+                return
+            }
+        }
 
-    private func loadRemote() {
-        guard localImage == nil,
-              let address = song.coverURL, !address.isEmpty else { return }
-
-        if let hit = CoverCache.shared.cached(address) {
+        // 2. 远程封面
+        guard let address = song.coverURL, !address.isEmpty else { return }
+        if let hit = CoverCache.shared.cached(address, tier: tier) {
             remote = hit
             return
         }
-        CoverCache.shared.load(address) { image in
-            if let image { remote = image }
+        let image = await withCheckedContinuation { (cont: CheckedContinuation<UIImage?, Never>) in
+            CoverCache.shared.load(address, pixel: pixel, tier: tier) { cont.resume(returning: $0) }
         }
+        if let image { remote = image }
     }
 }
 
@@ -341,14 +500,22 @@ struct OceanVisualizer: View {
     /// 0...1，用来让画面跟着歌走（用播放进度驱动，避免假）
     var energy: Double = 0.5
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// 色斑是缓慢漂移，20fps 肉眼看不出差别，GPU 省一半；
+    /// 系统开了「减弱动态效果」就降到 4fps，观感趋近静止。
+    private var interval: Double {
+        reduceMotion ? 1.0 / 4.0 : 1.0 / 20.0
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !isAnimating)) { context in
+        TimelineView(.animation(minimumInterval: interval, paused: !isAnimating)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
                 draw(in: &ctx, size: size, time: t)
             }
         }
-        .blur(radius: 26)
+        .blur(radius: reduceMotion ? 10 : 15)
         .opacity(0.92)
         .allowsHitTesting(false)
     }
@@ -449,6 +616,125 @@ struct SeekBar: View {
     }
 }
 
+// MARK: - 区块标题
+
+/// 全站统一的区块标题：品牌色竖条 + 17pt 粗体 + 左右留白 18。
+/// 之前发现页、收藏页、搜索页各写了一份，字号和缩进还各不相同；
+/// 现在只有一个定义，样式改一处全站跟着变。
+struct SectionHeader: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 9) {
+            RoundedRectangle(cornerRadius: 1.6, style: .continuous)
+                .fill(LinearGradient(colors: [Trla.accent, Trla.accent2],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(width: 3, height: 14)
+
+            Text(text)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 18)
+    }
+}
+
+// MARK: - 骨架占位
+
+/// 加载中的骨架容器：外层整体做一次明暗呼吸（只跑一个动画），
+/// 内部全是静态块。比满屏转圈体面得多，也几乎不耗电。
+struct SkeletonPulse<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+
+    private let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .opacity(dim ? 0.62 : 1)
+            .animation(reduceMotion ? nil
+                       : .easeInOut(duration: 1.1).repeatForever(autoreverses: true),
+                       value: dim)
+            .onAppear { dim = true }
+            .allowsHitTesting(false)
+    }
+}
+
+struct SkeletonBlock: View {
+    var width: CGFloat? = nil
+    var height: CGFloat
+    var corner: CGFloat = 8
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: corner, style: .continuous)
+            .fill(Color.white.opacity(0.075))
+            .frame(width: width, height: height)
+    }
+}
+
+/// 歌单横卡的骨架，尺寸跟 `PlaylistRowCard` 对齐，加载完成不会跳版
+struct SkeletonPlaylistRow: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            SkeletonBlock(width: 84, height: 84, corner: 16)
+
+            VStack(alignment: .leading, spacing: 9) {
+                SkeletonBlock(height: 13, corner: 5)
+                    .frame(maxWidth: 200, alignment: .leading)
+                SkeletonBlock(height: 10, corner: 4)
+                    .frame(maxWidth: 120, alignment: .leading)
+                SkeletonBlock(height: 9, corner: 4)
+                    .frame(maxWidth: 150, alignment: .leading)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .liquidGlass(radius: 22)
+    }
+}
+
+/// 歌曲行的骨架，跟 `SongRowView` 的高度对齐
+struct SkeletonSongRow: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            SkeletonBlock(width: 48, height: 48, corner: 12)
+            VStack(alignment: .leading, spacing: 8) {
+                SkeletonBlock(height: 12, corner: 5)
+                    .frame(maxWidth: 170, alignment: .leading)
+                SkeletonBlock(height: 9, corner: 4)
+                    .frame(maxWidth: 110, alignment: .leading)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+    }
+}
+
+// MARK: - 按压手感
+
+/// 统一按压反馈：轻微回弹 + 压暗。
+/// 裸 `.buttonStyle(.plain)` 点下去毫无反馈，行和卡片显得"死"；
+/// 用这个替换，手感立刻接近系统 App。
+struct PressableRow: ButtonStyle {
+    var scale: CGFloat = 0.985
+    var dim: Double = 0.86
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .opacity(configuration.isPressed ? dim : 1)
+            .animation(.spring(response: 0.26, dampingFraction: 0.86),
+                       value: configuration.isPressed)
+    }
+}
+
 // MARK: - 圆形图标按钮
 
 struct CircleIconButton: View {
@@ -478,22 +764,6 @@ struct CircleIconButton: View {
 }
 
 // MARK: - 小节标题
-
-struct SectionTitle: View {
-    let text: String
-    var trailing: AnyView? = nil
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(text)
-                .font(.system(size: 19, weight: .bold))
-                .foregroundStyle(Trla.ink)
-            Spacer()
-            if let trailing { trailing }
-        }
-        .padding(.horizontal, 20)
-    }
-}
 
 // MARK: - 封面主色
 
@@ -553,5 +823,42 @@ final class PaletteExtractor {
                          saturation: Double(sat),
                          brightness: Double(min(bri * dim, 0.98)))
         }
+    }
+}
+
+// MARK: - 轻提示
+
+/// 全站统一的轻提示（toast）。
+/// 以前发现页、加到歌单、搜索页、诊断页各写一份，底色和圆角都差一点点；
+/// 现在只留这一处，改观感只改这里。
+private struct TrlaToastModifier: ViewModifier {
+    let message: String?
+    let edge: VerticalEdge
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: edge == .top ? .top : .bottom) {
+                if let message {
+                    Text(message)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 9)
+                        .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.95),
+                                    in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
+                        .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+                        .padding(edge == .top ? .top : .bottom, edge == .top ? 6 : 22)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(.spring(response: 0.30, dampingFraction: 0.86), value: message)
+    }
+}
+
+extension View {
+    func trlaToast(_ message: String?, edge: VerticalEdge = .bottom) -> some View {
+        modifier(TrlaToastModifier(message: message, edge: edge))
     }
 }

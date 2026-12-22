@@ -16,9 +16,15 @@ final class Diagnostics {
     let directory: URL
     let logURL: URL
     let crashURL: URL
+    let stateURL: URL
 
     private var logHandle: FileHandle?
     private var sessionID = ""
+
+    /// 上一次会话有没有正常收尾。崩了 / 被系统杀掉时这里会是 true，
+    /// 用来在诊断页直接告诉用户「上次是不正常退出」，不用他自己回忆。
+    private(set) var previousSessionAbnormal = false
+    private(set) var previousSessionID = ""
 
     private init() {
         let docs = AppPaths.documentsDir
@@ -26,8 +32,10 @@ final class Diagnostics {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         logURL = directory.appendingPathComponent("run.log")
         crashURL = directory.appendingPathComponent("crash.log")
+        stateURL = directory.appendingPathComponent("state.json")
 
         sessionID = Self.makeSessionID()
+        loadExitState()
 
         rotateIfNeeded()
         if !FileManager.default.fileExists(atPath: logURL.path) {
@@ -44,6 +52,12 @@ final class Diagnostics {
 
         write("========== 会话 \(sessionID) 开始 ==========")
         write("Trla \(version) (\(build))  iOS \(system)  \(model)  \(Self.nowText())")
+        if previousSessionAbnormal {
+            write("[启动] ⚠️ 上次会话 \(previousSessionID) 没有正常退出")
+        }
+
+        // 先把自己标成「没正常收尾」，正常退到后台时再改成 clean
+        saveExitState(clean: false)
 
         installCrashHandlers()
     }
@@ -119,6 +133,153 @@ final class Diagnostics {
         logHandle = (try? FileHandle(forWritingTo: logURL))
         logHandle?.seekToEndOfFile()
         write("========== 日志已清空，会话 \(sessionID) ==========")
+    }
+
+    // MARK: - 退出状态
+
+    private struct ExitState: Codable {
+        var session: String
+        var clean: Bool
+        var startedAt: Double
+    }
+
+    private func loadExitState() {
+        guard let data = try? Data(contentsOf: stateURL),
+              let state = try? JSONDecoder().decode(ExitState.self, from: data) else { return }
+        previousSessionID = state.session
+        previousSessionAbnormal = !state.clean
+    }
+
+    private func saveExitState(clean: Bool) {
+        let state = ExitState(session: sessionID, clean: clean, startedAt: Date().timeIntervalSince1970)
+        if let data = try? JSONEncoder().encode(state) {
+            try? data.write(to: stateURL)
+        }
+    }
+
+    /// App 正常退到后台时调，下次启动就不会误报「异常退出」
+    func markCleanExit() {
+        saveExitState(clean: true)
+    }
+
+    // MARK: - 给用户看的摘要（人话，不是日志）
+
+    struct Issue: Identifiable {
+        let id: String
+        let tag: String
+        let message: String
+        var count: Int
+        var lastAt: String
+    }
+
+    struct Health {
+        var headline: String
+        var detail: String
+        var ok: Bool
+    }
+
+    /// 把 ❌ 行按「标签 + 消息」聚合。同一条错误刷 50 次只算一条，避免用户被刷屏吓到
+    func issues() -> [Issue] {
+        lock.lock()
+        let snapshot = lines
+        lock.unlock()
+
+        var map: [String: Issue] = [:]
+        for raw in snapshot {
+            guard let errRange = raw.range(of: "❌") else { continue }
+            let head = String(raw[..<errRange.lowerBound])
+            let tail = String(raw[errRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var tag = "其他"
+            if let open = head.lastIndex(of: "["), let close = head.lastIndex(of: "]"), open < close {
+                tag = String(head[head.index(after: open)..<close])
+            }
+            let time = String(head.prefix(18)).trimmingCharacters(in: .whitespaces)
+            let key = tag + "|" + tail
+
+            if var item = map[key] {
+                item.count += 1
+                item.lastAt = time
+                map[key] = item
+            } else {
+                map[key] = Issue(id: key, tag: tag, message: tail, count: 1, lastAt: time)
+            }
+        }
+        return map.values.sorted { $0.count > $1.count }
+    }
+
+    var errorCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return lines.filter { $0.contains("❌") }.count
+    }
+
+    /// 一句话状态：用户不用懂日志，也能知道现在到底有没有事
+    func health() -> Health {
+        let list = issues()
+        let errors = errorCount
+
+        if previousSessionAbnormal && errors == 0 {
+            return Health(headline: "上次没有正常退出",
+                          detail: "上次会话 \(previousSessionID) 没来得及收尾，可能是崩溃或被系统杀掉。日志已经在里面了，直接发给我就能查。",
+                          ok: false)
+        }
+
+        if errors == 0 {
+            return Health(headline: "目前没记录到问题",
+                          detail: "这次启动到现在没有错误。真出问题时，点下面你现在遇到的情况，我这边就能看到现场。",
+                          ok: true)
+        }
+
+        let top = list.prefix(2).map { "\($0.tag)：\($0.message)（\($0.count) 次）" }.joined(separator: "；")
+        return Health(headline: "记录到 \(errors) 条错误，集中在 \(list.count) 处",
+                      detail: top,
+                      ok: false)
+    }
+
+    /// 用户点一个「我遇到的情况」，这里把现场打包成一段能直接粘出来的文字。
+    /// 目标：他不用描述、不用解释术语，我也能拿到该拿的全部上下文。
+    func feedbackText(kind: String) -> String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        var parts: [String] = []
+
+        parts.append("【Trla 问题反馈】")
+        parts.append("问题：\(kind)")
+        parts.append("版本：\(version) (\(build))")
+        parts.append("机型：\(UIDevice.current.model)  iOS \(UIDevice.current.systemVersion)")
+        let exitText = previousSessionAbnormal ? "异常（\(previousSessionID)）" : "正常"
+        parts.append("时间：\(Self.nowText())")
+        parts.append("上次退出：\(exitText)")
+        parts.append("错误条数：\(errorCount)")
+
+        let top = issues().prefix(5)
+        if !top.isEmpty {
+            parts.append("")
+            parts.append("—— 主要错误（按次数） ——")
+            for (index, item) in top.enumerated() {
+                parts.append("\(index + 1). [\(item.tag)] \(item.message)  ×\(item.count)  最近 \(item.lastAt)")
+            }
+        }
+
+        parts.append("")
+        parts.append("—— 最近 60 行日志 ——")
+        lock.lock()
+        let tail = lines.suffix(60).joined()
+        lock.unlock()
+        parts.append(tail)
+
+        parts.append("")
+        parts.append("—— 崩溃记录 ——")
+        if let crash = try? String(contentsOf: crashURL, encoding: .utf8),
+           !crash.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append(String(crash.suffix(3000)))
+        } else {
+            parts.append("(无)")
+        }
+
+        return parts.joined(separator: "\n")
     }
 
     // MARK: - 内部

@@ -37,7 +37,7 @@ struct SourceScriptsView: View {
 
                     Text("这里是洛雪音源。脚本按洛雪音乐的自定义源协议执行：先上报可用的平台和音质，播放时把歌曲信息交给脚本换取直链。点「测一首」会拿周杰伦《稻香》当场跑一次，能出地址就说明这个源活着。")
                         .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.3))
+                        .foregroundStyle(Trla.w(0.3))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
 
@@ -91,7 +91,7 @@ struct SourceScriptsView: View {
                 Text("填入洛雪音源脚本的直链，App 会下载并放进音源库。")
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(TrlaAppearance.storedScheme)
     }
 
     private var background: some View {
@@ -109,14 +109,14 @@ struct SourceScriptsView: View {
                     .frame(width: 7, height: 7)
                 Text(engine.isLoaded ? "已加载" : "未加载到可用脚本")
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                 Spacer()
                 Button {
                     engine.reloadAll()
                 } label: {
                     Label("重载", systemImage: "arrow.clockwise")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(Color.white.opacity(0.6))
+                        .foregroundStyle(Trla.w(0.6))
                 }
                 .buttonStyle(.plain)
             }
@@ -124,7 +124,7 @@ struct SourceScriptsView: View {
             if engine.isLoaded {
                 Text("可用平台：" + engine.availableSources.map { sourceName($0) }.joined(separator: "、"))
                     .font(.system(size: 12))
-                    .foregroundStyle(Color.white.opacity(0.45))
+                    .foregroundStyle(Trla.w(0.45))
             }
 
             if let message = engine.lastMessage {
@@ -139,7 +139,7 @@ struct SourceScriptsView: View {
                     ProgressView().scaleEffect(0.7)
                     Text("正在下载脚本…")
                         .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.5))
+                        .foregroundStyle(Trla.w(0.5))
                 }
             }
 
@@ -151,7 +151,7 @@ struct SourceScriptsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Trla.w(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func scriptCard(_ script: SourceScript) -> some View {
@@ -160,11 +160,11 @@ struct SourceScriptsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(script.name)
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Trla.ink)
                         .lineLimit(2)
                     Text(script.id)
                         .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.3))
+                        .foregroundStyle(Trla.w(0.3))
                         .lineLimit(1)
                 }
 
@@ -184,10 +184,10 @@ struct SourceScriptsView: View {
                     ForEach(caps) { cap in
                         Text("\(sourceName(cap.key)) · \(cap.qualities.joined(separator: "/"))")
                             .font(.system(size: 10.5))
-                            .foregroundStyle(Color.white.opacity(0.55))
+                            .foregroundStyle(Trla.w(0.55))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.07), in: Capsule())
+                            .background(Trla.w(0.07), in: Capsule())
                     }
                 }
             }
@@ -205,7 +205,7 @@ struct SourceScriptsView: View {
                         Text(testing.contains(script.id) ? "测试中" : "测一首")
                     }
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.85))
+                    .foregroundStyle(Trla.w(0.85))
                 }
                 .buttonStyle(.plain)
                 .disabled(testing.contains(script.id))
@@ -228,13 +228,13 @@ struct SourceScriptsView: View {
                         .foregroundStyle(result.ok ? Color.green : Color.orange)
                     Text(result.text)
                         .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.6))
+                        .foregroundStyle(Trla.w(0.6))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .padding(16)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Trla.w(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var emptyState: some View {

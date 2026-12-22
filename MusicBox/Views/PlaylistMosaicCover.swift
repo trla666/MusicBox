@@ -6,17 +6,10 @@ struct PlaylistMosaicCover: View {
     var size: CGFloat = 46
     var corner: CGFloat = 12
 
-    private var covers: [UIImage] {
-        var result: [UIImage] = []
-        for song in songs {
-            if let file = song.coverFile, let image = CoverCache.shared.image(forFile: file) {
-                result.append(image)
-            } else if let address = song.coverURL, let image = CoverCache.shared.cached(address) {
-                result.append(image)
-            }
-            if result.count == 4 { break }
-        }
-        return result
+    @State private var covers: [UIImage] = []
+
+    private var taskKey: String {
+        songs.prefix(4).map { "\($0.id)|\($0.coverFile ?? "")|\($0.coverURL ?? "")" }.joined(separator: "#")
     }
 
     var body: some View {
@@ -31,8 +24,30 @@ struct PlaylistMosaicCover: View {
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
+                .strokeBorder(Trla.w(0.08), lineWidth: 0.6)
         )
+        .task(id: taskKey) { await loadCovers() }
+    }
+
+    /// 拼图封面也走后台解码：歌单列表一屏好几张，每张要读 4 个文件，同步读会卡
+    private func loadCovers() async {
+        let pixel = size * 3
+        var result: [UIImage] = []
+        for song in songs.prefix(4) {
+            if let file = song.coverFile {
+                let image = await withCheckedContinuation { (cont: CheckedContinuation<UIImage?, Never>) in
+                    if let hit = CoverCache.shared.image(forFile: file) {
+                        cont.resume(returning: hit)
+                    } else {
+                        CoverCache.shared.loadFile(file, pixel: pixel) { cont.resume(returning: $0) }
+                    }
+                }
+                if let image { result.append(image) }
+            } else if let address = song.coverURL, let hit = CoverCache.shared.cached(address) {
+                result.append(hit)
+            }
+        }
+        covers = result
     }
 
     private var placeholder: some View {
@@ -41,7 +56,7 @@ struct PlaylistMosaicCover: View {
             .overlay(
                 Image(systemName: "music.note.list")
                     .font(.system(size: size * 0.36))
-                    .foregroundStyle(Color.white.opacity(0.62))
+                    .foregroundStyle(Trla.w(0.62))
             )
     }
 
@@ -71,7 +86,7 @@ struct PlaylistMosaicCover: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                Color.white.opacity(0.07)
+                Trla.w(0.07)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

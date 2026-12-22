@@ -39,7 +39,7 @@ struct SongInfoSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(TrlaAppearance.storedScheme)
         .sheet(isPresented: $showComments) {
             CommentSheet(song: song)
         }
@@ -55,7 +55,7 @@ struct SongInfoSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(song.title)
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .lineLimit(2)
                 Text(song.artist)
                     .font(.system(size: 12))
@@ -94,7 +94,7 @@ struct SongInfoSheet: View {
 
                 if index < rows.count - 1 {
                     Rectangle()
-                        .fill(Color.white.opacity(0.06))
+                        .fill(Trla.w(0.06))
                         .frame(height: 0.6)
                         .padding(.leading, 14)
                 }
@@ -197,7 +197,7 @@ struct SongInfoSheet: View {
             .foregroundStyle(copied ? Trla.accent2 : Trla.ink2)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 11)
-            .background(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
+            .background(Capsule().stroke(Trla.w(0.14), lineWidth: 0.8))
         }
         .buttonStyle(.plain)
         .padding(.top, 2)

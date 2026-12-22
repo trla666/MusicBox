@@ -6,7 +6,7 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "0.70.0"
+    MARKETING_VERSION: "0.72.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
 targets:
@@ -35,3 +35,4 @@ schemes:
       config: Debug
     archive:
       config: Release
+

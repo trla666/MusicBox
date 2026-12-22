@@ -34,7 +34,7 @@ struct ArtistSheet: View {
                 if isLoading {
                     Spacer()
                     VStack(spacing: 10) {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(Trla.ink)
                         Text("正在找 \(artist) 的歌…")
                             .font(.system(size: 12))
                             .foregroundStyle(Trla.ink3)
@@ -59,7 +59,7 @@ struct ArtistSheet: View {
                                     .foregroundStyle(Trla.ink3)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
-                                    .background(Capsule().fill(Color.white.opacity(0.07)))
+                                    .background(Capsule().fill(Trla.w(0.07)))
 
                                 Spacer()
 
@@ -77,7 +77,7 @@ struct ArtistSheet: View {
                                     }
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 7)
-                                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                                    .background(Capsule().fill(Trla.w(0.12)))
                                     .foregroundStyle(Trla.ink)
                                 }
                                 .buttonStyle(.plain)
@@ -116,7 +116,7 @@ struct ArtistSheet: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(artist)
                     .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .lineLimit(1)
                 Text("歌手")
                     .font(.system(size: 11))
@@ -131,7 +131,7 @@ struct ArtistSheet: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 24))
-                    .foregroundStyle(Color.white.opacity(0.28))
+                    .foregroundStyle(Trla.w(0.28))
             }
             .buttonStyle(.plain)
         }

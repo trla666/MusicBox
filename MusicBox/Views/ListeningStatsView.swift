@@ -71,7 +71,7 @@ struct ListeningStatsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(TrlaAppearance.storedScheme)
     }
 
     private var summaryCard: some View {
@@ -86,17 +86,17 @@ struct ListeningStatsView: View {
                       label: "累计时长")
         }
         .padding(.vertical, 16)
-        .background(Color.white.opacity(0.05),
+        .background(Trla.w(0.05),
                     in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.6)
+                .strokeBorder(Trla.w(0.07), lineWidth: 0.6)
         )
     }
 
     private var divider: some View {
         Rectangle()
-            .fill(Color.white.opacity(0.08))
+            .fill(Trla.w(0.08))
             .frame(width: 0.6, height: 26)
     }
 
@@ -104,7 +104,7 @@ struct ListeningStatsView: View {
         VStack(spacing: 5) {
             Text(value)
                 .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Trla.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(label)
@@ -127,7 +127,7 @@ struct ListeningStatsView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("最常听的歌手")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Trla.ink)
                 .padding(.horizontal, 4)
 
             let top = topArtists.first?.plays ?? 1
@@ -143,7 +143,7 @@ struct ListeningStatsView: View {
                         GeometryReader { geo in
                             let ratio = max(Double(item.plays) / Double(max(top, 1)), 0.04)
                             ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.06))
+                                Capsule().fill(Trla.w(0.06))
                                 Capsule()
                                     .fill(LinearGradient(colors: [Trla.accent, Trla.accent2],
                                                          startPoint: .leading, endPoint: .trailing))
@@ -160,7 +160,7 @@ struct ListeningStatsView: View {
                 }
             }
             .padding(13)
-            .background(Color.white.opacity(0.04),
+            .background(Trla.w(0.04),
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
@@ -169,7 +169,7 @@ struct ListeningStatsView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("播放最多")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Trla.ink)
                 .padding(.horizontal, 4)
 
             VStack(spacing: 2) {
@@ -185,7 +185,7 @@ struct ListeningStatsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(song.title)
                                 .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Trla.ink)
                                 .lineLimit(1)
                             Text(song.artist)
                                 .font(.system(size: 10.5))
@@ -198,7 +198,7 @@ struct ListeningStatsView: View {
                         GeometryReader { geo in
                             let ratio = max(Double(song.playCount ?? 0) / Double(maxPlays), 0.05)
                             ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.05))
+                                Capsule().fill(Trla.w(0.05))
                                 Capsule().fill(Trla.accent.opacity(0.55))
                                     .frame(width: geo.size.width * ratio)
                             }
@@ -215,7 +215,7 @@ struct ListeningStatsView: View {
                 }
             }
             .padding(.vertical, 6)
-            .background(Color.white.opacity(0.04),
+            .background(Trla.w(0.04),
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }

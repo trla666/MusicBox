@@ -39,6 +39,9 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
     private var session: URLSession!
     private var idByTask: [Int: String] = [:]
     private var pendingFile: [Int: URL] = [:]
+    /// 进度刷新节流：URLSession 每收到一小块数据就回调一次，
+    /// 直接每次都改 @Published 会让下载页一秒重绘几十遍
+    private var lastProgressAt: [String: TimeInterval] = [:]
 
     private override init() {
         super.init()
@@ -138,6 +141,18 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
         items.removeAll { !$0.phase.isActive }
     }
 
+    /// 歌从库里删掉时，把它的下载任务（含进行中的）一起清掉
+    func forget(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        session.getAllTasks { tasks in
+            for task in tasks where ids.contains(task.taskDescription ?? "") {
+                task.cancel()
+            }
+        }
+        items.removeAll { ids.contains($0.song.id) }
+        pumpWaiting()
+    }
+
     func retry(_ songID: String) {
         guard let item = items.first(where: { $0.song.id == songID }) else { return }
         items.removeAll { $0.song.id == songID }
@@ -163,6 +178,12 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
                     totalBytesExpectedToWrite: Int64) {
         guard let songID = idByTask[downloadTask.taskIdentifier],
               totalBytesExpectedToWrite > 0 else { return }
+
+        // 0.25 秒内的多次回调只认一次，进度条照样顺滑，但界面不用几十次/秒地重算
+        let now = Date().timeIntervalSince1970
+        if let last = lastProgressAt[songID], now - last < 0.25 { return }
+        lastProgressAt[songID] = now
+
         let progress = min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
         update(songID, phase: .downloading(progress))
     }
@@ -187,6 +208,7 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
                     didCompleteWithError error: Error?) {
         guard let songID = idByTask[task.taskIdentifier] else { return }
         idByTask.removeValue(forKey: task.taskIdentifier)
+        lastProgressAt.removeValue(forKey: songID)
 
         if let error {
             if let temp = pendingFile.removeValue(forKey: task.taskIdentifier) {

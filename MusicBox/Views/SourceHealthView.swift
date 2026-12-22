@@ -201,7 +201,7 @@ struct SourceHealthView: View {
                             row(item)
                             if index < checker.items.count - 1 {
                                 Rectangle()
-                                    .fill(Color.white.opacity(0.06))
+                                    .fill(Trla.w(0.06))
                                     .frame(height: 0.6)
                                     .padding(.leading, 44)
                             }
@@ -220,7 +220,7 @@ struct SourceHealthView: View {
                     } label: {
                         HStack(spacing: 6) {
                             if checker.isRunning {
-                                ProgressView().scaleEffect(0.6).tint(.white)
+                                ProgressView().scaleEffect(0.6).tint(Trla.ink)
                             } else {
                                 Image(systemName: "bolt.horizontal.circle")
                                     .font(.system(size: 12, weight: .semibold))
@@ -228,7 +228,7 @@ struct SourceHealthView: View {
                             Text(checker.isRunning ? "正在检测…" : "重新检测")
                                 .font(.system(size: 12.5, weight: .semibold))
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Trla.ink)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                         .background(
@@ -254,7 +254,7 @@ struct SourceHealthView: View {
                         .foregroundStyle(copied ? Trla.accent2 : Trla.ink2)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
-                        .background(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
+                        .background(Capsule().stroke(Trla.w(0.14), lineWidth: 0.8))
                     }
                     .buttonStyle(.plain)
                     .disabled(checker.isRunning || checker.finishedAt == nil)
@@ -276,7 +276,7 @@ struct SourceHealthView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(TrlaAppearance.storedScheme)
         .onAppear {
             if checker.items.allSatisfy({ $0.phase == .idle }) {
                 checker.run()
@@ -298,7 +298,7 @@ struct SourceHealthView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(headline)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                 Text("可用 \(checker.okCount) · 降级 \(warnCount) · 不通 \(checker.failCount)")
                     .font(.system(size: 11))
                     .foregroundStyle(Trla.ink3)
@@ -343,7 +343,7 @@ struct SourceHealthView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)
                     .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                 Text(item.detail)
                     .font(.system(size: 10.5))
                     .foregroundStyle(item.phase == .fail ? Trla.accent : Trla.ink4)
@@ -367,7 +367,7 @@ struct SourceHealthView: View {
         switch phase {
         case .idle:
             Circle()
-                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                .stroke(Trla.w(0.16), lineWidth: 1)
                 .frame(width: 15, height: 15)
         case .running:
             ProgressView().scaleEffect(0.55).frame(width: 15, height: 15)

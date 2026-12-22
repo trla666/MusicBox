@@ -11,7 +11,9 @@ final class PlayerEngine: ObservableObject {
 
     @Published private(set) var currentSong: Song?
     @Published private(set) var isPlaying = false
-    @Published private(set) var currentTime: Double = 0
+    /// 注意：故意不加 @Published。进度走 PlaybackProgress 单独广播，
+    /// 否则 0.25 秒一次的进度会让整个播放页跟着重算（发热、掉帧的老根子）。
+    private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var queue: [Song] = []
 
@@ -53,6 +55,9 @@ final class PlayerEngine: ObservableObject {
         Diagnostics.log("播放", "倍速 \(clamped)x")
         scheduleSave()
     }
+
+    /// 把「切歌 / 播放暂停」这两个低频状态桥到 NowPlayingState，列表行订阅它就不用订阅整个播放器
+    private var nowPlayingBridge: Set<AnyCancellable> = []
 
     private var sleepTimer: Timer?
 
@@ -147,6 +152,26 @@ final class PlayerEngine: ObservableObject {
         setupRemoteCommands()
         setupObservers()
         restoreState()
+        bridgeNowPlaying()
+    }
+
+    private func bridgeNowPlaying() {
+        $currentSong
+            .map { $0?.id }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { id in
+                NowPlayingState.shared.update(songID: id, playing: PlayerEngine.shared.isPlaying)
+            }
+            .store(in: &nowPlayingBridge)
+
+        $isPlaying
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { playing in
+                NowPlayingState.shared.update(songID: PlayerEngine.shared.currentSong?.id, playing: playing)
+            }
+            .store(in: &nowPlayingBridge)
     }
 
     // MARK: - 准备
@@ -214,11 +239,17 @@ final class PlayerEngine: ObservableObject {
         }
     }
 
+    /// 唯一改进度的入口：既更新内部值，也广播给进度条 / 歌词
+    private func setTime(_ value: Double) {
+        currentTime = value
+        PlaybackProgress.shared.update(value)
+    }
+
     private func setupObservers() {
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             guard let self else { return }
-            self.currentTime = CMTimeGetSeconds(time)
+            self.setTime(CMTimeGetSeconds(time))
             if let item = self.player.currentItem {
                 let total = CMTimeGetSeconds(item.duration)
                 if total.isFinite, total > 0, self.duration == 0 {
@@ -342,6 +373,19 @@ final class PlayerEngine: ObservableObject {
         scheduleSave()
     }
 
+    /// 下载被删掉后清场：队列里这些歌摘掉，当前这首正在播就跳到下一首。
+    /// 不跳的话下一首切过来会去点一个已经没有文件的地址
+    func forgetSongs(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        let currentGone = currentSong.map { ids.contains($0.id) } ?? false
+        queue.removeAll { ids.contains($0.id) && $0.id != currentSong?.id }
+        if currentGone {
+            next()
+        } else {
+            scheduleSave()
+        }
+    }
+
     /// 批量塞进队列尾部（搜索结果「加入队列」用），已在队列里的跳过
     /// 插到当前这首后面：下一首就放它，队列其它歌顺延
     func insertNext(_ song: Song) {
@@ -425,7 +469,7 @@ final class PlayerEngine: ObservableObject {
         if let id = state.currentID,
            let song = state.queue.first(where: { $0.id == id }) {
             currentSong = song
-            currentTime = state.position
+            setTime(state.position)
             pendingSongID = id
             pendingSeek = state.position
             Diagnostics.log("启动", "恢复《\(song.title)》进度 \(Int(state.position)) 秒")
@@ -627,7 +671,7 @@ final class PlayerEngine: ObservableObject {
 
         let item = AVPlayerItem(url: url)
         player.replaceCurrentItem(with: item)
-        currentTime = 0
+        setTime(0)
         duration = song.duration
         player.play()
         player.rate = playbackRate
@@ -638,7 +682,7 @@ final class PlayerEngine: ObservableObject {
         if let pid = pendingSongID, pid == song.id, pendingSeek > 1 {
             let resume = pendingSeek
             player.seek(to: CMTime(seconds: resume, preferredTimescale: 600))
-            currentTime = resume
+            setTime(resume)
             Diagnostics.log("播放", "续播到 \(Int(resume)) 秒")
             pendingSeek = 0
             pendingSongID = nil
@@ -719,7 +763,7 @@ final class PlayerEngine: ObservableObject {
     func seek(to seconds: Double) {
         let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         player.seek(to: target)
-        currentTime = max(0, seconds)
+        setTime(max(0, seconds))
         refreshNowPlaying()
     }
 

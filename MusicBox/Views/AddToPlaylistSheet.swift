@@ -44,22 +44,10 @@ struct AddToPlaylistSheet: View {
                     Button("完成") { dismiss() }
                 }
             }
-            .overlay(alignment: .bottom) {
-                if let toast {
-                    Text(toast)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.5))
-                        .padding(.bottom, 26)
-                        .transition(.opacity)
-                }
-            }
         }
+        .trlaToast(toast)
         .presentationDetents([.medium, .large])
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(TrlaAppearance.storedScheme)
         .onAppear {
             // 在线搜来的歌先入库，否则加进歌单后也读不出这首歌
             library.ensureSong(song)
@@ -75,7 +63,7 @@ struct AddToPlaylistSheet: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
                     .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .lineLimit(1)
                 Text(song.artist)
                     .font(.system(size: 11))
@@ -86,11 +74,11 @@ struct AddToPlaylistSheet: View {
             Spacer(minLength: 8)
         }
         .padding(11)
-        .background(Color.white.opacity(0.05),
+        .background(Trla.w(0.05),
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.6)
+                .strokeBorder(Trla.w(0.07), lineWidth: 0.6)
         )
     }
 
@@ -99,20 +87,20 @@ struct AddToPlaylistSheet: View {
             TextField("新建歌单…", text: $newName)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
-                .foregroundStyle(.white)
+                .foregroundStyle(Trla.ink)
                 .submitLabel(.done)
                 .onSubmit { createAndAdd() }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 10)
-                .background(Color.white.opacity(0.06), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.6))
+                .background(Trla.w(0.06), in: Capsule())
+                .overlay(Capsule().strokeBorder(Trla.w(0.07), lineWidth: 0.6))
 
             Button {
                 createAndAdd()
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .frame(width: 37, height: 37)
                     .background(
                         LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.75)],
@@ -144,7 +132,7 @@ struct AddToPlaylistSheet: View {
 
                 Text(playlist.name)
                     .font(.system(size: 13))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .lineLimit(1)
 
                 Spacer(minLength: 8)
@@ -159,7 +147,7 @@ struct AddToPlaylistSheet: View {
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 12)
-            .background(Color.white.opacity(0.05),
+            .background(Trla.w(0.05),
                         in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
         .buttonStyle(.plain)

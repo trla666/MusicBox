@@ -5,6 +5,8 @@ import UIKit
 
 struct MiniPlayerView: View {
     @EnvironmentObject private var player: PlayerEngine
+    /// 迷你条上的细进度 + 跟唱那一行只跟这里走，不拖 PlayerEngine 整个刷新
+    @ObservedObject private var progress = PlaybackProgress.shared
     @State private var showFullPlayer = false
     /// 迷你条第二行跟着歌词走（Aduoer / 歌一刀 都有这个开关）
     @AppStorage("trla.miniLyric") private var showMiniLyric = true
@@ -18,9 +20,9 @@ struct MiniPlayerView: View {
                     // 顶部细进度
                     GeometryReader { geo in
                         let ratio = player.duration > 0
-                            ? min(max(player.currentTime / player.duration, 0), 1) : 0
+                            ? min(max(progress.time / player.duration, 0), 1) : 0
                         ZStack(alignment: .leading) {
-                            Color.white.opacity(0.07)
+                            Trla.w(0.07)
                             LinearGradient(colors: [Trla.accent, Trla.accent2],
                                            startPoint: .leading, endPoint: .trailing)
                                 .frame(width: geo.size.width * ratio)
@@ -52,7 +54,7 @@ struct MiniPlayerView: View {
                         } label: {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 13.5, weight: .heavy))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Trla.ink)
                                 .frame(width: 34, height: 34)
                                 .background(
                                     LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.80)],
@@ -60,7 +62,7 @@ struct MiniPlayerView: View {
                                                    endPoint: .bottomTrailing),
                                     in: Circle()
                                 )
-                                .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
+                                .overlay(Circle().strokeBorder(Trla.w(0.22), lineWidth: 0.7))
                                 .shadow(color: Trla.accent.opacity(0.38), radius: 9, y: 3)
                                 .contentShape(Rectangle())
                         }
@@ -132,7 +134,7 @@ struct MiniPlayerView: View {
               let text = song.lyric, !text.isEmpty else { return nil }
         let lines = LRCParser.cached(text)
         guard !lines.isEmpty else { return nil }
-        guard let index = LRCParser.index(at: player.currentTime - player.lyricOffset, in: lines) else { return nil }
+        guard let index = LRCParser.index(at: progress.time - player.lyricOffset, in: lines) else { return nil }
         let trimmed = lines[index].text.trimmingCharacters(in: .whitespaces)
         return trimmed.isEmpty ? nil : trimmed
     }
@@ -152,8 +154,6 @@ struct NowPlayingView: View {
     @State private var showArtist = false
     @State private var showAlbum = false
     /// 用户手动翻歌词期间暂停自动跟随
-    @State private var userScrollHold = false
-    @State private var holdWork: DispatchWorkItem?
     /// 下滑收起时跟手的位移
     @State private var dragOffset: CGFloat = 0
     /// 从封面算出来的色板：背景只在「跟着封面」用，封面光晕一直用
@@ -172,9 +172,8 @@ struct NowPlayingView: View {
     private var song: Song? { player.currentSong }
 
     private var energy: Double {
-        guard player.duration > 0 else { return 0.4 }
-        // 用秒内的位置做轻微起伏，让画面不是死循环
-        return 0.45 + 0.35 * abs(sin(player.currentTime * 0.7))
+        // 不再跟着 currentTime 抖：波浪自己有 20fps 的循环，这里只给一个稳定幅度
+        player.isPlaying ? 0.62 : 0.42
     }
 
     var body: some View {
@@ -231,7 +230,7 @@ struct NowPlayingView: View {
             if let message = coverSaveMessage {
                 Text(message)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Trla.ink)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .liquidGlass(radius: 16)
@@ -427,8 +426,8 @@ struct NowPlayingView: View {
         .foregroundStyle(Trla.ink3)
         .padding(.horizontal, 7)
         .padding(.vertical, 3.5)
-        .background(Capsule().fill(Color.white.opacity(0.06)))
-        .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 0.7))
+        .background(Capsule().fill(Trla.w(0.06)))
+        .overlay(Capsule().stroke(Trla.w(0.09), lineWidth: 0.7))
     }
 
     private var header: some View {
@@ -459,8 +458,8 @@ struct NowPlayingView: View {
                 }
             } label: {
                 ZStack {
-                    Circle().fill(Color.white.opacity(0.08))
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8))
+                    Circle().fill(Trla.w(0.08))
+                        .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
                     Image(systemName: "sparkles")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Trla.ink2)
@@ -480,7 +479,7 @@ struct NowPlayingView: View {
                 CoverArt(song: song, size: coverSide, corner: 28)
                     .overlay(
                         RoundedRectangle(cornerRadius: 28, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
+                            .strokeBorder(Trla.w(0.10), lineWidth: 0.6)
                     )
                     .background(
                         Group {
@@ -636,113 +635,23 @@ struct NowPlayingView: View {
         return LRCParser.cached(text)
     }
 
-    private var currentLyricIndex: Int? {
-        LRCParser.index(at: player.currentTime - player.lyricOffset, in: lyricLines)
-    }
-
+    /// 歌词区整个交给 LyricScrollStage 自己订阅播放进度：
+    /// 0.25 秒一次的 tick 只重算这一段，不再拖着背景大模糊和封面投影一起重绘
     private var lyricsStage: some View {
-        ScrollViewReader { proxy in
-            ScrollView(showsIndicators: false) {
-                if lyricLines.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "text.alignleft")
-                            .font(.system(size: 28, weight: .light))
-                            .foregroundStyle(Color.white.opacity(0.16))
-                        Text(player.isResolving ? "正在取播放地址…" : "这首歌还没有歌词")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(Trla.ink3)
-
-                        if !player.isResolving, song != nil, lyricLines.isEmpty {
-                            Button {
-                                refetchLyric()
-                            } label: {
-                                HStack(spacing: 5) {
-                                    if lyricRefetching {
-                                        ProgressView().scaleEffect(0.55).tint(.white)
-                                    } else {
-                                        Image(systemName: "arrow.triangle.2.circlepath")
-                                            .font(.system(size: 10, weight: .semibold))
-                                    }
-                                    Text(lyricRefetching ? "正在找歌词…" : "去网上找歌词")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                }
-                                .foregroundStyle(Trla.accent)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 7)
-                                .background(Capsule().stroke(Trla.accent.opacity(0.4), lineWidth: 0.8))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(lyricRefetching)
-
-                            if let message = lyricRefetchMessage {
-                                Text(message)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Trla.ink4)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 130)
-                } else {
-                    VStack(spacing: 22) {
-                        ForEach(Array(lyricLines.enumerated()), id: \.element.id) { index, line in
-                            // 点歌词直接跳到那一句（LyricLine.time 是毫秒）
-                            Button {
-                                player.seek(to: line.time / 1000 + player.lyricOffset)
-                                if !player.isPlaying { player.resume() }
-                            } label: {
-                                Text(line.text)
-                                    .font(.system(size: index == currentLyricIndex ? 20 : 15.5,
-                                                  weight: index == currentLyricIndex ? .bold : .regular))
-                                    .foregroundStyle(index == currentLyricIndex
-                                                     ? Trla.ink
-                                                     : Color.white.opacity(0.32))
-                                    .multilineTextAlignment(.center)
-                                    .frame(maxWidth: .infinity)
-                                    .opacity(index == currentLyricIndex ? 1.0 : 0.84)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .id(index)
-                            .contextMenu {
-                                if let song, !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
-                                    Button {
-                                        posterRequest = LyricPosterRequest(song: song, text: line.text)
-                                    } label: {
-                                        Label("生成歌词卡片", systemImage: "photo.on.rectangle.angled")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 150)
-                    .padding(.horizontal, 28)
-                }
-            }
-            .onChange(of: currentLyricIndex) { _, newValue in
-                // 用户正在手动翻歌词时先不抢，停手 2.5 秒后恢复跟随
-                guard !userScrollHold else { return }
-                if let value = newValue {
-                    withAnimation(.easeInOut(duration: 0.34)) {
-                        proxy.scrollTo(value, anchor: .center)
-                    }
-                }
-            }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 6).onChanged { _ in
-                    userScrollHold = true
-                    holdWork?.cancel()
-                    let work = DispatchWorkItem { userScrollHold = false }
-                    holdWork = work
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
-                }
-            )
-        }
-        .frame(maxHeight: .infinity)
-        .mask(
-            LinearGradient(colors: [.clear, .white, .white, .clear],
-                           startPoint: .top, endPoint: .bottom)
-        )
+        LyricScrollStage(lines: lyricLines,
+                         offset: player.lyricOffset,
+                         isResolving: player.isResolving,
+                         hasSong: song != nil,
+                         isRefetching: lyricRefetching,
+                         refetchMessage: lyricRefetchMessage,
+                         onRefetch: { refetchLyric() },
+                         onSeek: { seconds in
+                             player.seek(to: seconds)
+                             if !player.isPlaying { player.resume() }
+                         },
+                         onPoster: { text in
+                             if let song { posterRequest = LyricPosterRequest(song: song, text: text) }
+                         })
         .overlay(alignment: .topTrailing) {
             if !lyricLines.isEmpty {
                 lyricOffsetMenu
@@ -774,8 +683,8 @@ struct NowPlayingView: View {
             .foregroundStyle(Trla.ink2)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(Capsule().fill(Color.white.opacity(0.06)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
+            .background(Capsule().fill(Trla.w(0.06)))
+            .overlay(Capsule().strokeBorder(Trla.w(0.10), lineWidth: 0.7))
         }
     }
 
@@ -824,7 +733,7 @@ struct NowPlayingView: View {
         .background {
             RoundedRectangle(cornerRadius: 30, style: .continuous)
                 .fill(
-                    LinearGradient(colors: [Color.white.opacity(0.085), Color.white.opacity(0.032)],
+                    LinearGradient(colors: [Trla.w(0.085), Trla.w(0.032)],
                                    startPoint: .top, endPoint: .bottom)
                 )
                 .overlay(
@@ -839,7 +748,7 @@ struct NowPlayingView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 30, style: .continuous)
                         .strokeBorder(
-                            LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.03)],
+                            LinearGradient(colors: [Trla.w(0.20), Trla.w(0.03)],
                                            startPoint: .top, endPoint: .bottom),
                             lineWidth: 0.8
                         )
@@ -852,19 +761,9 @@ struct NowPlayingView: View {
     // MARK: 进度
 
     private var progressArea: some View {
-        VStack(spacing: 2) {
-            SeekBar(progress: player.duration > 0 ? player.currentTime / player.duration : 0) { ratio in
-                player.seek(to: ratio * max(player.duration, 1))
-            }
-            HStack {
-                Text(timeString(player.currentTime))
-                Spacer()
-                Text(timeString(player.duration))
-            }
-            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-            .foregroundStyle(Trla.ink3)
+        PlaybackProgressArea(duration: player.duration) { ratio in
+            player.seek(to: ratio * max(player.duration, 1))
         }
-        .padding(.horizontal, 26)
     }
 
     // MARK: 控制
@@ -900,7 +799,7 @@ struct NowPlayingView: View {
             } label: {
                 ZStack {
                     Circle()
-                        .fill(LinearGradient(colors: [Color.white, Color.white.opacity(0.86)],
+                        .fill(LinearGradient(colors: [Color.white, Trla.w(0.86)],
                                              startPoint: .top, endPoint: .bottom))
                         .frame(width: 70, height: 70)
                         .shadow(color: .white.opacity(0.22), radius: 18, y: 6)
@@ -1054,10 +953,177 @@ struct NowPlayingView: View {
         }
     }
 
-    private func timeString(_ seconds: Double) -> String {
+}
+
+// MARK: - 进度条（自己订阅进度）
+
+/// 只订阅 PlaybackProgress 的进度块：时间文字和滑块每 0.25 秒跳一次，
+/// 但播放页主体不再跟着重算
+private struct PlaybackProgressArea: View {
+
+    let duration: Double
+    let onSeek: (Double) -> Void
+
+    @ObservedObject private var progress = PlaybackProgress.shared
+
+    var body: some View {
+        VStack(spacing: 2) {
+            SeekBar(progress: duration > 0 ? min(max(progress.time / duration, 0), 1) : 0,
+                    onSeek: onSeek)
+            HStack {
+                Text(Self.timeText(progress.time))
+                Spacer()
+                Text(Self.timeText(duration))
+            }
+            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            .foregroundStyle(Trla.ink3)
+        }
+        .padding(.horizontal, 26)
+    }
+
+    static func timeText(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }
         let total = Int(seconds)
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+// MARK: - 歌词区（自己订阅进度）
+
+/// 歌词单独成一块：只有它随进度重算，背景模糊、封面投影、控制条都不动。
+/// 换行时靠 onChange(currentIndex) 滚一次，不跟 0.25 秒的 tick 走。
+private struct LyricScrollStage: View {
+
+    let lines: [LyricLine]
+    let offset: Double
+    let isResolving: Bool
+    let hasSong: Bool
+    let isRefetching: Bool
+    let refetchMessage: String?
+    let onRefetch: () -> Void
+    let onSeek: (Double) -> Void
+    let onPoster: (String) -> Void
+
+    @ObservedObject private var progress = PlaybackProgress.shared
+    @State private var userScrollHold = false
+    @State private var holdWork: DispatchWorkItem?
+
+    private var currentIndex: Int? {
+        LRCParser.index(at: progress.time - offset, in: lines)
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                if lines.isEmpty {
+                    emptyHint
+                } else {
+                    LazyVStack(spacing: 22) {
+                        ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                            // 点歌词直接跳到那一句（LyricLine.time 是毫秒）
+                            Button {
+                                onSeek(line.time / 1000 + offset)
+                            } label: {
+                                Text(line.text)
+                                    .font(.system(size: index == currentIndex ? 20 : 15.5,
+                                                  weight: index == currentIndex ? .bold : .regular))
+                                    .foregroundStyle(index == currentIndex
+                                                     ? Trla.ink
+                                                     : Trla.w(0.38))
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .id(index)
+                            .contextMenu {
+                                if hasSong, !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                                    Button {
+                                        onPoster(line.text)
+                                    } label: {
+                                        Label("生成歌词卡片", systemImage: "photo.on.rectangle.angled")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 150)
+                    .padding(.horizontal, 28)
+                }
+            }
+            .onChange(of: currentIndex) { _, newValue in
+                // 用户正在手动翻歌词时先不抢，停手 2.5 秒后恢复跟随
+                guard !userScrollHold else { return }
+                if let value = newValue {
+                    withAnimation(.easeInOut(duration: 0.34)) {
+                        proxy.scrollTo(value, anchor: .center)
+                    }
+                }
+            }
+            .onAppear {
+                // 刚进歌词页时先跳到正在唱的那句（等布局落定再滚，不然滚空）
+                guard let value = currentIndex else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    proxy.scrollTo(value, anchor: .center)
+                }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 6).onChanged { _ in
+                    userScrollHold = true
+                    holdWork?.cancel()
+                    let work = DispatchWorkItem { userScrollHold = false }
+                    holdWork = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+                }
+            )
+        }
+        .frame(maxHeight: .infinity)
+        .mask(
+            LinearGradient(colors: [.clear, .white, .white, .clear],
+                           startPoint: .top, endPoint: .bottom)
+        )
+    }
+
+    private var emptyHint: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "text.alignleft")
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(Trla.w(0.16))
+            Text(isResolving ? "正在取播放地址…" : "这首歌还没有歌词")
+                .font(.system(size: 12.5))
+                .foregroundStyle(Trla.ink3)
+
+            if !isResolving, hasSong {
+                Button {
+                    onRefetch()
+                } label: {
+                    HStack(spacing: 5) {
+                        if isRefetching {
+                            ProgressView().scaleEffect(0.55).tint(.white)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        Text(isRefetching ? "正在找歌词…" : "去网上找歌词")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(Trla.accent)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 7)
+                    .background(Capsule().stroke(Trla.accent.opacity(0.4), lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+                .disabled(isRefetching)
+
+                if let message = refetchMessage {
+                    Text(message)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Trla.ink4)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 130)
     }
 }
 
