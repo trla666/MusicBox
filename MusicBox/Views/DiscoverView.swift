@@ -1007,6 +1007,9 @@ struct SongRowView: View {
     var isPlaying: Bool = false
     /// 在某个歌单详情里时传进来，菜单才会出现"从歌单移除"
     var removalPlaylistID: String? = nil
+    /// 多选模式：左侧出现勾选圈，点击由外层切换选中
+    var isSelecting: Bool = false
+    var isSelected: Bool = false
 
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
@@ -1014,6 +1017,12 @@ struct SongRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            if isSelecting {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(isSelected ? Trla.accent : Color.white.opacity(0.22))
+            }
+
             CoverView(song: song, size: 50, corner: 11)
 
             VStack(alignment: .leading, spacing: 3) {

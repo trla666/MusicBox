@@ -305,6 +305,8 @@ struct PlaylistDetailView: View {
     @State private var newName = ""
     @State private var confirmingDelete = false
     @State private var toast: String?
+    @State private var isSelecting = false
+    @State private var selection: Set<String> = []
 
     private var playlist: Playlist? {
         library.playlists.first(where: { $0.id == playlistID })
@@ -335,12 +337,18 @@ struct PlaylistDetailView: View {
                     } else {
                         ForEach(songs) { song in
                             Button {
-                                player.play(song, queue: songs)
+                                if isSelecting {
+                                    toggleSelect(song.id)
+                                } else {
+                                    player.play(song, queue: songs)
+                                }
                             } label: {
                                 SongRowView(song: song,
                                             isCurrent: player.currentSong?.id == song.id,
                                             isPlaying: player.isPlaying && player.currentSong?.id == song.id,
-                                            removalPlaylistID: isLikedList ? nil : playlistID)
+                                            removalPlaylistID: isLikedList ? nil : playlistID,
+                                            isSelecting: isSelecting,
+                                            isSelected: selection.contains(song.id))
                             }
                             .buttonStyle(.plain)
                         }
@@ -357,6 +365,11 @@ struct PlaylistDetailView: View {
             )
             .navigationTitle(playlist?.name ?? "歌单")
             .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                if isSelecting {
+                    selectionBar
+                }
+            }
             .overlay(alignment: .bottom) {
                 if let toast {
                     Text(toast)
@@ -389,7 +402,16 @@ struct PlaylistDetailView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("完成") { dismiss() }
+                    Button(isSelecting ? "取消" : "完成") {
+                        if isSelecting {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                isSelecting = false
+                                selection.removeAll()
+                            }
+                        } else {
+                            dismiss()
+                        }
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -407,6 +429,14 @@ struct PlaylistDetailView: View {
                             player.isShuffle = true
                             if let first = songs.randomElement() { player.play(first, queue: songs) }
                         } label: { Label("随机播放", systemImage: "shuffle") }
+                        .disabled(songs.isEmpty)
+
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                isSelecting = true
+                                selection.removeAll()
+                            }
+                        } label: { Label("选择歌曲", systemImage: "checkmark.circle") }
                         .disabled(songs.isEmpty)
 
                         Button {
@@ -434,6 +464,126 @@ struct PlaylistDetailView: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    // MARK: 多选批量
+
+    private var selectionBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                if selection.count == songs.count {
+                    selection.removeAll()
+                } else {
+                    selection = Set(songs.map { $0.id })
+                }
+            } label: {
+                Text(selection.count == songs.count ? "全不选" : "全选")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Trla.ink2)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+
+            Text("已选 \(selection.count)")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Trla.ink3)
+
+            Spacer(minLength: 0)
+
+            Menu {
+                if library.playlists.isEmpty {
+                    Text("还没有歌单，先去建一个")
+                }
+                ForEach(library.playlists) { pl in
+                    Button(pl.name) { batchAdd(to: pl.id) }
+                }
+            } label: {
+                Image(systemName: "text.badge.plus")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(selection.isEmpty ? Trla.ink4 : Trla.ink2)
+                    .frame(width: 36, height: 34)
+            }
+            .disabled(selection.isEmpty)
+
+            Button {
+                batchDownload()
+            } label: {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(selection.isEmpty ? Trla.ink4 : Trla.ink2)
+                    .frame(width: 36, height: 34)
+            }
+            .buttonStyle(.plain)
+            .disabled(selection.isEmpty)
+
+            if !isLikedList {
+                Button {
+                    batchRemove()
+                } label: {
+                    Image(systemName: "minus.circle")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(selection.isEmpty ? Trla.ink4 : Trla.accent)
+                        .frame(width: 36, height: 34)
+                }
+                .buttonStyle(.plain)
+                .disabled(selection.isEmpty)
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8)
+        .liquidGlass(radius: 22)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
+    }
+
+    private func toggleSelect(_ id: String) {
+        if selection.contains(id) {
+            selection.remove(id)
+        } else {
+            selection.insert(id)
+        }
+    }
+
+    private func selectedSongs() -> [Song] {
+        songs.filter { selection.contains($0.id) }
+    }
+
+    private func finishSelecting() {
+        withAnimation(.easeOut(duration: 0.16)) {
+            isSelecting = false
+            selection.removeAll()
+        }
+    }
+
+    private func batchAdd(to targetID: String) {
+        let picks = selectedSongs()
+        guard !picks.isEmpty else { return }
+        for song in picks { library.addSong(song, toPlaylist: targetID) }
+        finishSelecting()
+        flash("已加入 \(picks.count) 首")
+    }
+
+    private func batchDownload() {
+        let picks = selectedSongs()
+        guard !picks.isEmpty else { return }
+        var queued = 0
+        for song in picks where song.localFile == nil {
+            library.ensureSong(song)
+            DownloadManager.shared.enqueue(song)
+            queued += 1
+        }
+        finishSelecting()
+        flash(queued > 0 ? "已排入下载 \(queued) 首" : "选中的都已在本地")
+    }
+
+    private func batchRemove() {
+        let picks = selectedSongs()
+        guard !picks.isEmpty, !isLikedList else { return }
+        for song in picks { library.removeSong(song.id, fromPlaylist: playlistID) }
+        finishSelecting()
+        flash("已移出 \(picks.count) 首")
     }
 
     private var headerCard: some View {
