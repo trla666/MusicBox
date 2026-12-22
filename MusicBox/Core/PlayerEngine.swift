@@ -27,6 +27,9 @@ final class PlayerEngine: ObservableObject {
 
     private var sleepTimer: Timer?
 
+    /// 每次发起播放自增，用于丢弃过期的解析回调（防止连点串音）
+    private var resolveToken = 0
+
     /// 音质偏好：flac / 320k / 128k
     var preferredQuality: String {
         get { UserDefaults.standard.string(forKey: "trla.quality") ?? "320k" }
@@ -194,13 +197,14 @@ final class PlayerEngine: ObservableObject {
         isResolving = true
         errorMessage = nil
 
-        SourceEngine.shared.resolveMusicURL(source: sourceKey,
-                                            musicInfo: song.musicInfo(),
-                                            quality: preferredQuality) { [weak self] url, error in
-            guard let self else { return }
+        resolveToken += 1
+        let token = resolveToken
+
+        func finish(_ url: String?, _ error: String?) {
+            guard self.resolveToken == token else { return }
             self.isResolving = false
             guard let url, !url.isEmpty else {
-                self.errorMessage = error ?? "这个源没拿到播放地址"
+                self.errorMessage = error ?? "没拿到播放地址，换个源试试"
                 return
             }
             var resolved = song
@@ -209,12 +213,52 @@ final class PlayerEngine: ObservableObject {
             self.startPlayback(resolved)
             self.loadLyricIfNeeded(resolved)
         }
+
+        // 1) 酷我来源：直接用 rid 换地址，实测成功率最高且不依赖脚本
+        if sourceKey == "kw", let rid = song.songmid, !rid.isEmpty {
+            KuwoService.shared.resolveByRID(rid, quality: preferredQuality) { [weak self] url, error in
+                if let url, !url.isEmpty {
+                    finish(url, nil)
+                } else {
+                    self?.resolveWithScript(song, sourceKey: sourceKey, firstError: error, completion: finish)
+                }
+            }
+            return
+        }
+
+        // 2) 其它平台的歌：先用酷我按「歌名 + 歌手」取流，能播再播
+        KuwoService.shared.resolveBySong(title: song.title,
+                                         artist: song.artist,
+                                         quality: preferredQuality) { [weak self] url, error in
+            if let url, !url.isEmpty {
+                finish(url, nil)
+            } else {
+                self?.resolveWithScript(song, sourceKey: sourceKey, firstError: error, completion: finish)
+            }
+        }
+    }
+
+    /// 兜底：交给洛雪音源脚本换源
+    private func resolveWithScript(_ song: Song,
+                                   sourceKey: String,
+                                   firstError: String?,
+                                   completion: @escaping (String?, String?) -> Void) {
+        SourceEngine.shared.resolveMusicURL(source: sourceKey,
+                                            musicInfo: song.musicInfo(),
+                                            quality: preferredQuality) { url, error in
+            if let url, !url.isEmpty {
+                completion(url, nil)
+            } else {
+                completion(nil, error ?? firstError ?? "所有音源都没拿到地址")
+            }
+        }
     }
 
     private func startPlayback(_ song: Song) {
         currentSong = song
         guard let url = song.playableURL(in: LibraryStore.shared.musicDir) else {
             isPlaying = false
+            errorMessage = "这个地址打不开，换一首试试"
             return
         }
 
@@ -240,6 +284,18 @@ final class PlayerEngine: ObservableObject {
     /// 在线歌没有歌词时拉一份
     private func loadLyricIfNeeded(_ song: Song) {
         guard (song.lyric ?? "").isEmpty, let songmid = song.songmid, !songmid.isEmpty else { return }
+
+        // 酷我来源走酷我歌词，其它走网易云
+        if song.sourceKey == "kw" {
+            KuwoService.shared.fetchLyric(rid: songmid) { [weak self] text in
+                guard let self, let text, !text.isEmpty else { return }
+                guard self.currentSong?.id == song.id else { return }
+                self.currentSong?.lyric = text
+                LibraryStore.shared.updateLyric(songID: song.id, lyric: text)
+            }
+            return
+        }
+
         MusicSearchService.shared.fetchLyric(songID: songmid) { [weak self] text in
             guard let self, let text, !text.isEmpty else { return }
             guard self.currentSong?.id == song.id else { return }

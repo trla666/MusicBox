@@ -51,15 +51,53 @@ final class MusicSearchService {
 
     // MARK: - 搜索
 
+    /// 可选的在线搜索平台。QQ / 酷狗 / 咪咕的公开搜索接口已失效，故只保留稳定可用的两家。
+    enum Platform: String, CaseIterable, Identifiable {
+        case netease
+        case kuwo
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .netease: return "网易云"
+            case .kuwo: return "酷我"
+            }
+        }
+
+        var badge: String { "在线 · \(title)" }
+
+        var note: String {
+            switch self {
+            case .netease: return "曲库全、带封面"
+            case .kuwo: return "取地址最稳、能直接播"
+            }
+        }
+    }
+
     /// completion(结果, 错误说明)
     func search(keyword: String,
                 limit: Int = 30,
+                completion: @escaping ([Song]?, String?) -> Void) {
+        search(keyword: keyword, limit: limit, platform: .netease, completion: completion)
+    }
+
+    /// 按选定平台搜索
+    func search(keyword: String,
+                limit: Int = 30,
+                platform: Platform,
                 completion: @escaping ([Song]?, String?) -> Void) {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             completion([], nil)
             return
         }
+
+        if platform == .kuwo {
+            KuwoService.shared.search(keyword: trimmed, limit: limit, completion: completion)
+            return
+        }
+
         let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         attemptSearch(channels, index: 0, query: encoded, limit: limit, failures: [], completion: completion)
     }
@@ -79,7 +117,8 @@ final class MusicSearchService {
         let path: String
         switch channel {
         case .netease:
-            path = "/api/search/get?s=\(query)&type=1&limit=\(limit)&offset=0"
+            // cloudsearch 会直接带封面（picUrl），老 /api/search/get 的 picUrl 为空
+            path = "/api/cloudsearch/pc?s=\(query)&type=1&limit=\(limit)&offset=0"
         case .wow:
             path = "/search?keywords=\(query)&limit=\(limit)&type=1"
         }
@@ -106,9 +145,14 @@ final class MusicSearchService {
                 return
             }
 
-            // 网易云老接口不给封面，批量补一次
+            // cloudsearch 一般已带封面，只有缺的才批量补一次
             if case .netease = channel {
-                self.fillCovers(songs) { filled in completion(filled, nil) }
+                let needsCover = songs.contains { ($0.coverURL ?? "").isEmpty }
+                if needsCover {
+                    self.fillCovers(songs) { filled in completion(filled, nil) }
+                } else {
+                    completion(songs, nil)
+                }
             } else {
                 completion(songs, nil)
             }
@@ -152,14 +196,15 @@ final class MusicSearchService {
     // MARK: - 歌单
 
     func fetchPlaylist(id: String, completion: @escaping (PlaylistFetch?, String?) -> Void) {
-        fetchPlaylistViaWow(id: id) { [weak self] result, error in
-            if let result {
-                completion(result, nil)
+        // 先走网易云 v6 直连（实测能拿到完整 1000 首），再退到内置中转
+        fetchPlaylistViaNetease(id: id) { [weak self] direct, directError in
+            if let direct {
+                completion(direct, nil)
                 return
             }
-            self?.fetchPlaylistViaNetease(id: id) { direct, directError in
-                if let direct {
-                    completion(direct, nil)
+            self?.fetchPlaylistViaWow(id: id) { result, error in
+                if let result {
+                    completion(result, nil)
                 } else {
                     completion(nil, directError ?? error ?? "歌单获取失败")
                 }
@@ -192,16 +237,21 @@ final class MusicSearchService {
         }
     }
 
-    /// 直连兜底：老接口会把歌曲塞在 playlist.tracks 里
+    /// 直连：v6 接口才会带完整 tracks（老 /api/playlist/detail 只返 0 首）
     private func fetchPlaylistViaNetease(id: String, completion: @escaping (PlaylistFetch?, String?) -> Void) {
-        requestJSON(channel: .netease, path: "/api/playlist/detail?id=\(id)", timeout: 10) { [weak self] root, error in
+        requestJSON(channel: .netease,
+                    path: "/api/v6/playlist/detail?id=\(id)&n=1000&s=8",
+                    timeout: 14) { [weak self] root, error in
             guard let self else { return }
             guard let root, let playlist = root["playlist"] as? [String: Any] else {
                 completion(nil, error ?? "歌单获取失败")
                 return
             }
             let name = playlist["name"] as? String ?? "网易云歌单"
-            let rawSongs = playlist["tracks"] as? [[String: Any]] ?? []
+            var rawSongs = playlist["tracks"] as? [[String: Any]] ?? []
+            if rawSongs.isEmpty {
+                rawSongs = playlist["songList"] as? [[String: Any]] ?? []
+            }
             let songs = rawSongs.compactMap { self.mapSong($0) }
             guard !songs.isEmpty else {
                 completion(nil, "这个歌单没有取到歌曲")

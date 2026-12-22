@@ -292,7 +292,18 @@ final class SourceEngine: ObservableObject {
             let key = item.0 + "|" + item.1
             if seen.insert(key).inserted { unique.append(item) }
         }
-        runAttempts(unique, index: 0, musicInfo: musicInfo, errors: [], completion: completion)
+
+        // 兜底：脚本回调丢失时也不能让界面一直转圈
+        var settled = false
+        let once: (String?, String?) -> Void = { url, message in
+            guard !settled else { return }
+            settled = true
+            completion(url, message)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
+            once(nil, "音源解析超时，换个源试试")
+        }
+        runAttempts(unique, index: 0, musicInfo: musicInfo, errors: [], completion: once)
     }
 
     private func runAttempts(_ attempts: [(String, String)],

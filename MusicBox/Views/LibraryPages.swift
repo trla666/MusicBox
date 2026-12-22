@@ -454,6 +454,8 @@ struct SearchPageView: View {
     @State private var onlineResults: [Song] = []
     @State private var isSearching = false
     @State private var searchError: String?
+    /// 当前选中的在线平台
+    @State private var platform: MusicSearchService.Platform = .netease
 
     private var trimmedKeyword: String {
         keyword.trimmingCharacters(in: .whitespaces)
@@ -475,6 +477,7 @@ struct SearchPageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             searchBar
+            platformBar
             statusBar
 
             if trimmedKeyword.isEmpty {
@@ -483,7 +486,7 @@ struct SearchPageView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
                         if !onlineResults.isEmpty {
-                            sectionTitle("在线 · 网易云")
+                            sectionTitle(platform.badge)
                             songList(onlineResults)
                         }
                         if !localResults.isEmpty {
@@ -541,6 +544,46 @@ struct SearchPageView: View {
         .background(Color.white.opacity(0.07), in: Capsule())
         .padding(.horizontal, 18)
         .padding(.top, 10)
+    }
+
+    /// 平台选择胶囊
+    private var platformBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(MusicSearchService.Platform.allCases) { item in
+                    let selected = item == platform
+                    Button {
+                        guard item != platform else { return }
+                        platform = item
+                        onlineResults = []
+                        searchError = nil
+                        if !trimmedKeyword.isEmpty {
+                            runSearch()
+                        }
+                    } label: {
+                        Text(item.title)
+                            .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? .black : Color.white.opacity(0.72))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background {
+                                if selected {
+                                    Capsule().fill(Color.white.opacity(0.92))
+                                } else {
+                                    Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Text(platform.note)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.white.opacity(0.32))
+                    .padding(.leading, 2)
+            }
+            .padding(.horizontal, 18)
+        }
     }
 
     @ViewBuilder
@@ -622,7 +665,9 @@ struct SearchPageView: View {
         guard !trimmedKeyword.isEmpty else { return }
         isSearching = true
         searchError = nil
-        MusicSearchService.shared.search(keyword: trimmedKeyword) { songs, message in
+        let target = platform
+        MusicSearchService.shared.search(keyword: trimmedKeyword, platform: target) { songs, message in
+            guard target == platform else { return }
             isSearching = false
             if let songs {
                 onlineResults = songs
@@ -708,7 +753,7 @@ struct SettingsPageView: View {
                 }
 
                 group(title: "关于") {
-                    row(icon: "info.circle", title: "版本", detail: "0.7.0")
+                    row(icon: "info.circle", title: "版本", detail: "0.8.0")
                     row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
                 }
 
