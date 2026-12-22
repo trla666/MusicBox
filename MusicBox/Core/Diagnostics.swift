@@ -165,7 +165,7 @@ final class Diagnostics {
         if let data = text.data(using: .utf8) {
             data.withUnsafeBytes { raw in
                 if let base = raw.baseAddress {
-                    _ = write(crashFD, base, raw.count)
+                    _ = Darwin.write(crashFD, base, raw.count)
                 }
             }
         }
@@ -188,7 +188,7 @@ private func trlaSignalHandler(_ sig: Int32) {
     if crashFD >= 0 {
         text.withUTF8Buffer { buf in
             if let base = buf.baseAddress {
-                _ = write(crashFD, base, buf.count)
+                _ = Darwin.write(crashFD, base, buf.count)
             }
         }
     }

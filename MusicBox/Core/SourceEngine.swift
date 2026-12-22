@@ -310,6 +310,49 @@ final class SourceEngine: ObservableObject {
         runAttempts(unique, index: 0, musicInfo: musicInfo, errors: [], completion: once)
     }
 
+    /// 只测某一个脚本，用来在音源管理页验证这个源到底还活着没有
+    func testScript(_ script: SourceScript,
+                    completion: @escaping (String?, String?) -> Void) {
+        guard let sandbox = sandboxes[script.id] else {
+            completion(nil, "脚本没有加载成功")
+            return
+        }
+        let caps = capabilities.filter { $0.scriptID == script.id }
+        guard let cap = caps.first else {
+            completion(nil, "这个脚本没有上报可用平台")
+            return
+        }
+        let grade = cap.qualities.first(where: { $0 == "320k" }) ?? cap.qualities.first ?? "128k"
+        let info: [String: Any] = [
+            "name": "稻香",
+            "singer": "周杰伦",
+            "albumName": "魔杰座",
+            "songmid": "",
+            "source": cap.key,
+            "interval": "3:43"
+        ]
+        Diagnostics.log("音源测试", "\(script.name) 平台=\(cap.key) 音质=\(grade)")
+
+        var settled = false
+        let once: (String?, String?) -> Void = { url, message in
+            guard !settled else { return }
+            settled = true
+            if let url, !url.isEmpty {
+                Diagnostics.ok("音源测试", "\(script.name) → \(url.prefix(64))")
+            } else {
+                Diagnostics.error("音源测试", "\(script.name) → \(message ?? "空")")
+            }
+            completion(url, message)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+            once(nil, "12 秒没有返回")
+        }
+        sandbox.requestMusicURL(source: cap.key,
+                                musicInfo: info,
+                                quality: grade,
+                                completion: once)
+    }
+
     private func runAttempts(_ attempts: [(String, String)],
                              index: Int,
                              musicInfo: [String: Any],

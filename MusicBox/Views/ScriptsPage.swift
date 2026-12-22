@@ -14,6 +14,10 @@ struct SourceScriptsView: View {
     @State private var linkDraft = ""
     @State private var isDownloading = false
     @State private var importError: String?
+    /// 正在测的脚本
+    @State private var testing: Set<String> = []
+    /// 测一首的结果：脚本 id → (能不能出地址, 说明)
+    @State private var testResults: [String: (ok: Bool, text: String)] = [:]
 
     var body: some View {
         NavigationStack {
@@ -31,9 +35,10 @@ struct SourceScriptsView: View {
                         }
                     }
 
-                    Text("脚本按洛雪音乐的自定义源协议执行：脚本上报可用的平台和音质，App 播放时把歌曲信息交给脚本换取直链。")
+                    Text("这里是洛雪音源。脚本按洛雪音乐的自定义源协议执行：先上报可用的平台和音质，播放时把歌曲信息交给脚本换取直链。点「测一首」会拿周杰伦《稻香》当场跑一次，能出地址就说明这个源活着。")
                         .font(.system(size: 11))
                         .foregroundStyle(Color.white.opacity(0.3))
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
 
                     Color.clear.frame(height: 20)
@@ -41,7 +46,7 @@ struct SourceScriptsView: View {
                 .padding(18)
             }
             .background(background)
-            .navigationTitle("音源脚本")
+            .navigationTitle("音源管理")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -105,6 +110,15 @@ struct SourceScriptsView: View {
                 Text(engine.isLoaded ? "已加载" : "未加载到可用脚本")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white)
+                Spacer()
+                Button {
+                    engine.reloadAll()
+                } label: {
+                    Label("重载", systemImage: "arrow.clockwise")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.white.opacity(0.6))
+                }
+                .buttonStyle(.plain)
             }
 
             if engine.isLoaded {
@@ -180,6 +194,23 @@ struct SourceScriptsView: View {
 
             HStack(spacing: 16) {
                 Button {
+                    runTest(script)
+                } label: {
+                    HStack(spacing: 6) {
+                        if testing.contains(script.id) {
+                            ProgressView().scaleEffect(0.6)
+                        } else {
+                            Image(systemName: "waveform.path.ecg")
+                        }
+                        Text(testing.contains(script.id) ? "测试中" : "测一首")
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.85))
+                }
+                .buttonStyle(.plain)
+                .disabled(testing.contains(script.id))
+
+                Button {
                     engine.deleteScript(script)
                 } label: {
                     Label("删除", systemImage: "trash")
@@ -188,6 +219,18 @@ struct SourceScriptsView: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
+            }
+
+            if let result = testResults[script.id] {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(result.ok ? Color.green : Color.orange)
+                    Text(result.text)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.6))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(16)
@@ -234,6 +277,19 @@ struct SourceScriptsView: View {
         engine.importScriptFromURL(link) { ok, message in
             isDownloading = false
             if !ok { importError = message ?? "下载失败" }
+        }
+    }
+
+    private func runTest(_ script: SourceScript) {
+        testing.insert(script.id)
+        testResults[script.id] = nil
+        engine.testScript(script) { url, message in
+            testing.remove(script.id)
+            if let url, !url.isEmpty {
+                testResults[script.id] = (true, "能出地址：" + String(url.prefix(56)))
+            } else {
+                testResults[script.id] = (false, message ?? "没有返回地址")
+            }
         }
     }
 
