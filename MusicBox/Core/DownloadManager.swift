@@ -33,6 +33,9 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
 
     @Published private(set) var items: [DownloadItem] = []
 
+    /// 同时最多跑两个，多了抢带宽还容易被 CDN 限速
+    private let maxConcurrentDownloads = 2
+
     private var session: URLSession!
     private var idByTask: [Int: String] = [:]
     private var pendingFile: [Int: URL] = [:]
@@ -57,6 +60,16 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
 
     // MARK: - 入队
 
+    /// 真正占用并发槽位的数量：排队中的不算
+    private var runningCount: Int {
+        items.reduce(0) { partial, item in
+            switch item.phase {
+            case .resolving, .downloading: return partial + 1
+            default: return partial
+            }
+        }
+    }
+
     func enqueue(_ song: Song) {
         // 已经在本地
         if let file = song.localFile {
@@ -68,7 +81,22 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
 
         items.removeAll { $0.song.id == song.id }
         items.append(DownloadItem(song: song, phase: .waiting))
+        pumpWaiting()
+    }
 
+    /// 一次最多跑两首，剩下的排队等前面跑完
+    private func pumpWaiting() {
+        while runningCount < maxConcurrentDownloads {
+            guard let index = items.firstIndex(where: { $0.phase == .waiting }) else { return }
+            // 先把槽位占上，否则 while 会一遍遍挑到同一首
+            let song = items[index].song
+            items[index].phase = .resolving
+            kick(song)
+        }
+    }
+
+    /// 开始下一首：有直链就直接下，没有才去找音源要
+    private func kick(_ song: Song) {
         if let remote = song.remoteURL, let url = URL(string: remote) {
             start(song, url: url)
             return
@@ -85,6 +113,7 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
             guard let self else { return }
             guard let url, let realURL = URL(string: url) else {
                 self.update(song.id, phase: .failed(error ?? "音源没给地址"))
+                DispatchQueue.main.async { self.pumpWaiting() }
                 return
             }
             var resolved = song
@@ -101,6 +130,7 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
         }
         DispatchQueue.main.async {
             self.items.removeAll { $0.song.id == songID }
+            self.pumpWaiting()
         }
     }
 
@@ -163,14 +193,18 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
                 try? FileManager.default.removeItem(at: temp)
             }
             update(songID, phase: .failed(error.localizedDescription))
+            // 让出当前 URLSession 回调栈再排下一个，避免长队列连续失败时递归过深
+            DispatchQueue.main.async { [weak self] in self?.pumpWaiting() }
             return
         }
 
         guard let temp = pendingFile.removeValue(forKey: task.taskIdentifier) else {
             update(songID, phase: .failed("下载文件丢失"))
+            DispatchQueue.main.async { [weak self] in self?.pumpWaiting() }
             return
         }
         save(songID: songID, temp: temp)
+        DispatchQueue.main.async { [weak self] in self?.pumpWaiting() }
     }
 
     // MARK: - 落盘
