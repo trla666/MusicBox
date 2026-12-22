@@ -148,7 +148,7 @@ struct NowPlayingView: View {
     @State private var holdWork: DispatchWorkItem?
     /// 下滑收起时跟手的位移
     @State private var dragOffset: CGFloat = 0
-    /// 「跟着封面」模式下从封面算出来的色板
+    /// 从封面算出来的色板：背景只在「跟着封面」用，封面光晕一直用
     @State private var coverPalette: [Color]?
     @State private var coverSaveMessage: String?
     @State private var lyricRefetching = false
@@ -297,10 +297,6 @@ struct NowPlayingView: View {
 
     /// 只在「跟着封面」模式才去算，别的模式不浪费 CPU
     private func refreshCoverPalette() {
-        guard theme == .coverMatch else {
-            if coverPalette != nil { coverPalette = nil }
-            return
-        }
         guard let song else {
             coverPalette = nil
             return
@@ -337,7 +333,7 @@ struct NowPlayingView: View {
             Color.black.ignoresSafeArea()
 
             OceanVisualizer(theme: theme,
-                            paletteOverride: coverPalette,
+                            paletteOverride: theme == .coverMatch ? coverPalette : nil,
                             isAnimating: player.isPlaying,
                             energy: energy)
                 .ignoresSafeArea()
@@ -473,7 +469,31 @@ struct NowPlayingView: View {
     private var coverStage: some View {
         VStack(spacing: 20) {
             if let song {
-                CoverArt(song: song, size: coverSide, corner: 26)
+                CoverArt(song: song, size: coverSide, corner: 28)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
+                    )
+                    .background(
+                        Group {
+                            if let glow = coverPalette?.first {
+                                Circle()
+                                    .fill(
+                                        RadialGradient(
+                                            colors: [glow.opacity(0.58), glow.opacity(0.18), .clear],
+                                            center: .center,
+                                            startRadius: 14,
+                                            endRadius: coverSide * 0.70
+                                        )
+                                    )
+                                    .frame(width: coverSide * 1.42, height: coverSide * 1.42)
+                                    .blur(radius: 36)
+                                    .opacity(player.isPlaying ? 0.92 : 0.60)
+                                    .animation(.easeInOut(duration: 0.8), value: player.isPlaying)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                    )
                     .shadow(color: .black.opacity(0.55), radius: 34, y: 20)
                     .scaleEffect(player.isPlaying ? 1.0 : 0.965)
                     .animation(.easeInOut(duration: 0.6), value: player.isPlaying)
