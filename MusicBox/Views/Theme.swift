@@ -195,6 +195,11 @@ final class CoverCache {
     private func cost(of image: UIImage) -> Int {
         Int(image.size.width * image.size.height * 4)
     }
+
+    /// 清空内存缓存（设置页「清理封面缓存」调用）
+    func clearMemory() {
+        memory.removeAllObjects()
+    }
 }
 
 // MARK: - 封面（本地优先，其次远程，最后占位）

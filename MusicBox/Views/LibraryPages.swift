@@ -891,6 +891,7 @@ struct SettingsPageView: View {
     @State private var showSearchBase = false
     @State private var showDiagnostics = false
     @State private var searchBaseDraft = ""
+    @State private var storageMessage: String?
     @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
 
     var body: some View {
@@ -968,6 +969,25 @@ struct SettingsPageView: View {
                     .buttonStyle(.plain)
                 }
 
+                group(title: "存储") {
+                    row(icon: "internaldrive", title: "已下载音频", detail: Self.humanSize(Self.directorySize(AppPaths.musicDir)))
+                    row(icon: "photo", title: "封面缓存", detail: Self.humanSize(Self.directorySize(AppPaths.coverDir)))
+
+                    Button {
+                        cleanUnusedCovers()
+                    } label: {
+                        row(icon: "trash", title: "清理未使用的封面", detail: storageMessage ?? "只删没被歌曲引用的")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        cleanCrashLog()
+                    } label: {
+                        row(icon: "exclamationmark.triangle", title: "清除崩溃日志", detail: "崩溃 \(crashCount) 条")
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 group(title: "诊断") {
                     Button {
                         showDiagnostics = true
@@ -988,7 +1008,7 @@ struct SettingsPageView: View {
                 }
 
                 group(title: "关于") {
-                    row(icon: "info.circle", title: "版本", detail: "0.14.0")
+                    row(icon: "info.circle", title: "版本", detail: "0.15.0")
                     row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
                 }
 
@@ -1024,6 +1044,57 @@ struct SettingsPageView: View {
         case "320k": return "320k 高品"
         default: return "128k 省流量"
         }
+    }
+
+    /// 只删没被任何歌曲引用的封面，正在用的一个不动
+    private func cleanUnusedCovers() {
+        let fm = FileManager.default
+        let used = Set(library.songs.compactMap { $0.coverFile })
+        guard let files = try? fm.contentsOfDirectory(at: AppPaths.coverDir,
+                                                     includingPropertiesForKeys: nil,
+                                                     options: [.skipsHiddenFiles]) else {
+            storageMessage = "封面目录还是空的"
+            return
+        }
+        var removed = 0
+        for file in files where !used.contains(file.lastPathComponent) {
+            if (try? fm.removeItem(at: file)) != nil { removed += 1 }
+        }
+        CoverCache.shared.clearMemory()
+        storageMessage = "清掉 \(removed) 个没用的封面"
+        Diagnostics.log("存储", "清理封面 \(removed) 个")
+    }
+
+    private func cleanCrashLog() {
+        let count = crashCount
+        guard count > 0 else {
+            storageMessage = "没有崩溃日志要清"
+            return
+        }
+        try? FileManager.default.removeItem(at: Diagnostics.shared.crashURL)
+        storageMessage = "已清除 \(count) 条崩溃记录"
+    }
+
+    static func directorySize(_ url: URL) -> Int64 {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: url,
+                                                     includingPropertiesForKeys: [.fileSizeKey],
+                                                     options: [.skipsHiddenFiles]) else { return 0 }
+        var total: Int64 = 0
+        for item in items {
+            if let size = try? item.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                total += Int64(size)
+            }
+        }
+        return total
+    }
+
+    static func humanSize(_ bytes: Int64) -> String {
+        let kb = Double(bytes) / 1024
+        if kb < 1024 { return String(format: "%.0f KB", kb) }
+        let mb = kb / 1024
+        if mb < 1024 { return String(format: "%.1f MB", mb) }
+        return String(format: "%.2f GB", mb / 1024)
     }
 
     private var crashCount: Int {

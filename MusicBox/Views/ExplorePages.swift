@@ -88,11 +88,13 @@ struct OnlinePlaylistView: View {
     let cover: String
 
     @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var songs: [Song] = []
     @State private var isLoading = true
     @State private var errorText: String?
+    @State private var toast: String?
 
     var body: some View {
         ZStack {
@@ -120,6 +122,18 @@ struct OnlinePlaylistView: View {
             VStack {
                 topBar
                 Spacer()
+            }
+        }
+        .overlay(alignment: .top) {
+            if let toast {
+                Text(toast)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.top, 64)
+                    .transition(.opacity)
             }
         }
         .task { load() }
@@ -176,21 +190,49 @@ struct OnlinePlaylistView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Color.white.opacity(0.4))
 
-                Button {
-                    playAll()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "play.fill").font(.system(size: 11, weight: .bold))
-                        Text("播放全部").font(.system(size: 13, weight: .semibold))
+                HStack(spacing: 8) {
+                    Button {
+                        playAll()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "play.fill").font(.system(size: 11, weight: .bold))
+                            Text("播放全部").font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(Color.white, in: Capsule())
                     }
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Color.white, in: Capsule())
+                    .buttonStyle(.plain)
+                    .disabled(songs.isEmpty)
+                    .opacity(songs.isEmpty ? 0.4 : 1)
+
+                    Button {
+                        shuffleAll()
+                    } label: {
+                        Image(systemName: "shuffle")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.12), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(songs.isEmpty)
+                    .opacity(songs.isEmpty ? 0.4 : 1)
+
+                    Button {
+                        downloadAll()
+                    } label: {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.12), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(songs.isEmpty)
+                    .opacity(songs.isEmpty ? 0.4 : 1)
                 }
-                .buttonStyle(.plain)
-                .disabled(songs.isEmpty)
-                .opacity(songs.isEmpty ? 0.4 : 1)
             }
 
             Spacer(minLength: 0)
@@ -277,6 +319,37 @@ struct OnlinePlaylistView: View {
 
     private func playAll() {
         guard let first = songs.first else { return }
+        player.isShuffle = false
         player.play(first, queue: songs)
+    }
+
+    private func shuffleAll() {
+        guard !songs.isEmpty else { return }
+        player.isShuffle = true
+        let start = songs.randomElement() ?? songs[0]
+        player.play(start, queue: songs)
+        showToast("随机播放整个歌单")
+    }
+
+    /// 整个歌单排队下载（已有的跳过）
+    private func downloadAll() {
+        let targets = songs.filter { $0.localFile == nil }
+        guard !targets.isEmpty else {
+            showToast("这个歌单已经全在本地了")
+            return
+        }
+        for song in targets {
+            library.ensureSong(song)
+            DownloadManager.shared.enqueue(song)
+        }
+        showToast("已把 \(targets.count) 首加入下载队列")
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(.easeOut(duration: 0.15)) { toast = text }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            withAnimation(.easeIn(duration: 0.2)) { toast = nil }
+        }
     }
 }
