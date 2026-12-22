@@ -109,7 +109,7 @@ struct OnlinePlaylistView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Trla.backdrop.ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {

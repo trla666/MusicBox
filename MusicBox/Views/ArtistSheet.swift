@@ -26,7 +26,7 @@ struct ArtistSheet: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Trla.backdrop.ignoresSafeArea()
 
             VStack(spacing: 0) {
                 header
@@ -42,11 +42,9 @@ struct ArtistSheet: View {
                     Spacer()
                 } else if songs.isEmpty {
                     Spacer()
-                    Text(message ?? "没搜到这位歌手的歌")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Trla.ink3)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 40)
+                    TrlaEmptyState(icon: "text.magnifyingglass",
+                                   title: "没搜到这位歌手的歌",
+                                   hint: message)
                     Spacer()
                 } else {
                     ScrollView(showsIndicators: false) {

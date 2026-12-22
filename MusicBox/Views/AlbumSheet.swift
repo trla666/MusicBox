@@ -28,7 +28,7 @@ struct AlbumSheet: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Trla.backdrop.ignoresSafeArea()
 
             VStack(spacing: 0) {
                 header
@@ -44,11 +44,9 @@ struct AlbumSheet: View {
                     Spacer()
                 } else if songs.isEmpty {
                     Spacer()
-                    Text(message ?? "没搜到这张专辑")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Trla.ink3)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 40)
+                    TrlaEmptyState(icon: "text.magnifyingglass",
+                                   title: "没搜到这张专辑",
+                                   hint: message)
                     Spacer()
                 } else {
                     ScrollView(showsIndicators: false) {

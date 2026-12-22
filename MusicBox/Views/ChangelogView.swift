@@ -13,6 +13,10 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.62.0", date: "2026-12-23", items: [
+            "专辑页 / 歌手页 / 在线歌单页的背景从纯黑换成跟主界面一样的深紫黑渐变",
+            "这三个页的空态也并入统一视觉"
+        ]),
         Entry(version: "0.61.0", date: "2026-12-23", items: [
             "歌单竖版卡的播放量挪到封面左下角做成小徽章，卡片变矮、密度变高",
             "「播放全部」白底换成品牌渐变，跟空态里的主按钮统一"
