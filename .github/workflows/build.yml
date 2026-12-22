@@ -5,9 +5,14 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# 同一时间只留一个构建：新 push 自动取消还在排队的旧任务，避免队列堆积后集体超时
+concurrency:
+  group: ipa-build
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-14
     timeout-minutes: 40
 
     steps:

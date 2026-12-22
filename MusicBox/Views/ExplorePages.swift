@@ -57,16 +57,27 @@ struct PlaylistCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             RemoteCover(url: playlist.cover, size: width, corner: 16)
+                .overlay(alignment: .bottomLeading) {
+                    if playlist.playCount > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "headphones")
+                                .font(.system(size: 8, weight: .semibold))
+                            Text(playCountText)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(Color.white.opacity(0.94))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Color.black.opacity(0.44), in: Capsule())
+                        .padding(7)
+                    }
+                }
             Text(playlist.name)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.white)
                 .lineLimit(2)
                 .frame(width: width, alignment: .leading)
-            if playlist.playCount > 0 {
-                Text(playCountText)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Color.white.opacity(0.35))
-            }
         }
     }
 
@@ -198,10 +209,17 @@ struct OnlinePlaylistView: View {
                             Image(systemName: "play.fill").font(.system(size: 11, weight: .bold))
                             Text("播放全部").font(.system(size: 13, weight: .semibold))
                         }
-                        .foregroundStyle(.black)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
-                        .background(Color.white, in: Capsule())
+                        .background(
+                            LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.78)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
+                        )
                     }
                     .buttonStyle(.plain)
                     .disabled(songs.isEmpty)

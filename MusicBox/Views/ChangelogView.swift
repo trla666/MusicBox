@@ -13,6 +13,10 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.61.0", date: "2026-12-23", items: [
+            "歌单竖版卡的播放量挪到封面左下角做成小徽章，卡片变矮、密度变高",
+            "「播放全部」白底换成品牌渐变，跟空态里的主按钮统一"
+        ]),
         Entry(version: "0.60.0", date: "2026-12-23", items: [
             "最后三处实时毛玻璃浮层（歌单 toast / 添加到歌单 / 探索页悬浮按钮）换成实色胶囊"
         ]),
