@@ -94,6 +94,7 @@ struct NowPlayingView: View {
     @State private var mode: Mode = .cover
     @State private var showQueue = false
     @State private var showArtist = false
+    @State private var showAlbum = false
     /// 用户手动翻歌词期间暂停自动跟随
     @State private var userScrollHold = false
     @State private var holdWork: DispatchWorkItem?
@@ -222,6 +223,13 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showArtist) {
             if let song {
                 ArtistSheet(artist: song.artist, sourceKey: song.sourceKey)
+                    .environmentObject(player)
+                    .environmentObject(library)
+            }
+        }
+        .sheet(isPresented: $showAlbum) {
+            if let song {
+                AlbumSheet(album: song.album, artist: song.artist, sourceKey: song.sourceKey)
                     .environmentObject(player)
                     .environmentObject(library)
             }
@@ -409,6 +417,22 @@ struct NowPlayingView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(song == nil)
+
+                if let album = song?.album, !album.isEmpty, album != "未知专辑" {
+                    Button {
+                        showAlbum = true
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "square.stack")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text(album)
+                                .font(.system(size: 10.5))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(Trla.ink4)
+                    }
+                    .buttonStyle(.plain)
+                }
 
                 if player.isResolving {
                     HStack(spacing: 6) {
