@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 音源可用性检测：把「搜索能不能通、取链能不能出地址、歌词能不能拿」逐个跑一遍，
 /// 让用户和我都不用再靠猜「到底是源死了还是我网不好」。
@@ -46,12 +47,42 @@ final class SourceHealthChecker: ObservableObject {
         step(0, lyricSeed: nil)
     }
 
+    /// 拼成一段纯文本，方便老板直接粘给我
+    func report() -> String {
+        var lines: [String] = ["【Trla 音源检测】"]
+        if let finishedAt {
+            lines.append("时间 \(Self.stamp(finishedAt)) · 版本 \(SongInfoSheet.appVersion)")
+        }
+        for item in items {
+            let mark: String
+            switch item.phase {
+            case .ok: mark = "✅"
+            case .warn: mark = "⚠️"
+            case .fail: mark = "❌"
+            case .running: mark = "…"
+            case .idle: mark = "·"
+            }
+            let ms = item.millis > 0 ? " \(item.millis)ms" : ""
+            lines.append("\(mark) \(item.name) — \(item.detail)\(ms)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func stamp(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+
     // MARK: 逐项跑
 
     private func step(_ index: Int, lyricSeed: String?) {
         guard index < items.count else {
             isRunning = false
-            finishedAt = Date()
+            let now = Date()
+            finishedAt = now
+            UserDefaults.standard.set(Self.stamp(now), forKey: "trla.health.stamp")
+            UserDefaults.standard.set(failCount, forKey: "trla.health.fail")
             Diagnostics.log("音源检测", "完成：可用 \(okCount) / 失败 \(failCount)")
             return
         }
@@ -149,6 +180,7 @@ final class SourceHealthChecker: ObservableObject {
 struct SourceHealthView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var checker = SourceHealthChecker()
+    @State private var copied = false
 
     var body: some View {
         NavigationStack {
@@ -199,6 +231,25 @@ struct SourceHealthView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(checker.isRunning)
+
+                    Button {
+                        UIPasteboard.general.string = checker.report()
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copied = false }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: copied ? "checkmark.circle.fill" : "doc.on.doc")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(copied ? "已复制，直接发我就行" : "复制检测结果")
+                                .font(.system(size: 12.5, weight: .semibold))
+                        }
+                        .foregroundStyle(copied ? Trla.accent2 : Trla.ink2)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(checker.isRunning || checker.finishedAt == nil)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)

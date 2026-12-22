@@ -1594,7 +1594,7 @@ struct SettingsPageView: View {
                     } label: {
                         row(icon: "waveform.path.ecg",
                             title: "音源可用性检测",
-                            detail: "逐项测搜索 / 取链 / 歌词")
+                            detail: healthSummary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -1816,6 +1816,14 @@ struct SettingsPageView: View {
                 .liquidGlass(radius: 22)
                 .padding(.horizontal, 18)
         }
+    }
+
+    private var healthSummary: String {
+        guard let stamp = UserDefaults.standard.string(forKey: "trla.health.stamp") else {
+            return "逐项测搜索 / 取链 / 歌词"
+        }
+        let fail = UserDefaults.standard.integer(forKey: "trla.health.fail")
+        return fail > 0 ? "上次 \(stamp) · \(fail) 项不通" : "上次 \(stamp) · 全部正常"
     }
 
     private func row(icon: String, title: String, detail: String) -> some View {
