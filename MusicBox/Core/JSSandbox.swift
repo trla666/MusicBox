@@ -92,8 +92,22 @@ final class JSSandbox {
     @discardableResult
     func load(script: String, name: String) -> Bool {
         context.evaluateScript(script)
+
+        // 脚本加载期的异常必须抓出来落盘，否则只看到一句 |this| is not a Promise
+        if let exception = context.exception {
+            let message = exception.toString() ?? "未知异常"
+            let stack = exception.objectForKeyedSubscript("stack")?.toString() ?? ""
+            onError?("JS 异常：\(message)")
+            Diagnostics.error("脚本.加载异常", "\(name) → \(message)")
+            if !stack.isEmpty {
+                Diagnostics.log("脚本.堆栈", String(stack.prefix(1500)))
+            }
+            context.exception = nil
+        }
+
         if !isReady {
             onError?("脚本未上报 inited：\(name)")
+            Diagnostics.error("脚本.未初始化", name)
         }
         return isReady
     }

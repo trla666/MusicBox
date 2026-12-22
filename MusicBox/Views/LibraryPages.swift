@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - 收藏
 
@@ -687,6 +688,7 @@ struct SettingsPageView: View {
     @ObservedObject private var player = PlayerEngine.shared
     @State private var showScripts = false
     @State private var showSearchBase = false
+    @State private var showDiagnostics = false
     @State private var searchBaseDraft = ""
 
     var body: some View {
@@ -752,13 +754,35 @@ struct SettingsPageView: View {
                     .buttonStyle(.plain)
                 }
 
+                group(title: "诊断") {
+                    Button {
+                        showDiagnostics = true
+                    } label: {
+                        row(icon: "stethoscope",
+                            title: "自检与日志",
+                            detail: SelfTest.shared.isRunning ? "检测中…" : "播不了就点这里")
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        UIPasteboard.general.string = Diagnostics.shared.exportText()
+                    } label: {
+                        row(icon: "doc.on.doc",
+                            title: "复制日志",
+                            detail: "崩溃 \(crashCount) 条")
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 group(title: "关于") {
-                    row(icon: "info.circle", title: "版本", detail: "0.8.2")
+                    row(icon: "info.circle", title: "版本", detail: "0.9.0")
                     row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
                 }
 
                 Color.clear.frame(height: 8)
             }
+        }
+        .sheet(isPresented: $showDiagnostics) {
+            NavigationStack { DiagnosticsView() }
         }
         .sheet(isPresented: $showScripts) {
             SourceScriptsView()
@@ -786,6 +810,11 @@ struct SettingsPageView: View {
         case "320k": return "320k 高品"
         default: return "128k 省流量"
         }
+    }
+
+    private var crashCount: Int {
+        guard let text = try? String(contentsOf: Diagnostics.shared.crashURL, encoding: .utf8) else { return 0 }
+        return max(0, text.components(separatedBy: "[崩溃]").count - 1)
     }
 
     private var sleepText: String {

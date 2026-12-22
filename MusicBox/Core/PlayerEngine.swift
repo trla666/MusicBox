@@ -197,16 +197,24 @@ final class PlayerEngine: ObservableObject {
         isResolving = true
         errorMessage = nil
 
+        Diagnostics.log("播放", "点歌《\(song.title)》/ \(song.artist)  源=\(sourceKey)  rid=\(song.songmid ?? "-")  音质=\(preferredQuality)")
+
         resolveToken += 1
         let token = resolveToken
 
         func finish(_ url: String?, _ error: String?) {
-            guard self.resolveToken == token else { return }
-            self.isResolving = false
-            guard let url, !url.isEmpty else {
-                self.errorMessage = error ?? "没拿到播放地址，换个源试试"
+            guard self.resolveToken == token else {
+                Diagnostics.log("播放", "丢弃过期回调 token=\(token)")
                 return
             }
+            self.isResolving = false
+            guard let url, !url.isEmpty else {
+                let reason = error ?? "没拿到播放地址，换个源试试"
+                self.errorMessage = reason
+                Diagnostics.error("播放", "三级全失败：\(reason)")
+                return
+            }
+            Diagnostics.ok("播放", "拿到地址 \(url.prefix(72))")
             var resolved = song
             resolved.remoteURL = url
             self.replaceInQueue(resolved)
@@ -223,6 +231,7 @@ final class PlayerEngine: ObservableObject {
                               sourceKey: String,
                               done: @escaping (String?, String?) -> Void) {
         if sourceKey == "kw", let rid = song.songmid, !rid.isEmpty {
+            Diagnostics.log("第1级", "酷我 rid 换址 rid=\(rid)")
             KuwoService.shared.resolveByRID(rid, quality: preferredQuality) { [weak self] url, _ in
                 guard let self else { return }
                 self.probe(url) { ok in
@@ -242,6 +251,7 @@ final class PlayerEngine: ObservableObject {
     private func resolveStep2(_ song: Song,
                               sourceKey: String,
                               done: @escaping (String?, String?) -> Void) {
+        Diagnostics.log("第2级", "按「\(song.title) / \(song.artist)」在酷我匹配")
         KuwoService.shared.resolveBySong(title: song.title,
                                          artist: song.artist,
                                          quality: preferredQuality) { [weak self] url, _ in
@@ -260,6 +270,7 @@ final class PlayerEngine: ObservableObject {
     private func resolveStep3(_ song: Song,
                               sourceKey: String,
                               done: @escaping (String?, String?) -> Void) {
+        Diagnostics.log("第3级", "交给音源脚本 source=\(sourceKey)")
         SourceEngine.shared.resolveMusicURL(source: sourceKey,
                                             musicInfo: song.musicInfo(),
                                             quality: preferredQuality) { [weak self] url, error in
@@ -294,6 +305,12 @@ final class PlayerEngine: ObservableObject {
         URLSession.shared.dataTask(with: request) { _, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let ok = error == nil && (code == 200 || code == 206)
+            if ok {
+                Diagnostics.ok("验链", "HTTP \(code)")
+            } else {
+                let reason = error?.localizedDescription ?? "非 200/206"
+                Diagnostics.error("验链", "HTTP \(code) \(reason)")
+            }
             DispatchQueue.main.async { completion(ok) }
         }.resume()
     }

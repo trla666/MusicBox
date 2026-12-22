@@ -119,6 +119,7 @@ final class SourceEngine: ObservableObject {
             }
             sandbox.onError = { [weak self] message in
                 self?.lastMessage = message
+                Diagnostics.error("脚本", "\(script.name)：\(message)")
             }
             sandbox.onInited = { [weak self] sources in
                 guard let self else { return }
@@ -136,9 +137,12 @@ final class SourceEngine: ObservableObject {
             sandbox.load(script: text, name: script.name)
             sandboxes[script.id] = sandbox
             if sandbox.isReady { loadedCount += 1 }
+            Diagnostics.log("脚本", "\(script.name) 加载\(sandbox.isReady ? "成功" : "失败")")
         }
 
         isLoaded = loadedCount > 0
+        let platforms = Set(capabilities.map(\.key)).sorted().joined(separator: "/")
+        Diagnostics.log("脚本", "可用脚本 \(loadedCount) 个，平台 \(platforms.isEmpty ? "无" : platforms)")
     }
 
     // MARK: - 开关与导入
