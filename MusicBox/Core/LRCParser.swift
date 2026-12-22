@@ -3,10 +3,22 @@ import Foundation
 /// LRC 歌词解析：支持 [mm:ss.xx]、[mm:ss:xx]、一行多个时间标签
 enum LRCParser {
 
+    /// 正则只编一次：以前每解析一首就新建一个 NSRegularExpression
+    private static let regex: NSRegularExpression = {
+        // 模式固定，编不出来属于代码写错，直接崩在开发期更好排查
+        try! NSRegularExpression(pattern: "\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]")
+    }()
+
+    /// 带缓存的解析。迷你条和播放页每一帧都会问「现在是哪一句」，
+    /// 没有缓存的话等于每秒把整份歌词重解析好几次，滚动手感就是被这里拖死的。
+    static func cached(_ text: String) -> [LyricLine] {
+        guard !text.isEmpty else { return [] }
+        return LRPCache.shared.lines(for: text) { parse($0) }
+    }
+
     static func parse(_ text: String) -> [LyricLine] {
         var lines: [LyricLine] = []
-        let pattern = "\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]"
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let regex = Self.regex
 
         for raw in text.components(separatedBy: .newlines) {
             let ns = raw as NSString
@@ -63,5 +75,32 @@ enum LRCParser {
             }
         }
         return result
+    }
+}
+
+/// 歌词解析缓存：按歌词全文做 key，最多留 16 首，超出整体清掉。
+/// 一首歌词几十 KB，16 首也就几百 KB，换掉每秒多次解析很划算。
+private final class LRPCache {
+    static let shared = LRPCache()
+
+    private var map: [String: [LyricLine]] = [:]
+    private let lock = NSLock()
+    private let limit = 16
+
+    func lines(for text: String, parse: (String) -> [LyricLine]) -> [LyricLine] {
+        lock.lock()
+        if let hit = map[text] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+
+        let parsed = parse(text)
+
+        lock.lock()
+        if map.count >= limit { map.removeAll(keepingCapacity: true) }
+        map[text] = parsed
+        lock.unlock()
+        return parsed
     }
 }

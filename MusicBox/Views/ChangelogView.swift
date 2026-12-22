@@ -13,6 +13,10 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.50.0", date: "2026-12-22", items: [
+            "歌词解析加了缓存：以前每秒把整份歌词重解析好几次，现在只解一次",
+            "正则只编一次，切歌更快"
+        ]),
         Entry(version: "0.49.0", date: "2026-12-22", items: [
             "迷你播放条长按弹菜单：上一首 / 下一首 / 下载 / 复制歌名",
             "更新记录补到当前版本，中间二十几版不再缺口"

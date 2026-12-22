@@ -172,7 +172,7 @@ final class SourceHealthChecker: ObservableObject {
             MusicSearchService.shared.fetchLyric(songID: seed) { text in
                 DispatchQueue.main.async {
                     if let text, !text.isEmpty {
-                        finish(.ok, "\(LRCParser.parse(text).count) 行")
+                        finish(.ok, "\(LRCParser.cached(text).count) 行")
                     } else {
                         finish(.fail, "没取到歌词")
                     }

@@ -126,7 +126,7 @@ struct SongInfoSheet: View {
         }
 
         if let text = song.lyric, !text.isEmpty {
-            list.append(("歌词", "\(LRCParser.parse(text).count) 行"))
+            list.append(("歌词", "\(LRCParser.cached(text).count) 行"))
         } else {
             list.append(("歌词", "无"))
         }

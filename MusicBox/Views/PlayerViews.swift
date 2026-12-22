@@ -122,7 +122,7 @@ struct MiniPlayerView: View {
     private func currentLyricLine() -> String? {
         guard let song = player.currentSong,
               let text = song.lyric, !text.isEmpty else { return nil }
-        let lines = LRCParser.parse(text)
+        let lines = LRCParser.cached(text)
         guard !lines.isEmpty else { return nil }
         guard let index = LRCParser.index(at: player.currentTime - player.lyricOffset, in: lines) else { return nil }
         let trimmed = lines[index].text.trimmingCharacters(in: .whitespaces)
@@ -605,7 +605,7 @@ struct NowPlayingView: View {
 
     private var lyricLines: [LyricLine] {
         guard let text = song?.lyric, !text.isEmpty else { return [] }
-        return LRCParser.parse(text)
+        return LRCParser.cached(text)
     }
 
     private var currentLyricIndex: Int? {
