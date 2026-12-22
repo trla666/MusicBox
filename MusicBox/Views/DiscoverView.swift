@@ -1037,6 +1037,12 @@ struct SongRowView: View {
             }
 
             CoverView(song: song, size: 50, corner: 11)
+                .overlay {
+                    if isCurrent {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(Trla.accent.opacity(0.55), lineWidth: 1)
+                    }
+                }
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
@@ -1062,12 +1068,11 @@ struct SongRowView: View {
             Spacer(minLength: 8)
 
             if isPlaying {
-                Image(systemName: "waveform")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Trla.accent)
+                playingBars
             } else {
                 Text(durationText)
                     .font(.system(size: 11))
+                    .monospacedDigit()
                     .foregroundStyle(Color.white.opacity(0.3))
             }
         }
@@ -1166,6 +1171,26 @@ struct SongRowView: View {
         } else {
             player.play(song, queue: [song])
         }
+    }
+
+    /// 正在播放的那行：三根跟着时间跳动的小柱，比静态波形图有生命感
+    private var playingBars: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: !isPlaying)) { context in
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(0..<3, id: \.self) { index in
+                    bar(index: index, time: context.date.timeIntervalSinceReferenceDate)
+                }
+            }
+            .frame(width: 13, height: 14, alignment: .bottom)
+        }
+    }
+
+    private func bar(index: Int, time: TimeInterval) -> some View {
+        let phase = time * (2.6 + Double(index) * 0.75) + Double(index) * 1.9
+        let height = 4.0 + (sin(phase) * 0.5 + 0.5) * 9.0
+        return Capsule()
+            .fill(Trla.accent)
+            .frame(width: 2.5, height: height)
     }
 
     private var durationText: String {

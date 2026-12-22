@@ -13,6 +13,10 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.69.0", date: "2026-12-23", items: [
+            "正在播放的那首歌，列表右侧的静态波形换成三根跳动小柱，一眼分得出在哪在唱",
+            "当前歌封面加品牌色细边，时长数字改等宽对齐"
+        ]),
         Entry(version: "0.68.0", date: "2026-12-23", items: [
             "迷你播放条的播放键换成品牌渐变圆钮，不再是漂在玻璃上的裸图标",
             "顶部细进度条加厚到 2.5pt，轨道更暗，进度更清楚"
