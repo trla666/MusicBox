@@ -902,6 +902,10 @@ struct SettingsPageView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 18)
                     .padding(.top, 10)
+
+                brandCard
+                    .padding(.horizontal, 18)
+
                 group(title: "歌库") {
                     row(icon: "music.note.list", title: "本地歌曲", detail: "\(library.songs.count) 首")
                     row(icon: "arrow.down.circle", title: "已下载", detail: "\(library.downloadedSongs.count) 首")
@@ -1008,7 +1012,7 @@ struct SettingsPageView: View {
                 }
 
                 group(title: "关于") {
-                    row(icon: "info.circle", title: "版本", detail: "0.15.0")
+                    row(icon: "info.circle", title: "版本", detail: appVersion)
                     row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
                 }
 
@@ -1036,6 +1040,44 @@ struct SettingsPageView: View {
         } message: {
             Text("留空恢复自动：优先网易云直连，不通再走内置 wow-origin。")
         }
+    }
+
+    private var appVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
+    }
+
+    private var brandCard: some View {
+        HStack(spacing: 14) {
+            Image("BrandMark")
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 60, height: 60)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
+                )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Trla")
+                    .font(.system(size: 21, weight: .bold))
+                    .foregroundStyle(.white)
+                Text("本地歌库 + 自定义音源 · 不需要账号")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Trla.ink3)
+            }
+
+            Spacer(minLength: 0)
+
+            Text("v\(appVersion)")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Trla.ink2)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
+        }
+        .padding(14)
+        .modifier(GlassPanel(radius: Trla.r18, stroke: true))
     }
 
     private func qualityName(_ grade: String) -> String {
