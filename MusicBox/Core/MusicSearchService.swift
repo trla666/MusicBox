@@ -51,9 +51,11 @@ final class MusicSearchService {
 
     // MARK: - 搜索
 
-    /// 可选的在线搜索平台。QQ / 酷狗 / 咪咕的公开搜索接口已失效，故只保留稳定可用的两家。
+    /// 可选的在线搜索平台。
+    /// 实测：QQ 音乐 `client_search_cp` 可用（只搜不播）；酷狗 / 咪咕 / 千千 公开接口已失效。
     enum Platform: String, CaseIterable, Identifiable {
         case netease
+        case qq
         case kuwo
 
         var id: String { rawValue }
@@ -61,6 +63,7 @@ final class MusicSearchService {
         var title: String {
             switch self {
             case .netease: return "网易云"
+            case .qq: return "QQ音乐"
             case .kuwo: return "酷我"
             }
         }
@@ -70,9 +73,13 @@ final class MusicSearchService {
         var note: String {
             switch self {
             case .netease: return "曲库全、带封面"
+            case .qq: return "搜得全，播放换酷我"
             case .kuwo: return "取地址最稳、能直接播"
             }
         }
+
+        /// 这个平台在发现页能不能出歌单广场
+        var hasPlaylistSquare: Bool { self == .netease }
     }
 
     /// completion(结果, 错误说明)
@@ -95,6 +102,11 @@ final class MusicSearchService {
 
         if platform == .kuwo {
             KuwoService.shared.search(keyword: trimmed, limit: limit, completion: completion)
+            return
+        }
+
+        if platform == .qq {
+            QQMusicService.shared.search(keyword: trimmed, limit: limit, completion: completion)
             return
         }
 

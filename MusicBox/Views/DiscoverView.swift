@@ -14,6 +14,7 @@ struct DiscoverView: View {
     @State private var category = "全部"
     @State private var sort = "hot"                 // hot / new
     @State private var sourceName = "网易云音乐"
+    @State private var sourcePlatform: MusicSearchService.Platform? = .netease
     @State private var isLoadingSquare = false
     @State private var squareError: String?
     @State private var hasLoaded = false
@@ -22,8 +23,24 @@ struct DiscoverView: View {
     @State private var showHistory = false
     @State private var openedPlaylist: MusicSearchService.PlaylistSummary?
 
-    /// 音源：只放实测真正可用的两家
-    private let sources = ["网易云音乐", "酷我音乐"]
+    /// 音源菜单：能用的给点，不能用的灰掉并写清原因，不假装
+    struct SourceOption: Identifiable {
+        let name: String
+        let platform: MusicSearchService.Platform?
+        let hint: String
+        var id: String { name }
+        var isUsable: Bool { platform != nil }
+    }
+
+    private let sourceOptions: [SourceOption] = [
+        .init(name: "网易云音乐", platform: .netease, hint: "曲库全、带封面"),
+        .init(name: "QQ音乐", platform: .qq, hint: "能搜全，播放自动换酷我"),
+        .init(name: "酷狗音乐", platform: nil, hint: "公开搜索接口已失效"),
+        .init(name: "酷我音乐", platform: .kuwo, hint: "取地址最稳"),
+        .init(name: "咪咕音乐", platform: nil, hint: "公开搜索接口已失效"),
+        .init(name: "千千音乐", platform: nil, hint: "接口要签名，暂接不了"),
+        .init(name: "Apple Music", platform: nil, hint: "需要 MusicKit 授权")
+    ]
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -105,19 +122,19 @@ struct DiscoverView: View {
 
             // 音源切换
             Menu {
-                ForEach(sources, id: \.self) { name in
-                    Button {
-                        guard sourceName != name else { return }
-                        sourceName = name
-                        category = "全部"
-                        square = []
-                        loadSquare()
-                    } label: {
-                        if sourceName == name {
-                            Label(name, systemImage: "checkmark")
-                        } else {
-                            Text(name)
+                ForEach(sourceOptions) { option in
+                    if option.isUsable {
+                        Button {
+                            pick(option)
+                        } label: {
+                            if option.name == sourceName {
+                                Label("\(option.name) · \(option.hint)", systemImage: "checkmark")
+                            } else {
+                                Text("\(option.name) · \(option.hint)")
+                            }
                         }
+                    } else {
+                        Text("\(option.name) · \(option.hint)")
                     }
                 }
             } label: {
@@ -192,8 +209,8 @@ struct DiscoverView: View {
 
     @ViewBuilder
     private var squareList: some View {
-        if sourceName != "网易云音乐" {
-            tipCard("酷我只有搜索播放接口，歌单广场请切到「网易云音乐」；\n想听酷我的歌，去搜索页选酷我。")
+        if let platform = sourcePlatform, !platform.hasPlaylistSquare {
+            tipCard("「\(sourceName)」没有公开的歌单接口，歌单广场只在网易云可用。\n想听 \(sourceName) 的歌，去搜索页切到它搜。")
         } else if isLoadingSquare && square.isEmpty {
             VStack(spacing: 10) {
                 ProgressView().tint(.white)
@@ -371,6 +388,18 @@ struct DiscoverView: View {
     }
 
     // MARK: - 数据
+
+    private func pick(_ option: SourceOption) {
+        guard let platform = option.platform, platform != sourcePlatform else { return }
+        sourcePlatform = platform
+        sourceName = option.name
+        category = "全部"
+        square = []
+        squareError = nil
+        if platform.hasPlaylistSquare {
+            loadSquare()
+        }
+    }
 
     private func loadSquare() {
         guard sourceName == "网易云音乐" else { return }
