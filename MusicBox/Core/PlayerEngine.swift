@@ -214,44 +214,88 @@ final class PlayerEngine: ObservableObject {
             self.loadLyricIfNeeded(resolved)
         }
 
-        // 1) 酷我来源：直接用 rid 换地址，实测成功率最高且不依赖脚本
+        // 走三级链路，每一级都先验证地址真能取到数据
+        resolveStep1(song, sourceKey: sourceKey, done: finish)
+    }
+
+    /// 第 1 级：酷我 rid 直接换地址
+    private func resolveStep1(_ song: Song,
+                              sourceKey: String,
+                              done: @escaping (String?, String?) -> Void) {
         if sourceKey == "kw", let rid = song.songmid, !rid.isEmpty {
-            KuwoService.shared.resolveByRID(rid, quality: preferredQuality) { [weak self] url, error in
-                if let url, !url.isEmpty {
-                    finish(url, nil)
-                } else {
-                    self?.resolveWithScript(song, sourceKey: sourceKey, firstError: error, completion: finish)
+            KuwoService.shared.resolveByRID(rid, quality: preferredQuality) { [weak self] url, _ in
+                guard let self else { return }
+                self.probe(url) { ok in
+                    if ok {
+                        done(url, nil)
+                    } else {
+                        self.resolveStep2(song, sourceKey: sourceKey, done: done)
+                    }
                 }
             }
             return
         }
+        resolveStep2(song, sourceKey: sourceKey, done: done)
+    }
 
-        // 2) 其它平台的歌：先用酷我按「歌名 + 歌手」取流，能播再播
+    /// 第 2 级：按「歌名 + 歌手」在酷我匹配
+    private func resolveStep2(_ song: Song,
+                              sourceKey: String,
+                              done: @escaping (String?, String?) -> Void) {
         KuwoService.shared.resolveBySong(title: song.title,
                                          artist: song.artist,
-                                         quality: preferredQuality) { [weak self] url, error in
-            if let url, !url.isEmpty {
-                finish(url, nil)
-            } else {
-                self?.resolveWithScript(song, sourceKey: sourceKey, firstError: error, completion: finish)
+                                         quality: preferredQuality) { [weak self] url, _ in
+            guard let self else { return }
+            self.probe(url) { ok in
+                if ok {
+                    done(url, nil)
+                } else {
+                    self.resolveStep3(song, sourceKey: sourceKey, done: done)
+                }
             }
         }
     }
 
-    /// 兜底：交给洛雪音源脚本换源
-    private func resolveWithScript(_ song: Song,
-                                   sourceKey: String,
-                                   firstError: String?,
-                                   completion: @escaping (String?, String?) -> Void) {
+    /// 第 3 级：洛雪音源脚本
+    private func resolveStep3(_ song: Song,
+                              sourceKey: String,
+                              done: @escaping (String?, String?) -> Void) {
         SourceEngine.shared.resolveMusicURL(source: sourceKey,
                                             musicInfo: song.musicInfo(),
-                                            quality: preferredQuality) { url, error in
-            if let url, !url.isEmpty {
-                completion(url, nil)
-            } else {
-                completion(nil, error ?? firstError ?? "所有音源都没拿到地址")
+                                            quality: preferredQuality) { [weak self] url, error in
+            guard let self else { return }
+            self.probe(url) { ok in
+                if ok {
+                    done(url, nil)
+                } else if let error, !error.isEmpty {
+                    done(nil, error)
+                } else {
+                    done(nil, "音源给的地址已失效（CDN 拒绝）")
+                }
             }
         }
+    }
+
+    /// 播放前先探一下地址是否真能取到数据
+    /// 现实里脚本经常返回已经 410 的签名链接，不验证就会「转圈然后无声」
+    private func probe(_ url: String?, completion: @escaping (Bool) -> Void) {
+        guard let url, !url.isEmpty, let link = URL(string: url) else {
+            completion(false)
+            return
+        }
+
+        var request = URLRequest(url: link)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 6
+        request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+                         forHTTPHeaderField: "User-Agent")
+
+        URLSession.shared.dataTask(with: request) { _, response, error in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let ok = error == nil && (code == 200 || code == 206)
+            DispatchQueue.main.async { completion(ok) }
+        }.resume()
     }
 
     private func startPlayback(_ song: Song) {

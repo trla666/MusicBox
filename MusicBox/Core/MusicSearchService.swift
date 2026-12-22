@@ -159,27 +159,47 @@ final class MusicSearchService {
         }
     }
 
-    /// 用 /api/song/detail 批量补封面，失败就原样返回
+    /// 用 /api/song/detail 批量补封面（每批 50 个，歌单动辄上百首），失败就原样返回
     private func fillCovers(_ songs: [Song], completion: @escaping ([Song]) -> Void) {
-        let ids = songs.compactMap { $0.songmid }.filter { !$0.isEmpty }
+        let missing = songs.filter { ($0.coverURL ?? "").isEmpty }
+        var ids = missing.compactMap { $0.songmid }.filter { !$0.isEmpty }
         guard !ids.isEmpty else {
             completion(songs)
             return
         }
-        let bracket = "[" + ids.joined(separator: ",") + "]"
-        let encoded = bracket.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        requestJSON(channel: .netease, path: "/api/song/detail?ids=\(encoded)", timeout: 8) { root, _ in
-            guard let root, let list = root["songs"] as? [[String: Any]] else {
+        if ids.count > 150 {
+            ids = Array(ids.prefix(150))
+        }
+
+        let batches = stride(from: 0, to: ids.count, by: 50).map {
+            Array(ids[$0..<min($0 + 50, ids.count)])
+        }
+
+        var covers: [String: String] = [:]
+        let group = DispatchGroup()
+
+        for batch in batches {
+            group.enter()
+            let bracket = "[" + batch.joined(separator: ",") + "]"
+            let encoded = bracket.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+            requestJSON(channel: .netease, path: "/api/song/detail?ids=\(encoded)", timeout: 10) { root, _ in
+                if let root, let list = root["songs"] as? [[String: Any]] {
+                    for item in list {
+                        guard let sid = Self.intValue(item["id"]) else { continue }
+                        if let al = item["al"] as? [String: Any],
+                           let pic = al["picUrl"] as? String, !pic.isEmpty {
+                            covers[String(sid)] = pic
+                        }
+                    }
+                }
+                group.leave()
+            }
+        }
+
+        group.notify(queue: .main) {
+            guard !covers.isEmpty else {
                 completion(songs)
                 return
-            }
-            var covers: [String: String] = [:]
-            for item in list {
-                guard let sid = Self.intValue(item["id"]) else { continue }
-                if let al = item["al"] as? [String: Any],
-                   let pic = al["picUrl"] as? String, !pic.isEmpty {
-                    covers[String(sid)] = pic
-                }
             }
             let filled = songs.map { song -> Song in
                 guard (song.coverURL ?? "").isEmpty,
@@ -257,7 +277,14 @@ final class MusicSearchService {
                 completion(nil, "这个歌单没有取到歌曲")
                 return
             }
-            completion(PlaylistFetch(name: name, songs: songs), nil)
+            // v6 的 tracks 常常不带 picUrl，用 song/detail 分批补齐
+            if songs.contains(where: { ($0.coverURL ?? "").isEmpty }) {
+                self.fillCovers(songs) { filled in
+                    completion(PlaylistFetch(name: name, songs: filled), nil)
+                }
+            } else {
+                completion(PlaylistFetch(name: name, songs: songs), nil)
+            }
         }
     }
 
