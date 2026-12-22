@@ -13,6 +13,10 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.65.0", date: "2026-12-23", items: [
+            "发现页顶部重排：标题独占一行，音源切换沉到筛选行跟分类并排，不再跟标题抢地方",
+            "区块标题加品牌色竖条，歌单页的小组标题也统一成了同一套"
+        ]),
         Entry(version: "0.64.0", date: "2026-12-23", items: [
             "搜索框支持联想了：输入后 0.22 秒弹出候选词，点一下直接搜",
             "联想来自网易云 /api/search/suggest/web，跟搜索结果同一个源"

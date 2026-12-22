@@ -159,99 +159,112 @@ struct DiscoverView: View {
     }
 
     private var titleBar: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
                 Text("歌单广场")
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: 33, weight: .bold))
                     .foregroundStyle(.white)
-                Text("\(category) · 每天换一批")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.white.opacity(0.34))
-            }
 
-            Spacer()
+                Spacer()
 
-            // 最近播放
-            Button {
-                showHistory = true
-            } label: {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.8))
-                    .frame(width: 38, height: 38)
-                    .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
-            }
-            .buttonStyle(.plain)
-
-            // 音源切换
-            Menu {
-                ForEach(sourceOptions) { option in
-                    if option.isUsable {
-                        Button {
-                            pick(option)
-                        } label: {
-                            if option.name == sourceName {
-                                Label("\(option.name) · \(option.hint)", systemImage: "checkmark")
-                            } else {
-                                Text("\(option.name) · \(option.hint)")
-                            }
-                        }
-                    } else {
-                        Text("\(option.name) · \(option.hint)")
-                    }
+                // 最近播放
+                Button {
+                    showHistory = true
+                } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.82))
+                        .frame(width: 36, height: 36)
+                        .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(sourceName)
-                        .font(.system(size: 13, weight: .medium))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .bold))
+                .buttonStyle(.plain)
+
+                // 导入本地歌曲
+                Button {
+                    showImporter = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 13)
-                .padding(.vertical, 9)
-                .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
+                .buttonStyle(.plain)
             }
 
-            // 导入本地歌曲
-            Button {
-                showImporter = true
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
-            }
-            .buttonStyle(.plain)
+            Text("\(category) · 每天换一批 · 共 \(square.count) 个")
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color.white.opacity(0.34))
         }
         .padding(.horizontal, 18)
+    }
+
+    /// 音源菜单（从顶部沉到筛选行，跟分类并排，顶部腾出空间）
+    private var sourceMenu: some View {
+        Menu {
+            ForEach(sourceOptions) { option in
+                if option.isUsable {
+                    Button {
+                        pick(option)
+                    } label: {
+                        if option.name == sourceName {
+                            Label("\(option.name) · \(option.hint)", systemImage: "checkmark")
+                        } else {
+                            Text("\(option.name) · \(option.hint)")
+                        }
+                    }
+                } else {
+                    Text("\(option.name) · \(option.hint)")
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Trla.accent)
+                    .frame(width: 5, height: 5)
+                Text(sourceName)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(Trla.ink3)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(Color.white.opacity(0.07), in: Capsule())
+            .fixedSize()
+        }
     }
 
     // MARK: - 筛选行
 
     private var filterBar: some View {
-        HStack {
+        HStack(spacing: 8) {
             Button {
                 showTags = true
             } label: {
                 HStack(spacing: 5) {
                     Text(category)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Trla.ink3)
                 }
-                .foregroundStyle(Color.white.opacity(0.85))
-                .padding(.horizontal, 13)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 11)
                 .padding(.vertical, 7)
                 .background(Color.white.opacity(0.07), in: Capsule())
+                .fixedSize()
             }
             .buttonStyle(.plain)
 
-            Spacer()
+            sourceMenu
+
+            Spacer(minLength: 4)
 
             HStack(spacing: 16) {
                 ForEach(SortOption.all) { option in
@@ -687,10 +700,17 @@ struct DiscoverView: View {
     // MARK: - 小组件
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 20, weight: .bold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
+        HStack(spacing: 9) {
+            RoundedRectangle(cornerRadius: 1.6, style: .continuous)
+                .fill(LinearGradient(colors: [Trla.accent, Trla.accent2],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(width: 3, height: 15)
+
+            Text(text)
+                .font(.system(size: 19, weight: .bold))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 18)
     }
 
     // MARK: - 数据

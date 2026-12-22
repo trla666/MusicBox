@@ -254,10 +254,15 @@ struct LikedView: View {
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Color.white.opacity(0.38))
-            .padding(.horizontal, 22)
+        HStack(spacing: 7) {
+            Capsule()
+                .fill(Trla.accent.opacity(0.85))
+                .frame(width: 2.5, height: 11)
+            Text(text)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.62))
+        }
+        .padding(.horizontal, 22)
     }
 
     /// 收藏里还没落地的，一次性排进下载队列
@@ -1223,10 +1228,15 @@ struct SearchPageView: View {
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Color.white.opacity(0.38))
-            .padding(.horizontal, 22)
+        HStack(spacing: 7) {
+            Capsule()
+                .fill(Trla.accent.opacity(0.85))
+                .frame(width: 2.5, height: 11)
+            Text(text)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.62))
+        }
+        .padding(.horizontal, 22)
     }
 
     private func songList(_ songs: [Song]) -> some View {
