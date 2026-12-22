@@ -59,6 +59,7 @@ final class PlayerEngine: ObservableObject {
         sleepTimer = nil
         guard minutes > 0 else {
             sleepRemaining = 0
+            player.volume = 1          // 取消定时要把渐弱过的音量还回去
             return
         }
         sleepRemaining = minutes * 60
@@ -69,11 +70,16 @@ final class PlayerEngine: ObservableObject {
             }
             if self.sleepRemaining > 1 {
                 self.sleepRemaining -= 1
+                // 最后 30 秒慢慢收到几乎听不见再暂停，别在耳朵边啪一下断掉
+                if self.sleepRemaining <= 30 {
+                    self.player.volume = max(0.02, Float(self.sleepRemaining) / 30.0)
+                }
             } else {
                 timer.invalidate()
                 self.sleepTimer = nil
                 self.sleepRemaining = 0
                 self.pause()
+                self.player.volume = 1
             }
         }
     }
@@ -107,6 +113,8 @@ final class PlayerEngine: ObservableObject {
 
     private var saveWork: DispatchWorkItem?
     private var progressTick = 0
+    /// 被打断前是不是正在播，中断结束后靠它决定要不要自己接着播
+    private var resumeAfterInterruption = false
     private var pendingSeek: Double = 0
     private var pendingSongID: String?
 
@@ -116,6 +124,7 @@ final class PlayerEngine: ObservableObject {
 
     private init() {
         configureAudioSession()
+        setupAudioNotifications()
         setupRemoteCommands()
         setupObservers()
         restoreState()
@@ -127,6 +136,63 @@ final class PlayerEngine: ObservableObject {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [])
         try? session.setActive(true)
+    }
+
+    /// 来电、闹钟、其他 App 抢音频，以及拔耳机——这些不处理的话，
+    /// 用户接完电话回来就得手动点一下播放，耳机一拔还会突然外放。
+    private func setupAudioNotifications() {
+        let nc = NotificationCenter.default
+
+        nc.addObserver(forName: AVAudioSession.interruptionNotification,
+                       object: nil, queue: .main) { [weak self] note in
+            guard let self,
+                  let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+
+            switch type {
+            case .began:
+                // 被打断的瞬间先记下来当时在不在播，中断结束后才好决定要不要自己恢复
+                self.resumeAfterInterruption = self.isPlaying
+                if self.isPlaying { self.pause() }
+                Diagnostics.log("中断", "音频被打断 wasPlaying=\(self.resumeAfterInterruption)")
+
+            case .ended:
+                let optRaw = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+                let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optRaw).contains(.shouldResume)
+                // 被中断后 session 常常是 inactive，不重新激活就直接没声
+                try? AVAudioSession.sharedInstance().setActive(true)
+                if shouldResume && self.resumeAfterInterruption {
+                    self.resume()
+                    Diagnostics.ok("中断", "中断结束，已接着播")
+                } else {
+                    Diagnostics.log("中断", "中断结束，保持暂停 shouldResume=\(shouldResume)")
+                }
+                self.resumeAfterInterruption = false
+
+            @unknown default:
+                break
+            }
+        }
+
+        nc.addObserver(forName: AVAudioSession.routeChangeNotification,
+                       object: nil, queue: .main) { [weak self] note in
+            guard let self,
+                  let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+
+            switch reason {
+            case .oldDeviceUnavailable:
+                // 拔耳机：Apple 建议暂停，避免突然从喇叭外放
+                if self.isPlaying {
+                    self.pause()
+                    Diagnostics.log("中断", "耳机已拔出，暂停")
+                }
+            case .newDeviceAvailable:
+                Diagnostics.log("中断", "接入了新的音频设备")
+            default:
+                break
+            }
+        }
     }
 
     private func setupObservers() {
