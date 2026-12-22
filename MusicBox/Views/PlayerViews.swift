@@ -6,6 +6,8 @@ import UIKit
 struct MiniPlayerView: View {
     @EnvironmentObject private var player: PlayerEngine
     @State private var showFullPlayer = false
+    /// 迷你条第二行跟着歌词走（Aduoer / 歌一刀 都有这个开关）
+    @AppStorage("trla.miniLyric") private var showMiniLyric = true
 
     var body: some View {
         if let song = player.currentSong {
@@ -36,10 +38,11 @@ struct MiniPlayerView: View {
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(Trla.ink)
                                 .lineLimit(1)
-                            Text(player.isResolving ? "正在取播放地址…" : song.artist)
+                            Text(miniSubtitle(song))
                                 .font(.system(size: 11))
                                 .foregroundStyle(player.isResolving ? Trla.accent : Trla.ink3)
                                 .lineLimit(1)
+                                .animation(.easeOut(duration: 0.18), value: miniSubtitle(song))
                         }
 
                         Spacer(minLength: 2)
@@ -79,6 +82,23 @@ struct MiniPlayerView: View {
                 NowPlayingView()
             }
         }
+    }
+
+    /// 迷你条第二行：解析中就提示，开了歌词就显示当前那句，否则歌手
+    private func miniSubtitle(_ song: Song) -> String {
+        if player.isResolving { return "正在取播放地址…" }
+        if showMiniLyric, let line = currentLyricLine() { return line }
+        return song.artist
+    }
+
+    private func currentLyricLine() -> String? {
+        guard let song = player.currentSong,
+              let text = song.lyric, !text.isEmpty else { return nil }
+        let lines = LRCParser.parse(text)
+        guard !lines.isEmpty else { return nil }
+        guard let index = LRCParser.index(at: player.currentTime - player.lyricOffset, in: lines) else { return nil }
+        let trimmed = lines[index].text.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }
 

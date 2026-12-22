@@ -1091,6 +1091,7 @@ struct SettingsPageView: View {
     @State private var showChangelog = false
     @State private var showStats = false
     @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
+    @AppStorage("trla.miniLyric") private var showMiniLyric = true
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -1156,6 +1157,13 @@ struct SettingsPageView: View {
                     } label: {
                         row(icon: "waveform", title: "音质偏好", detail: qualityName(player.preferredQuality))
                     }
+
+                    Toggle(isOn: $showMiniLyric) {
+                        row(icon: "text.bubble",
+                            title: "迷你条显示歌词",
+                            detail: showMiniLyric ? "跟着歌词走" : "只显示歌手")
+                    }
+                    .tint(Trla.accent)
 
                     Toggle(isOn: $player.autoRadio) {
                         row(icon: "infinity",
