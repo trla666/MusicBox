@@ -214,16 +214,7 @@ struct LikedView: View {
             selectedPlaylist = playlist
         } label: {
             HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.05)],
-                                         startPoint: .topLeading,
-                                         endPoint: .bottomTrailing))
-                    .frame(width: 46, height: 46)
-                    .overlay(
-                        Image(systemName: "music.note.list")
-                            .font(.system(size: 17))
-                            .foregroundStyle(Color.white.opacity(0.55))
-                    )
+                PlaylistMosaicCover(songs: library.songs(in: playlist), size: 46, corner: 12)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(playlist.name)
