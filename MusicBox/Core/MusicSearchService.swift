@@ -56,6 +56,7 @@ final class MusicSearchService {
     enum Platform: String, CaseIterable, Identifiable {
         case netease
         case qq
+        case kg
         case kuwo
 
         var id: String { rawValue }
@@ -64,6 +65,7 @@ final class MusicSearchService {
             switch self {
             case .netease: return "网易云"
             case .qq: return "QQ音乐"
+            case .kg: return "酷狗"
             case .kuwo: return "酷我"
             }
         }
@@ -74,6 +76,7 @@ final class MusicSearchService {
             switch self {
             case .netease: return "曲库全、带封面"
             case .qq: return "搜得全，播放换酷我"
+            case .kg: return "能搜，播放换网易云"
             case .kuwo: return "取地址最稳、能直接播"
             }
         }
@@ -107,6 +110,11 @@ final class MusicSearchService {
 
         if platform == .qq {
             QQMusicService.shared.search(keyword: trimmed, limit: limit, completion: completion)
+            return
+        }
+
+        if platform == .kg {
+            KugouService.shared.search(keyword: trimmed, limit: limit, completion: completion)
             return
         }
 

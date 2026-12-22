@@ -131,12 +131,31 @@ struct NowPlayingView: View {
                 bottomBar
 
                 if let error = player.errorMessage {
-                    Text(error)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Trla.accent.opacity(0.9))
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 30)
-                        .padding(.top, 8)
+                    VStack(spacing: 10) {
+                        Text(error)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Trla.accent.opacity(0.9))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 30)
+
+                        Button {
+                            player.retryCurrent()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text("换个源重试")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Trla.accent.opacity(0.16)))
+                            .overlay(Capsule().strokeBorder(Trla.accent.opacity(0.35), lineWidth: 0.6))
+                            .foregroundStyle(Trla.accent)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.top, 8)
                 }
             }
             .padding(.bottom, 12)

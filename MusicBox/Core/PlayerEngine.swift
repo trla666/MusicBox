@@ -240,6 +240,15 @@ final class PlayerEngine: ObservableObject {
         scheduleSave()
     }
 
+    /// 自动换源重试：把过期/失效的直链清掉，重新走一遍三级链路
+    func retryCurrent() {
+        guard let song = currentSong else { return }
+        var fresh = song
+        if fresh.localFile == nil { fresh.remoteURL = nil }
+        Diagnostics.log("播放", "手动换源重试《\(song.title)》")
+        play(fresh)
+    }
+
     // MARK: - 播放状态恢复
 
     /// 队列/当前曲变化后排一次延迟保存，避免连续切歌时反复写盘

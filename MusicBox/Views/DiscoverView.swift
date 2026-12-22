@@ -36,9 +36,9 @@ struct DiscoverView: View {
     private let sourceOptions: [SourceOption] = [
         .init(name: "网易云音乐", platform: .netease, hint: "曲库全、带封面"),
         .init(name: "QQ音乐", platform: .qq, hint: "能搜全，播放自动换酷我"),
-        .init(name: "酷狗音乐", platform: nil, hint: "公开搜索接口已失效"),
+        .init(name: "酷狗音乐", platform: .kg, hint: "能搜，播放自动换网易云"),
         .init(name: "酷我音乐", platform: .kuwo, hint: "取地址最稳"),
-        .init(name: "咪咕音乐", platform: nil, hint: "公开搜索接口已失效"),
+        .init(name: "咪咕音乐", platform: nil, hint: "接口要 App 签名"),
         .init(name: "千千音乐", platform: nil, hint: "接口要签名，暂接不了"),
         .init(name: "Apple Music", platform: nil, hint: "需要 MusicKit 授权")
     ]
