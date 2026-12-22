@@ -214,7 +214,7 @@ final class SourceEngine: ObservableObject {
     }
 
     private func orderedSandboxes(for source: String) -> [JSSandbox] {
-        let ids = capabilities(for: sourceKey: source).map { $0.scriptID }
+        let ids = capabilities(for: source).map { $0.scriptID }
         var seen = Set<String>()
         var result: [JSSandbox] = []
         for id in ids where !seen.contains(id) {
