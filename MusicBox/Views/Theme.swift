@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import CoreImage
 
 // MARK: - 设计令牌
 
@@ -271,6 +272,7 @@ struct CoverView: View {
 enum VisualizerTheme: String, CaseIterable, Identifiable {
     case cosmicOcean = "宇宙之海"
     case galaxyBloom = "银河绽放"
+    case coverMatch = "跟着封面"
 
     var id: String { rawValue }
 
@@ -286,6 +288,12 @@ enum VisualizerTheme: String, CaseIterable, Identifiable {
                     Color(red: 0.96, green: 0.28, blue: 0.46),
                     Color(red: 0.66, green: 0.38, blue: 1.00),
                     Color(red: 1.00, green: 0.86, blue: 0.44)]
+        case .coverMatch:
+            // 真实配色由 PaletteExtractor 从封面算出后覆盖，这里只是没取到封面时的兜底
+            return [Color(red: 1.00, green: 0.42, blue: 0.52),
+                    Color(red: 0.52, green: 0.62, blue: 1.00),
+                    Color(red: 0.62, green: 0.30, blue: 0.86),
+                    Color(red: 0.92, green: 0.55, blue: 0.70)]
         }
     }
 }
@@ -293,6 +301,8 @@ enum VisualizerTheme: String, CaseIterable, Identifiable {
 /// 纯 Canvas 实现：漂移的色斑 + 上升粒子，跟随播放状态脉动。
 struct OceanVisualizer: View {
     var theme: VisualizerTheme = .cosmicOcean
+    /// 外部算好的色板（跟着封面时用），为 nil 就用主题自带的
+    var paletteOverride: [Color]? = nil
     var isAnimating: Bool = true
     /// 0...1，用来让画面跟着歌走（用播放进度驱动，避免假）
     var energy: Double = 0.5
@@ -310,7 +320,7 @@ struct OceanVisualizer: View {
     }
 
     private func draw(in ctx: inout GraphicsContext, size: CGSize, time: Double) {
-        let palette = theme.palette
+        let palette = paletteOverride ?? theme.palette
         let radius = max(size.width, size.height)
 
         // 漂移色斑
@@ -448,5 +458,66 @@ struct SectionTitle: View {
             if let trailing { trailing }
         }
         .padding(.horizontal, 20)
+    }
+}
+
+// MARK: - 封面主色
+
+/// 取封面平均色，再把饱和度/亮度提上来、错开色相凑成一组色斑。
+/// 平均色直接拿来用通常发灰，所以这里必须"提纯"，否则暗封面上完全看不出效果。
+final class PaletteExtractor {
+    static let shared = PaletteExtractor()
+
+    private let context = CIContext(options: [.workingColorSpace: NSNull()])
+    private let cache = NSCache<NSString, PaletteBox>()
+
+    private final class PaletteBox {
+        let colors: [Color]
+        init(_ colors: [Color]) { self.colors = colors }
+    }
+
+    func palette(key: String, image: UIImage?) -> [Color]? {
+        if let hit = cache.object(forKey: key as NSString) { return hit.colors }
+        guard let image, let average = averageColor(of: image) else { return nil }
+        let colors = spread(from: average)
+        cache.setObject(PaletteBox(colors), forKey: key as NSString)
+        return colors
+    }
+
+    private func averageColor(of image: UIImage) -> UIColor? {
+        guard let cg = image.cgImage else { return nil }
+        let input = CIImage(cgImage: cg)
+        guard let filter = CIFilter(name: "CIAreaAverage") else { return nil }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        filter.setValue(CIVector(cgRect: input.extent), forKey: kCIInputExtentKey)
+        guard let output = filter.outputImage else { return nil }
+
+        var rgba = [UInt8](repeating: 0, count: 4)
+        context.render(output,
+                       toBitmap: &rgba,
+                       rowBytes: 4,
+                       bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                       format: .RGBA8,
+                       colorSpace: nil)
+        return UIColor(red: CGFloat(rgba[0]) / 255,
+                       green: CGFloat(rgba[1]) / 255,
+                       blue: CGFloat(rgba[2]) / 255,
+                       alpha: 1)
+    }
+
+    private func spread(from color: UIColor) -> [Color] {
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+
+        let sat = min(max(s * 1.35, 0.42), 0.92)
+        let bri = min(max(b * 1.10, 0.50), 0.95)
+
+        return [0.0, 0.10, -0.10, 0.20].enumerated().map { index, delta in
+            let hue = ((h + CGFloat(delta)) + 1).truncatingRemainder(dividingBy: 1)
+            let dim = index == 0 ? 1.0 : 0.86
+            return Color(hue: Double(hue),
+                         saturation: Double(sat),
+                         brightness: Double(min(bri * dim, 0.98)))
+        }
     }
 }

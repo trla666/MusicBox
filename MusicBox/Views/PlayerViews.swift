@@ -99,6 +99,8 @@ struct NowPlayingView: View {
     @State private var holdWork: DispatchWorkItem?
     /// 下滑收起时跟手的位移
     @State private var dragOffset: CGFloat = 0
+    /// 「跟着封面」模式下从封面算出来的色板
+    @State private var coverPalette: [Color]?
 
     enum Mode { case cover, lyrics }
 
@@ -207,6 +209,47 @@ struct NowPlayingView: View {
                     .environmentObject(library)
             }
         }
+        .onAppear { refreshCoverPalette() }
+        .onChange(of: player.currentSong?.id) { _, _ in refreshCoverPalette() }
+        .onChange(of: themeRaw) { _, _ in refreshCoverPalette() }
+    }
+
+
+    // MARK: 封面主色
+
+    /// 只在「跟着封面」模式才去算，别的模式不浪费 CPU
+    private func refreshCoverPalette() {
+        guard theme == .coverMatch else {
+            if coverPalette != nil { coverPalette = nil }
+            return
+        }
+        guard let song else {
+            coverPalette = nil
+            return
+        }
+
+        if let file = song.coverFile,
+           let image = CoverCache.shared.image(forFile: file) {
+            coverPalette = PaletteExtractor.shared.palette(key: file, image: image)
+            return
+        }
+
+        if let address = song.coverURL, !address.isEmpty {
+            if let cached = CoverCache.shared.cached(address) {
+                coverPalette = PaletteExtractor.shared.palette(key: address, image: cached)
+            } else {
+                // 远程封面还没下过，等它下完再算一次
+                CoverCache.shared.load(address) { image in
+                    guard let image else { return }
+                    let colors = PaletteExtractor.shared.palette(key: address, image: image)
+                    DispatchQueue.main.async { coverPalette = colors }
+                }
+                coverPalette = nil
+            }
+            return
+        }
+
+        coverPalette = nil
     }
 
     // MARK: 背景
@@ -216,6 +259,7 @@ struct NowPlayingView: View {
             Color.black.ignoresSafeArea()
 
             OceanVisualizer(theme: theme,
+                            paletteOverride: coverPalette,
                             isAnimating: player.isPlaying,
                             energy: energy)
                 .ignoresSafeArea()
