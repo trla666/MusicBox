@@ -6,14 +6,39 @@ struct LikedView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
 
+    @State private var showImport = false
+    @State private var importText = ""
+    @State private var isImporting = false
+    @State private var importMessage: String?
+    @State private var selectedPlaylist: Playlist?
+
+    private var userPlaylists: [Playlist] {
+        library.playlists.filter { $0.id != "liked" }
+    }
+
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("收藏")
-                    .font(.system(size: 32, weight: .bold))
-                    .foregroundStyle(.white)
+            VStack(alignment: .leading, spacing: 16) {
+                header
+
+                if let importMessage {
+                    Text(importMessage)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.orange.opacity(0.85))
+                        .padding(.horizontal, 20)
+                }
+
+                if !userPlaylists.isEmpty {
+                    sectionTitle("歌单")
+                    VStack(spacing: 8) {
+                        ForEach(userPlaylists) { playlist in
+                            playlistRow(playlist)
+                        }
+                    }
                     .padding(.horizontal, 18)
-                    .padding(.top, 10)
+                }
+
+                sectionTitle("我喜欢")
 
                 if library.likedSongs.isEmpty {
                     emptyState
@@ -36,6 +61,95 @@ struct LikedView: View {
                 Color.clear.frame(height: 8)
             }
         }
+        .sheet(item: $selectedPlaylist) { playlist in
+            PlaylistDetailView(playlistID: playlist.id)
+                .environmentObject(library)
+                .environmentObject(player)
+        }
+        .alert("导入网易云歌单", isPresented: $showImport) {
+            TextField("歌单链接或 id", text: $importText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("取消", role: .cancel) { importText = "" }
+            Button("导入") { importPlaylist() }
+        } message: {
+            Text("粘贴 https://music.163.com/playlist?id=xxx 这样的链接")
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("收藏")
+                .font(.system(size: 32, weight: .bold))
+                .foregroundStyle(.white)
+
+            Spacer()
+
+            if isImporting {
+                HStack(spacing: 6) {
+                    ProgressView().scaleEffect(0.6).tint(.white)
+                    Text("导入中…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                }
+            } else {
+                Button {
+                    showImport = true
+                } label: {
+                    Label("导入歌单", systemImage: "square.and.arrow.down")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.5))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+    }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Color.white.opacity(0.38))
+            .padding(.horizontal, 22)
+    }
+
+    private func playlistRow(_ playlist: Playlist) -> some View {
+        Button {
+            selectedPlaylist = playlist
+        } label: {
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.05)],
+                                         startPoint: .topLeading,
+                                         endPoint: .bottomTrailing))
+                    .frame(width: 46, height: 46)
+                    .overlay(
+                        Image(systemName: "music.note.list")
+                            .font(.system(size: 17))
+                            .foregroundStyle(Color.white.opacity(0.55))
+                    )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(playlist.name)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("\(playlist.songIDs.count) 首")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.35))
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.2))
+            }
+            .padding(12)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private var emptyState: some View {
@@ -51,7 +165,106 @@ struct LikedView: View {
                 .foregroundStyle(Color.white.opacity(0.35))
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 100)
+        .padding(.top, 60)
+    }
+
+    private func importPlaylist() {
+        let text = importText
+        importText = ""
+        guard let id = Self.extractPlaylistID(from: text) else {
+            importMessage = "链接里没找到歌单 id"
+            return
+        }
+
+        isImporting = true
+        importMessage = nil
+
+        MusicSearchService.shared.fetchPlaylist(id: id) { result, message in
+            isImporting = false
+            guard let result else {
+                importMessage = message ?? "导入失败"
+                return
+            }
+            library.addPlaylist(name: result.name, songs: result.songs)
+            importMessage = "已导入「\(result.name)」，共 \(result.songs.count) 首"
+        }
+    }
+
+    static func extractPlaylistID(from text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let pattern = "id=(\\d+)"
+        if let regex = try? NSRegularExpression(pattern: pattern) {
+            let range = NSRange(location: 0, length: (trimmed as NSString).length)
+            if let match = regex.firstMatch(in: trimmed, range: range), match.numberOfRanges > 1 {
+                return (trimmed as NSString).substring(with: match.range(at: 1))
+            }
+        }
+
+        if trimmed.allSatisfy({ $0.isNumber }) { return trimmed }
+        return nil
+    }
+}
+
+// MARK: - 歌单详情
+
+struct PlaylistDetailView: View {
+    let playlistID: String
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerEngine
+    @Environment(\.dismiss) private var dismiss
+
+    private var playlist: Playlist? {
+        library.playlists.first(where: { $0.id == playlistID })
+    }
+
+    private var songs: [Song] {
+        guard let playlist else { return [] }
+        return library.songs(in: playlist)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 4) {
+                    ForEach(songs) { song in
+                        Button {
+                            player.play(song, queue: songs)
+                        } label: {
+                            SongRowView(song: song,
+                                        isCurrent: player.currentSong?.id == song.id,
+                                        isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
+            }
+            .background(
+                LinearGradient(colors: [Color(red: 0.05, green: 0.05, blue: 0.08),
+                                        Color(red: 0.10, green: 0.09, blue: 0.14)],
+                               startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+            )
+            .navigationTitle(playlist?.name ?? "歌单")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("完成") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        player.play(songs[0], queue: songs)
+                    } label: {
+                        Image(systemName: "play.fill")
+                    }
+                    .disabled(songs.isEmpty)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 }
 

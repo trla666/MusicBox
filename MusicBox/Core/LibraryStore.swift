@@ -209,6 +209,34 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
+    /// 导入歌单：歌曲一并入库，返回新歌单
+    @discardableResult
+    func addPlaylist(name: String, songs newSongs: [Song]) -> Playlist {
+        var ids: [String] = []
+        for song in newSongs {
+            if !songs.contains(where: { $0.id == song.id }) {
+                songs.append(song)
+            }
+            if !ids.contains(song.id) {
+                ids.append(song.id)
+            }
+        }
+        let playlist = Playlist(name: name, songIDs: ids)
+        playlists.append(playlist)
+        save()
+        return playlist
+    }
+
+    /// 歌单里实际可用的歌
+    func songs(in playlist: Playlist) -> [Song] {
+        playlist.songIDs.compactMap { id in songs.first(where: { $0.id == id }) }
+    }
+
+    func deletePlaylist(_ playlist: Playlist) {
+        playlists.removeAll { $0.id == playlist.id && $0.id != "liked" }
+        save()
+    }
+
     /// 把一首在线歌确保在歌库里（收藏/下载前调用）
     func ensureSong(_ song: Song) {
         guard !songs.contains(where: { $0.id == song.id }) else { return }
