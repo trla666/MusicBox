@@ -38,6 +38,30 @@ struct LikedView: View {
                     .padding(.horizontal, 18)
                 }
 
+                if !library.historySongs.isEmpty {
+                    sectionTitle("最近播放")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 12) {
+                            ForEach(Array(library.historySongs.prefix(12))) { song in
+                                Button {
+                                    player.play(song, queue: library.historySongs)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        CoverView(song: song, size: 96, corner: 14)
+                                        Text(song.title)
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                            .frame(width: 96, alignment: .leading)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                    }
+                }
+
                 sectionTitle("我喜欢")
 
                 if library.likedSongs.isEmpty {

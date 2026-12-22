@@ -385,6 +385,9 @@ struct SongRowView: View {
     var isCurrent: Bool = false
     var isPlaying: Bool = false
 
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerEngine
+
     var body: some View {
         HStack(spacing: 12) {
             CoverView(song: song, size: 50, corner: 11)
@@ -416,6 +419,28 @@ struct SongRowView: View {
         .padding(.vertical, 7)
         .background(isCurrent ? Color.white.opacity(0.05) : Color.clear,
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contextMenu {
+            Button {
+                player.play(song)
+            } label: {
+                Label("播放", systemImage: "play.fill")
+            }
+
+            Button {
+                library.toggleLike(song.id)
+            } label: {
+                Label(library.isLiked(song.id) ? "取消收藏" : "收藏",
+                      systemImage: library.isLiked(song.id) ? "heart.slash" : "heart")
+            }
+
+            if song.localFile == nil {
+                Button {
+                    DownloadManager.shared.enqueue(song)
+                } label: {
+                    Label("下载到本地", systemImage: "arrow.down.circle")
+                }
+            }
+        }
     }
 
     private var durationText: String {
