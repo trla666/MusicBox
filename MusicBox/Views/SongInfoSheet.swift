@@ -11,6 +11,7 @@ struct SongInfoSheet: View {
     @EnvironmentObject private var player: PlayerEngine
 
     @State private var copied = false
+    @State private var showComments = false
 
     var body: some View {
         NavigationStack {
@@ -18,6 +19,7 @@ struct SongInfoSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     headerRow
                     infoCard
+                    commentButton
                     copyButton
                 }
                 .padding(.horizontal, 16)
@@ -38,6 +40,9 @@ struct SongInfoSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showComments) {
+            CommentSheet(song: song)
+        }
     }
 
     // MARK: 头部
@@ -145,6 +150,32 @@ struct SongInfoSheet: View {
         guard song.duration > 0 else { return "未知" }
         let total = Int(song.duration.rounded())
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    // MARK: 评论
+
+    @ViewBuilder
+    private var commentButton: some View {
+        let supported = CommentService.neteaseID(for: song) != nil
+        Button {
+            showComments = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(supported ? "看评论" : "看评论（仅网易云曲库）")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Trla.ink4)
+            }
+            .foregroundStyle(supported ? Trla.ink : Trla.ink4)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .liquidGlass(radius: 16)
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: 复制诊断
