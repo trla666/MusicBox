@@ -13,6 +13,90 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.49.0", date: "2026-12-22", items: [
+            "迷你播放条长按弹菜单：上一首 / 下一首 / 下载 / 复制歌名",
+            "更新记录补到当前版本，中间二十几版不再缺口"
+        ]),
+        Entry(version: "0.48.0", date: "2026-12-22", items: [
+            "错误提示全改成人话：HTTP 500 会说「对方服务器自己出错，换个平台再试」",
+            "设置页进来自动体检音源，12 小时才跑一次，那行直接显示上次结论",
+        ]),
+        Entry(version: "0.47.1", date: "2026-12-22", items: [
+            "修掉音源检测里平台名写错导致编译不过",
+        ]),
+        Entry(version: "0.47.0", date: "2026-12-22", items: [
+            "音源检测可一键复制成文字，直接发给我定位",
+            "设置页显示「上次几项不通」，不用点进去",
+        ]),
+        Entry(version: "0.46.0", date: "2026-12-22", items: [
+            "平台搜不到就自动换网易云再搜一遍，不再只给你一句报错",
+        ]),
+        Entry(version: "0.45.0", date: "2026-12-22", items: [
+            "收藏页补上歌单区，空的时候也能当场新建歌单",
+            "QQ 搜索被收紧后走精简兜底，不再整页空白",
+            "新增「音源可用性检测」，六项一次测完",
+        ]),
+        Entry(version: "0.44.1", date: "2026-12-22", items: [
+            "修 0.44.0 的三处编译错误",
+        ]),
+        Entry(version: "0.44.0", date: "2026-12-22", items: [
+            "歌曲信息面板，能看见音源、音质、真实地址",
+            "面板里一键复制诊断",
+        ]),
+        Entry(version: "0.43.0", date: "2026-12-22", items: [
+            "没歌词的时候可以「去网上找歌词」",
+        ]),
+        Entry(version: "0.42.0", date: "2026-12-22", items: [
+            "歌单详情支持多选批量：加队列、下载、移除",
+        ]),
+        Entry(version: "0.41.0", date: "2026-12-22", items: [
+            "播放页加音质和实际音源胶囊，不装作是网易云原曲",
+        ]),
+        Entry(version: "0.40.0", date: "2026-12-22", items: [
+            "歌单详情页加头部信息卡，含总时长",
+        ]),
+        Entry(version: "0.39.0", date: "2026-12-22", items: [
+            "下载失败能重试",
+        ]),
+        Entry(version: "0.38.0", date: "2026-12-22", items: [
+            "迷你条可以跟着歌词走",
+        ]),
+        Entry(version: "0.37.0", date: "2026-12-22", items: [
+            "播放页底部换成独立玻璃控制面板",
+        ]),
+        Entry(version: "0.36.0", date: "2026-12-22", items: [
+            "聆听统计：最常听的歌手和歌",
+        ]),
+        Entry(version: "0.35.0", date: "2026-12-22", items: [
+            "歌单封面改四宫格拼图",
+        ]),
+        Entry(version: "0.34.0", date: "2026-12-22", items: [
+            "没导音源时首页给一张引导卡",
+        ]),
+        Entry(version: "0.33.0", date: "2026-12-22", items: [
+            "歌词分享卡片",
+        ]),
+        Entry(version: "0.32.0", date: "2026-12-22", items: [
+            "最近播放可清空、可单条移除",
+        ]),
+        Entry(version: "0.31.0", date: "2026-12-22", items: [
+            "「加到歌单」全站打通",
+        ]),
+        Entry(version: "0.30.0", date: "2026-12-22", items: [
+            "队列放完自动按当前歌手续歌",
+        ]),
+        Entry(version: "0.29.0", date: "2026-12-22", items: [
+            "歌单能改名、移歌、批量下载",
+        ]),
+        Entry(version: "0.28.0", date: "2026-12-22", items: [
+            "播放页显示真实来源",
+        ]),
+        Entry(version: "0.27.0", date: "2026-12-22", items: [
+            "下载限并发，不再一堆一起抢带宽",
+        ]),
+        Entry(version: "0.26.0", date: "2026-12-22", items: [
+            "长列表改懒加载，滚动更顺",
+        ]),
         Entry(version: "0.25.0", date: "2026-12-22", items: [
             "「我喜欢」标题旁加了随机播放",
             "设置里新增这一页，改了什么能自己看"
@@ -69,7 +153,7 @@ struct ChangelogView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 22) {
-                    Text("从 0.14 开始往前推，每一步都记在这里。")
+                    Text("0.14 → 现在，每一步都记在这里。")
                         .font(.system(size: 12))
                         .foregroundStyle(Trla.ink3)
                         .padding(.top, 6)

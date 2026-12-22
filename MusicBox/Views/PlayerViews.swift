@@ -77,6 +77,34 @@ struct MiniPlayerView: View {
                 .padding(.bottom, 5)
             }
             .buttonStyle(.plain)
+            .contextMenu {
+                Button {
+                    player.togglePlayPause()
+                } label: {
+                    Label(player.isPlaying ? "暂停" : "继续播",
+                          systemImage: player.isPlaying ? "pause.fill" : "play.fill")
+                }
+                Button {
+                    player.previous()
+                } label: {
+                    Label("上一首", systemImage: "backward.fill")
+                }
+                Button {
+                    player.next()
+                } label: {
+                    Label("下一首", systemImage: "forward.fill")
+                }
+                Button {
+                    DownloadManager.shared.enqueue(song)
+                } label: {
+                    Label("下载这首", systemImage: "arrow.down.circle")
+                }
+                Button {
+                    UIPasteboard.general.string = "\(song.title) - \(song.artist)"
+                } label: {
+                    Label("复制歌名", systemImage: "doc.on.doc")
+                }
+            }
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .fullScreenCover(isPresented: $showFullPlayer) {
                 NowPlayingView()
