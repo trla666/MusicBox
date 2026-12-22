@@ -976,6 +976,9 @@ struct SearchPageView: View {
     /// 热搜词
     @State private var hotWords: [String] = []
     @State private var batchMessage: String?
+    /// 输入时的联想候选词
+    @State private var suggestions: [String] = []
+    @State private var suggestWork: DispatchWorkItem?
 
     private var trimmedKeyword: String {
         keyword.trimmingCharacters(in: .whitespaces)
@@ -997,6 +1000,11 @@ struct SearchPageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             searchBar
+
+            if showSuggestions {
+                suggestionList
+            }
+
             platformBar
             statusBar
 
@@ -1101,6 +1109,7 @@ struct SearchPageView: View {
                 .onSubmit { runSearch(record: true) }
                 .onChange(of: keyword) { _, value in
                     scheduleSearch(value)
+                    scheduleSuggest(value)
                 }
 
             if isSearching {
@@ -1437,6 +1446,73 @@ struct SearchPageView: View {
         let work = DispatchWorkItem { runSearch() }
         searchWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    // MARK: 搜索联想
+
+    private var showSuggestions: Bool {
+        !suggestions.isEmpty && !isSearching && onlineResults.isEmpty && !trimmedKeyword.isEmpty
+    }
+
+    private var suggestionList: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(suggestions.enumerated()), id: \.offset) { index, word in
+                Button {
+                    keyword = word
+                    suggestions = []
+                    runSearch(record: true)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Trla.ink4)
+
+                        Text(word)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(Trla.ink)
+                            .lineLimit(1)
+
+                        Spacer(minLength: 6)
+
+                        Image(systemName: "arrow.up.left")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Trla.ink4)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10.5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if index < suggestions.count - 1 {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.05))
+                        .frame(height: 0.6)
+                        .padding(.leading, 38)
+                }
+            }
+        }
+        .liquidGlass(radius: 18)
+        .padding(.horizontal, 18)
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    /// 输入停 0.22 秒去拉联想；回来时对一下当前输入，避免手快时旧结果盖新的
+    private func scheduleSuggest(_ text: String) {
+        suggestWork?.cancel()
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else {
+            suggestions = []
+            return
+        }
+        let work = DispatchWorkItem {
+            MusicSearchService.shared.suggest(trimmed) { words in
+                guard trimmed == keyword.trimmingCharacters(in: .whitespaces) else { return }
+                withAnimation(.easeOut(duration: 0.14)) { suggestions = words }
+            }
+        }
+        suggestWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
     }
 }
 

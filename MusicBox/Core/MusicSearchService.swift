@@ -421,6 +421,28 @@ final class MusicSearchService {
         }
     }
 
+    /// 搜索联想（网易云 /api/search/suggest/web）—— 输入时给出候选词
+    func suggest(_ keyword: String, completion: @escaping ([String]) -> Void) {
+        let trimmed = keyword.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { completion([]); return }
+        let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        requestJSON(channel: .netease,
+                    path: "/api/search/suggest/web?csrf_token=&s=\(encoded)",
+                    timeout: 6) { root, error in
+            guard let root,
+                  let result = root["result"] as? [String: Any],
+                  let matches = result["allMatch"] as? [[String: Any]] else {
+                if let error { Diagnostics.error("搜索联想", error) }
+                completion([])
+                return
+            }
+            var seen = Set<String>()
+            let words = matches.compactMap { $0["keyword"] as? String }
+                .filter { !$0.isEmpty && seen.insert($0).inserted }
+            completion(Array(words.prefix(8)))
+        }
+    }
+
     /// 排行榜（飙升榜、新歌榜、热歌榜……）
     func fetchToplists(completion: @escaping ([PlaylistSummary]?, String?) -> Void) {
         requestJSON(channel: .netease, path: "/api/toplist/detail", timeout: 10) { root, error in

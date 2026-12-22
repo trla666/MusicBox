@@ -13,6 +13,10 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.64.0", date: "2026-12-23", items: [
+            "搜索框支持联想了：输入后 0.22 秒弹出候选词，点一下直接搜",
+            "联想来自网易云 /api/search/suggest/web，跟搜索结果同一个源"
+        ]),
         Entry(version: "0.63.0", date: "2026-12-23", items: [
             "切 tab 不再是硬切：新页面淡入 + 轻微从右边进来",
             "冷启动从启动屏底色淡入首屏，不再是“啪”一下"
