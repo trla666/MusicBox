@@ -11,6 +11,8 @@ struct RootView: View {
     @EnvironmentObject private var player: PlayerEngine
     @State private var tab: MainTab = .home
     @Namespace private var tabNamespace
+    /// 冷启动从启动屏的底色淡入，避免"啪一下"出现内容
+    @State private var appeared = false
 
     enum MainTab: Int, CaseIterable {
         case home, search, library, downloads, settings
@@ -43,6 +45,11 @@ struct RootView: View {
             VStack(spacing: 0) {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .id(tab)
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .offset(x: 12)),
+                        removal: .opacity
+                    ))
 
                 MiniPlayerView()
                     .animation(.spring(response: 0.42, dampingFraction: 0.86),
@@ -50,6 +57,10 @@ struct RootView: View {
 
                 tabBar
             }
+        }
+        .opacity(appeared ? 1 : 0)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.32)) { appeared = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .trlaOpenScripts)) { _ in
             withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {

@@ -13,6 +13,10 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.63.0", date: "2026-12-23", items: [
+            "切 tab 不再是硬切：新页面淡入 + 轻微从右边进来",
+            "冷启动从启动屏底色淡入首屏，不再是“啪”一下"
+        ]),
         Entry(version: "0.62.0", date: "2026-12-23", items: [
             "专辑页 / 歌手页 / 在线歌单页的背景从纯黑换成跟主界面一样的深紫黑渐变",
             "这三个页的空态也并入统一视觉"
