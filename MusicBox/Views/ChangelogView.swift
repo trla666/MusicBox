@@ -13,6 +13,10 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.55.0", date: "2026-12-23", items: [
+            "收藏页顶部加家底三格：我喜欢 / 歌单 / 已下载，一眼看到多少家当",
+            "统一品牌色：之前歌曲行里跑出来的系统蓝字全部归位到 Trla 粉"
+        ]),
         Entry(version: "0.54.0", date: "2026-12-23", items: [
             "空态全部重做：一枚渐变光环图标 + 标题 + 提示 + 可点入口",
             "收藏 / 下载 / 歌单 / 脚本 / 评论 / 听歌统计 六处统一视觉，不再各写各的"

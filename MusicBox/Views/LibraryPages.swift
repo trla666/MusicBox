@@ -25,6 +25,8 @@ struct LikedView: View {
             VStack(alignment: .leading, spacing: 16) {
                 header
 
+                statsStrip
+
                 if let importMessage {
                     Text(importMessage)
                         .font(.system(size: 12))
@@ -202,6 +204,53 @@ struct LikedView: View {
         }
         .padding(.horizontal, 18)
         .padding(.top, 10)
+    }
+
+    /// 家底三格：收藏页顶部不该只有一个孤零零的大标题
+    private var statsStrip: some View {
+        HStack(spacing: 0) {
+            statCell(value: "\(library.likedSongs.count)",
+                     label: "我喜欢",
+                     icon: "heart.fill",
+                     tint: Trla.accent)
+            statDivider
+            statCell(value: "\(userPlaylists.count)",
+                     label: "歌单",
+                     icon: "music.note.list",
+                     tint: Trla.accent2)
+            statDivider
+            statCell(value: "\(library.likedSongs.filter { $0.localFile != nil }.count)",
+                     label: "已下载",
+                     icon: "arrow.down.circle.fill",
+                     tint: Color(red: 0.42, green: 0.80, blue: 0.68))
+        }
+        .padding(.vertical, 13)
+        .liquidGlass(radius: 20)
+        .padding(.horizontal, 18)
+    }
+
+    private var statDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.07))
+            .frame(width: 0.8, height: 28)
+    }
+
+    private func statCell(value: String, label: String, icon: String, tint: Color) -> some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(tint.opacity(0.9))
+                Text(value)
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundStyle(Trla.ink)
+                    .monospacedDigit()
+            }
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundStyle(Trla.ink4)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func sectionTitle(_ text: String) -> some View {

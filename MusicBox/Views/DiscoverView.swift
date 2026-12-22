@@ -1021,7 +1021,7 @@ struct SongRowView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(song.title)
                     .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(isCurrent ? Color.accentColor : .white)
+                    .foregroundStyle(isCurrent ? Trla.accent : .white)
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     Text(song.artist)
@@ -1044,7 +1044,7 @@ struct SongRowView: View {
             if isPlaying {
                 Image(systemName: "waveform")
                     .font(.system(size: 14))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Trla.accent)
             } else {
                 Text(durationText)
                     .font(.system(size: 11))
