@@ -1372,13 +1372,35 @@ struct SearchPageView: View {
         MusicSearchService.shared.search(keyword: trimmedKeyword, platform: target) { songs, message in
             guard target == platform else { return }
             isSearching = false
-            if let songs {
+            if let songs, !songs.isEmpty {
                 onlineResults = songs
                 hasMore = songs.count >= 20
+            } else if target != .netease {
+                // 这个平台现在不通（比如 QQ 被收紧），别把人卡在死路上，自动换网易云重搜
+                fallbackToNetease(reason: message)
+                return
             } else {
                 searchError = message ?? "搜索失败"
                 onlineResults = []
                 hasMore = false
+            }
+        }
+    }
+
+    /// 某个平台失败后的自动兜底：换网易云搜同一词，并说明为什么换
+    private func fallbackToNetease(reason: String?) {
+        platform = .netease
+        isSearching = true
+        MusicSearchService.shared.search(keyword: trimmedKeyword, platform: .netease) { songs, secondMessage in
+            isSearching = false
+            if let songs, !songs.isEmpty {
+                onlineResults = songs
+                hasMore = songs.count >= 20
+                searchError = "\(reason ?? "原平台不通")，已自动改用网易云"
+            } else {
+                onlineResults = []
+                hasMore = false
+                searchError = secondMessage ?? reason ?? "搜索失败"
             }
         }
     }
