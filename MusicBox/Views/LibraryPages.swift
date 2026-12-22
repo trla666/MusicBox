@@ -63,7 +63,24 @@ struct LikedView: View {
                     }
                 }
 
-                sectionTitle("我喜欢")
+                HStack(alignment: .firstTextBaseline) {
+                    sectionTitle("我喜欢")
+                    Spacer()
+                    if !library.likedSongs.isEmpty {
+                        let pending = library.likedSongs.filter { $0.localFile == nil }.count
+                        Button {
+                            downloadAllLiked()
+                        } label: {
+                            Label(pending > 0 ? "全部下载（\(pending)）" : "已全部下载",
+                                  systemImage: pending > 0 ? "arrow.down.circle" : "checkmark.circle")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(pending > 0 ? Trla.ink2 : Trla.ink3)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(pending == 0)
+                        .padding(.trailing, 22)
+                    }
+                }
 
                 if library.likedSongs.isEmpty {
                     emptyState
@@ -137,6 +154,17 @@ struct LikedView: View {
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(Color.white.opacity(0.38))
             .padding(.horizontal, 22)
+    }
+
+    /// 收藏里还没落地的，一次性排进下载队列
+    private func downloadAllLiked() {
+        let targets = library.likedSongs.filter { $0.localFile == nil }
+        guard !targets.isEmpty else { return }
+        for song in targets {
+            library.ensureSong(song)
+            DownloadManager.shared.enqueue(song)
+        }
+        importMessage = "已把 \(targets.count) 首加入下载队列，去「下载」页看进度"
     }
 
     private func playlistRow(_ playlist: Playlist) -> some View {
@@ -463,6 +491,8 @@ struct SearchPageView: View {
     /// 还能不能翻下一页
     @State private var hasMore = true
     @State private var isLoadingMore = false
+    /// 热搜词
+    @State private var hotWords: [String] = []
 
     private var trimmedKeyword: String {
         keyword.trimmingCharacters(in: .whitespaces)
@@ -516,6 +546,12 @@ struct SearchPageView: View {
             }
 
             Spacer(minLength: 0)
+        }
+        .task {
+            guard hotWords.isEmpty else { return }
+            MusicSearchService.shared.fetchHotSearches { words in
+                hotWords = words
+            }
         }
     }
 
@@ -738,6 +774,38 @@ struct SearchPageView: View {
                 }
                 .padding(.horizontal, 20)
             }
+
+            if !hotWords.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("热门搜索")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Trla.ink2)
+
+                    VStack(alignment: .leading, spacing: 9) {
+                        ForEach(Array(stride(from: 0, to: hotWords.count, by: 3)), id: \.self) { start in
+                            HStack(spacing: 8) {
+                                ForEach(Array(hotWords[start..<min(start + 3, hotWords.count)]), id: \.self) { word in
+                                    Button {
+                                        keyword = word
+                                        runSearch(record: true)
+                                    } label: {
+                                        Text(word)
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(.white.opacity(0.86))
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 13)
+                                            .padding(.vertical, 8)
+                                            .liquidGlass(radius: 15)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 30)
@@ -920,7 +988,7 @@ struct SettingsPageView: View {
                 }
 
                 group(title: "关于") {
-                    row(icon: "info.circle", title: "版本", detail: "0.13.0")
+                    row(icon: "info.circle", title: "版本", detail: "0.14.0")
                     row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
                 }
 

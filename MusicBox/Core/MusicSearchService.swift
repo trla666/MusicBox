@@ -406,6 +406,21 @@ final class MusicSearchService {
         }
     }
 
+    /// 热搜词（网易云 /api/hotsearchlist/get）
+    func fetchHotSearches(limit: Int = 12, completion: @escaping ([String]) -> Void) {
+        requestJSON(channel: .netease, path: "/api/hotsearchlist/get", timeout: 8) { root, error in
+            guard let root, let list = root["data"] as? [[String: Any]] else {
+                if let error { Diagnostics.error("热搜", error) }
+                completion([])
+                return
+            }
+            let words = list.compactMap { $0["searchWord"] as? String }
+                .filter { !$0.isEmpty }
+            Diagnostics.ok("热搜", "\(words.count) 个词")
+            completion(Array(words.prefix(limit)))
+        }
+    }
+
     /// 排行榜（飙升榜、新歌榜、热歌榜……）
     func fetchToplists(completion: @escaping ([PlaylistSummary]?, String?) -> Void) {
         requestJSON(channel: .netease, path: "/api/toplist/detail", timeout: 10) { root, error in

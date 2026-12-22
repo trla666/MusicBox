@@ -288,6 +288,34 @@ struct NowPlayingView: View {
                     .shadow(color: .black.opacity(0.55), radius: 34, y: 20)
                     .scaleEffect(player.isPlaying ? 1.0 : 0.965)
                     .animation(.easeInOut(duration: 0.6), value: player.isPlaying)
+                    .contextMenu {
+                        Button {
+                            library.ensureSong(song)
+                            library.toggleLike(song.id)
+                        } label: {
+                            Label(isLiked ? "取消收藏" : "收藏",
+                                  systemImage: isLiked ? "heart.slash" : "heart")
+                        }
+
+                        Button {
+                            player.playNext(song)
+                        } label: {
+                            Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                        }
+
+                        Button {
+                            library.ensureSong(song)
+                            DownloadManager.shared.enqueue(song)
+                        } label: {
+                            Label("下载到本地", systemImage: "arrow.down.circle")
+                        }
+
+                        Button {
+                            UIPasteboard.general.string = "\(song.title) - \(song.artist)"
+                        } label: {
+                            Label("复制歌名", systemImage: "doc.on.doc")
+                        }
+                    }
             }
 
             VStack(spacing: 7) {
