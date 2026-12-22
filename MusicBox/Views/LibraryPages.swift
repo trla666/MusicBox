@@ -517,6 +517,21 @@ struct DownloadsView: View {
 
             Spacer()
 
+            let failed = downloads.items.filter { $0.phase.isFailed }.count
+            if failed > 0 {
+                Button {
+                    for item in downloads.items where item.phase.isFailed {
+                        downloads.retry(item.song.id)
+                    }
+                } label: {
+                    Text("重试失败 \(failed)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Trla.accent)
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 10)
+            }
+
             if downloads.activeCount > 0 {
                 Text("\(downloads.activeCount) 个进行中")
                     .font(.system(size: 12))
@@ -554,6 +569,17 @@ struct DownloadsView: View {
 
             Spacer(minLength: 8)
 
+            if item.phase.isFailed {
+                Button {
+                    downloads.retry(item.song.id)
+                } label: {
+                    Image(systemName: "arrow.clockwise.circle.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(Trla.accent)
+                }
+                .buttonStyle(.plain)
+            }
+
             Button {
                 downloads.cancel(item.song.id)
             } label: {
@@ -588,7 +614,16 @@ struct DownloadsView: View {
         case .finished:
             statusText("已下载", color: Color.green.opacity(0.7))
         case .failed(let message):
-            statusText(message, color: Color.orange.opacity(0.85))
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 9))
+                Text(message)
+                    .lineLimit(1)
+                Text("· 点右侧重试")
+                    .foregroundStyle(Color.white.opacity(0.3))
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(Color.orange.opacity(0.9))
         }
     }
 
