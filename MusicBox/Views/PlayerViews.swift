@@ -101,6 +101,7 @@ struct NowPlayingView: View {
     @State private var dragOffset: CGFloat = 0
     /// 「跟着封面」模式下从封面算出来的色板
     @State private var coverPalette: [Color]?
+    @State private var coverSaveMessage: String?
 
     enum Mode { case cover, lyrics }
 
@@ -166,6 +167,22 @@ struct NowPlayingView: View {
             }
             .padding(.bottom, 12)
             .offset(y: dragOffset)
+        }
+        .overlay(alignment: .top) {
+            if let message = coverSaveMessage {
+                Text(message)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .liquidGlass(radius: 16)
+                    .padding(.top, 96)
+                    .transition(.opacity)
+                    .task {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        withAnimation(.easeOut(duration: 0.2)) { coverSaveMessage = nil }
+                    }
+            }
         }
         .preferredColorScheme(.dark)
         .gesture(
@@ -359,6 +376,12 @@ struct NowPlayingView: View {
                         } label: {
                             Label("复制歌名", systemImage: "doc.on.doc")
                         }
+
+                        Button {
+                            saveCoverToAlbum(song)
+                        } label: {
+                            Label("保存封面到相册", systemImage: "photo.badge.arrow.down")
+                        }
                     }
             }
 
@@ -520,6 +543,35 @@ struct NowPlayingView: View {
 
     private func offsetText(_ value: Double) -> String {
         abs(value) < 0.01 ? "歌词同步" : String(format: "歌词 %+.1fs", value)
+    }
+
+
+    // MARK: 保存封面
+
+    /// 本地封面文件优先，没有就取远程（走缓存），再存进相册
+    private func saveCoverToAlbum(_ song: Song) {
+        func finish(_ image: UIImage?) {
+            guard let image else {
+                coverSaveMessage = "这首没有封面可取"
+                return
+            }
+            UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+            coverSaveMessage = "封面已存进相册"
+            Diagnostics.ok("封面", "保存《\(song.title)》封面")
+        }
+
+        if let file = song.coverFile,
+           let image = CoverCache.shared.image(forFile: file) {
+            finish(image)
+            return
+        }
+        if let address = song.coverURL, !address.isEmpty {
+            CoverCache.shared.load(address) { image in
+                DispatchQueue.main.async { finish(image) }
+            }
+            return
+        }
+        finish(nil)
     }
 
     // MARK: 进度
