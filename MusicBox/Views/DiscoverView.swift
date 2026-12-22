@@ -95,12 +95,12 @@ struct DiscoverView: View {
         }
         .sheet(isPresented: $showHistory) {
             RecentPlaySheet()
-                .environmentObject(player)
+                .environmentObject(PlayerEngine.shared)
                 .environmentObject(library)
         }
         .sheet(item: $openedPlaylist) { item in
             OnlinePlaylistView(playlistID: item.id, title: item.name, cover: item.cover)
-                .environmentObject(player)
+                .environmentObject(PlayerEngine.shared)
                 .environmentObject(library)
         }
         .overlay(alignment: .top) {
