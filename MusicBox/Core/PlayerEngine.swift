@@ -26,6 +26,22 @@ final class PlayerEngine: ObservableObject {
     /// 睡眠定时剩余秒数（0 = 未启用）
     @Published private(set) var sleepRemaining: Int = 0
 
+    /// 播放倍速（0.5x ~ 2.0x）
+    @Published private(set) var playbackRate: Float = 1.0
+
+    /// 常用倍速档位
+    static let rateOptions: [Float] = [0.75, 1.0, 1.25, 1.5, 2.0]
+
+    /// 设置倍速。用 defaultRate 兜住「下一首/暂停再播」时的复位
+    func setRate(_ rate: Float) {
+        let clamped = min(max(rate, 0.5), 2.0)
+        playbackRate = clamped
+        player.defaultRate = clamped
+        if isPlaying { player.rate = clamped }
+        Diagnostics.log("播放", "倍速 \(clamped)x")
+        scheduleSave()
+    }
+
     private var sleepTimer: Timer?
 
     /// 每次发起播放自增，用于丢弃过期的解析回调（防止连点串音）
@@ -86,6 +102,7 @@ final class PlayerEngine: ObservableObject {
         var position: Double
         var isShuffle: Bool
         var repeatMode: String
+        var rate: Float?
     }
 
     private var saveWork: DispatchWorkItem?
@@ -272,7 +289,8 @@ final class PlayerEngine: ObservableObject {
                               currentID: currentSong?.id,
                               position: currentTime,
                               isShuffle: isShuffle,
-                              repeatMode: repeatMode.rawValue)
+                              repeatMode: repeatMode.rawValue,
+                              rate: playbackRate)
         do {
             let data = try JSONEncoder().encode(state)
             try data.write(to: stateURL, options: .atomic)
@@ -290,6 +308,11 @@ final class PlayerEngine: ObservableObject {
         queue = state.queue
         isShuffle = state.isShuffle
         repeatMode = RepeatMode(rawValue: state.repeatMode) ?? .all
+
+        if let rate = state.rate, rate > 0 {
+            playbackRate = rate
+            player.defaultRate = rate
+        }
 
         if let id = state.currentID,
            let song = state.queue.first(where: { $0.id == id }) {
@@ -490,6 +513,7 @@ final class PlayerEngine: ObservableObject {
         currentTime = 0
         duration = song.duration
         player.play()
+        player.rate = playbackRate
         isPlaying = true
         errorMessage = nil
 
@@ -553,6 +577,7 @@ final class PlayerEngine: ObservableObject {
             return
         }
         player.play()
+        player.rate = playbackRate
         isPlaying = true
         refreshNowPlaying()
     }

@@ -93,6 +93,7 @@ struct NowPlayingView: View {
     @AppStorage("trla.visualizerTheme") private var themeRaw = VisualizerTheme.cosmicOcean.rawValue
     @State private var mode: Mode = .cover
     @State private var showQueue = false
+    @State private var showArtist = false
     /// 下滑收起时跟手的位移
     @State private var dragOffset: CGFloat = 0
 
@@ -196,6 +197,13 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showQueue) {
             QueueSheet()
         }
+        .sheet(isPresented: $showArtist) {
+            if let song {
+                ArtistSheet(artist: song.artist, sourceKey: song.sourceKey)
+                    .environmentObject(player)
+                    .environmentObject(library)
+            }
+        }
     }
 
     // MARK: 背景
@@ -286,10 +294,23 @@ struct NowPlayingView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
 
-                Text(song?.artist ?? "")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Trla.ink2)
-                    .lineLimit(1)
+                Button {
+                    showArtist = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(song?.artist ?? "")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Trla.ink2)
+                            .lineLimit(1)
+                        if song != nil {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Trla.ink3)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(song == nil)
 
                 if player.isResolving {
                     HStack(spacing: 6) {
@@ -462,6 +483,12 @@ struct NowPlayingView: View {
 
     // MARK: 底部
 
+    private func rateText(_ rate: Float) -> String {
+        let whole = rate.truncatingRemainder(dividingBy: 1)
+        if abs(whole) < 0.001 { return "\(Int(rate))x" }
+        return "\(rate)x"
+    }
+
     private var bottomBar: some View {
         HStack(spacing: 0) {
             Button {
@@ -489,6 +516,30 @@ struct NowPlayingView: View {
                     .frame(width: 46, height: 42)
             }
             .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
+
+            Menu {
+                ForEach(PlayerEngine.rateOptions, id: \.self) { option in
+                    Button {
+                        player.setRate(option)
+                    } label: {
+                        if abs(player.playbackRate - option) < 0.01 {
+                            Label(rateText(option), systemImage: "checkmark")
+                        } else {
+                            Text(rateText(option))
+                        }
+                    }
+                }
+                Divider()
+                Button("恢复正常 1x") { player.setRate(1.0) }
+            } label: {
+                Text(rateText(player.playbackRate))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(abs(player.playbackRate - 1.0) < 0.01 ? Trla.ink3 : Trla.accent)
+                    .frame(width: 46, height: 42)
+                    .contentShape(Rectangle())
+            }
 
             Spacer(minLength: 0)
 

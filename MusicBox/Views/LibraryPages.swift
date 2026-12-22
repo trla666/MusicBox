@@ -863,7 +863,7 @@ struct SettingsPageView: View {
                 }
 
                 group(title: "关于") {
-                    row(icon: "info.circle", title: "版本", detail: "0.11.0")
+                    row(icon: "info.circle", title: "版本", detail: "0.12.0")
                     row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
                 }
 

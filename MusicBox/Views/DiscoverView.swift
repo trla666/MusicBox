@@ -19,6 +19,8 @@ struct DiscoverView: View {
     @State private var squareError: String?
     @State private var hasLoaded = false
     @State private var newSongs: [Song] = []
+    @State private var recommend: [MusicSearchService.PlaylistSummary] = []
+    @State private var toplists: [MusicSearchService.PlaylistSummary] = []
 
     @State private var showTags = false
     @State private var showHistory = false
@@ -49,6 +51,8 @@ struct DiscoverView: View {
                 titleBar
                 filterBar
                 squareList
+                recommendSection
+                toplistSection
                 newSongsSection
                 localSection
                 Color.clear.frame(height: 8)
@@ -60,6 +64,8 @@ struct DiscoverView: View {
             hasLoaded = true
             loadSquare()
             loadNewSongs()
+            loadRecommend()
+            loadToplists()
         }
         .sheet(isPresented: $showImporter) {
             SystemFilePicker(types: [.audio], allowsMultiple: true) { urls in
@@ -275,6 +281,91 @@ struct DiscoverView: View {
     }
 
     // MARK: - 新歌速递
+
+    /// 推荐歌单（只有网易云有这套接口）
+    @ViewBuilder
+    private var recommendSection: some View {
+        if sourcePlatform == .netease, !recommend.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    sectionTitle("为你推荐")
+                    Spacer()
+                    Button {
+                        loadRecommend()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Trla.ink3)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 20)
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(recommend) { item in
+                            Button {
+                                openedPlaylist = item
+                            } label: {
+                                PlaylistCard(playlist: item, width: 132)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 2)
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
+    /// 排行榜（飙升榜 / 新歌榜 / 热歌榜…）
+    @ViewBuilder
+    private var toplistSection: some View {
+        if sourcePlatform == .netease, !toplists.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                sectionTitle("排行榜")
+                    .padding(.leading, 20)
+                    .padding(.trailing, 20)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(toplists) { item in
+                            Button {
+                                openedPlaylist = item
+                            } label: {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    RemoteCover(url: item.cover, size: 118, corner: 16)
+                                    Text(item.name)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundStyle(Trla.ink)
+                                        .lineLimit(2)
+                                        .frame(width: 118, alignment: .leading)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 2)
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
+    private func loadRecommend() {
+        MusicSearchService.shared.fetchRecommendPlaylists(limit: 12) { list, _ in
+            if let list, !list.isEmpty { recommend = list }
+        }
+    }
+
+    private func loadToplists() {
+        MusicSearchService.shared.fetchToplists { list, _ in
+            if let list, !list.isEmpty { toplists = list }
+        }
+    }
 
     @ViewBuilder
     private var newSongsSection: some View {
