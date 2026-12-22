@@ -1,0 +1,101 @@
+import SwiftUI
+
+/// 统一空态：一枚渐变光环图标 + 标题 + 一句提示 + 可选操作按钮。
+/// 以前每个页面自己拼 Image + Text，字号 13/14/16、灰度 0.2/0.35/0.5 各写各的，
+/// 空态看起来像六个 App 拼起来的。统一到这里，改一处全站生效。
+struct TrlaEmptyState: View {
+    let icon: String
+    let title: String
+    var hint: String? = nil
+    var actionTitle: String? = nil
+    var secondaryTitle: String? = nil
+    var action: (() -> Void)? = nil
+    var secondaryAction: (() -> Void)? = nil
+    var tint: Color = Trla.accent
+
+    var body: some View {
+        VStack(spacing: 13) {
+            badge
+
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Trla.ink)
+                .multilineTextAlignment(.center)
+
+            if let hint {
+                Text(hint)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Trla.ink3)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(2.5)
+                    .padding(.horizontal, 28)
+            }
+
+            if let actionTitle, let action {
+                HStack(spacing: 9) {
+                    Button(action: action) {
+                        Text(actionTitle)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 17)
+                            .padding(.vertical, 8.5)
+                            .background(
+                                LinearGradient(colors: [tint, tint.opacity(0.78)],
+                                               startPoint: .topLeading,
+                                               endPoint: .bottomTrailing),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+
+                    if let secondaryTitle, let secondaryAction {
+                        Button(action: secondaryAction) {
+                            Text(secondaryTitle)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Trla.ink2)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8.5)
+                                .background(
+                                    Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, 5)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+    }
+
+    private var badge: some View {
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(colors: [tint.opacity(0.26), tint.opacity(0.03)],
+                                   center: .center,
+                                   startRadius: 1,
+                                   endRadius: 50)
+                )
+
+            Circle()
+                .strokeBorder(
+                    LinearGradient(colors: [Color.white.opacity(0.15), Color.white.opacity(0.02)],
+                                   startPoint: .top,
+                                   endPoint: .bottom),
+                    lineWidth: 0.8
+                )
+
+            Image(systemName: icon)
+                .font(.system(size: 25, weight: .light))
+                .foregroundStyle(
+                    LinearGradient(colors: [Color.white.opacity(0.84), Color.white.opacity(0.32)],
+                                   startPoint: .top,
+                                   endPoint: .bottom)
+                )
+        }
+        .frame(width: 78, height: 78)
+        .padding(.bottom, 1)
+    }
+}

@@ -13,6 +13,10 @@ struct ChangelogView: View {
     }
 
     private let entries: [Entry] = [
+        Entry(version: "0.54.0", date: "2026-12-23", items: [
+            "空态全部重做：一枚渐变光环图标 + 标题 + 提示 + 可点入口",
+            "收藏 / 下载 / 歌单 / 脚本 / 评论 / 听歌统计 六处统一视觉，不再各写各的"
+        ]),
         Entry(version: "0.53.0", date: "2026-12-23", items: [
             "修掉发现页玻璃闪烁：列表卡片不再用实时毛玻璃，改成叠层玻璃",
             "只有 tab 栏、迷你条、搜索栏这种不动的浮层保留真毛玻璃",

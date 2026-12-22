@@ -115,19 +115,12 @@ struct ListeningStatsView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "chart.bar.xaxis")
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(Trla.ink4)
-            Text("还没有播放记录")
-                .font(.system(size: 13))
-                .foregroundStyle(Trla.ink3)
-            Text("随便放几首歌，这里就会长出来")
-                .font(.system(size: 11))
-                .foregroundStyle(Trla.ink4)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 50)
+        TrlaEmptyState(
+            icon: "chart.bar.xaxis",
+            title: "还没有播放记录",
+            hint: "随便放几首歌，这里就会长出来"
+        )
+        .padding(.top, 30)
     }
 
     private var artistSection: some View {

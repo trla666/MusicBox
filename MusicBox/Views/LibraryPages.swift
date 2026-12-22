@@ -253,61 +253,16 @@ struct LikedView: View {
 
     /// 空歌单不是问题，给用户一条能立刻走的路，而不是一屏空白
     private var emptyState: some View {
-        VStack(spacing: 9) {
-            Image(systemName: "heart")
-                .font(.system(size: 26, weight: .light))
-                .foregroundStyle(Color.white.opacity(0.16))
-
-            Text("还没有收藏")
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.62))
-
-            Text("播放时点个心，歌就收在这里")
-                .font(.system(size: 11))
-                .foregroundStyle(Color.white.opacity(0.3))
-
-            HStack(spacing: 8) {
-                Button {
-                    NotificationCenter.default.post(name: .trlaOpenDiscover, object: nil)
-                } label: {
-                    Text("去发现找歌")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
-                        .background(
-                            LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.82)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: Capsule()
-                        )
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    showImport = true
-                } label: {
-                    Text("导入网易云歌单")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Trla.ink2)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
-                        .background(Capsule().stroke(Color.white.opacity(0.15), lineWidth: 0.8))
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.top, 3)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 22)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color.white.opacity(0.035))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.7)
-                )
+        TrlaEmptyState(
+            icon: "heart",
+            title: "还没有收藏",
+            hint: "播放时点个心，歌就收在这里",
+            actionTitle: "去发现找歌",
+            secondaryTitle: "导入网易云歌单",
+            action: { NotificationCenter.default.post(name: .trlaOpenDiscover, object: nil) },
+            secondaryAction: { showImport = true }
         )
-        .padding(.horizontal, 18)
+        .padding(.top, 6)
     }
 
     /// 歌单区的「新建」虚线卡：不建歌单也能看到入口
@@ -745,19 +700,12 @@ struct PlaylistDetailView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "music.note.list")
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(Trla.ink4)
-            Text("这个歌单还是空的")
-                .font(.system(size: 13))
-                .foregroundStyle(Trla.ink3)
-            Text("在歌曲上长按，选「加到歌单」")
-                .font(.system(size: 11))
-                .foregroundStyle(Trla.ink4)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 90)
+        TrlaEmptyState(
+            icon: "music.note.list",
+            title: "这个歌单还是空的",
+            hint: "在歌曲上长按，选「加到歌单」"
+        )
+        .padding(.top, 56)
     }
 
     private func downloadAll() {
@@ -948,19 +896,12 @@ struct DownloadsView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "arrow.down.circle")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(Color.white.opacity(0.2))
-            Text("还没有下载")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.6))
-            Text("在播放页点下载，歌会存到本机")
-                .font(.system(size: 12))
-                .foregroundStyle(Color.white.opacity(0.35))
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 100)
+        TrlaEmptyState(
+            icon: "arrow.down.circle",
+            title: "还没有下载",
+            hint: "在播放页点下载，歌会存到本机"
+        )
+        .padding(.top, 64)
     }
 }
 

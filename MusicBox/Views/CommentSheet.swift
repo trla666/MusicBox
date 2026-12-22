@@ -65,11 +65,10 @@ struct CommentSheet: View {
                 } else if let error {
                     errorCard(error)
                 } else if shown.isEmpty {
-                    Text("这首歌还没有评论")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Trla.ink4)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 40)
+                    TrlaEmptyState(icon: "text.bubble",
+                                   title: "这首歌还没有评论",
+                                   hint: "去当第一个吧")
+                        .padding(.top, 20)
                 } else {
                     LazyVStack(spacing: 8) {
                         ForEach(shown) { comment in

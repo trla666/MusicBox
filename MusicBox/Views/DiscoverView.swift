@@ -110,7 +110,7 @@ struct DiscoverView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
                     .padding(.top, 6)
                     .transition(.opacity)
             }
@@ -668,30 +668,13 @@ struct DiscoverView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Text("还没有本地歌曲")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
-
-            Text("点右上角 + 从「文件」选歌；\n或把音频放进「文件」→ 我的 iPhone → Trla，再点刷新")
-                .font(.system(size: 12))
-                .foregroundStyle(Color.white.opacity(0.4))
-                .multilineTextAlignment(.center)
-
-            Button {
-                showImporter = true
-            } label: {
-                Text("导入歌曲")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(Color.white, in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 26)
+        TrlaEmptyState(
+            icon: "square.and.arrow.down",
+            title: "还没有本地歌曲",
+            hint: "点右上角 + 从「文件」选歌；\n或把音频放进「文件」→ 我的 iPhone → Trla，再点刷新",
+            actionTitle: "导入歌曲",
+            action: { showImporter = true }
+        )
         .background(Color.white.opacity(0.035),
                     in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .padding(.horizontal, 18)
@@ -980,11 +963,10 @@ struct RecentPlaySheet: View {
                 .padding(.top, 18)
 
                 if library.historySongs.isEmpty {
-                    Text("还没有播放记录")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.white.opacity(0.35))
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 50)
+                    TrlaEmptyState(icon: "clock.arrow.circlepath",
+                                   title: "还没有播放记录",
+                                   hint: "听过的歌会自动留在这里")
+                        .padding(.top, 22)
                 } else {
                     ScrollView(showsIndicators: false) {
                         LazyVStack(spacing: 4) {

@@ -238,19 +238,12 @@ struct SourceScriptsView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "doc.badge.plus")
-                .font(.system(size: 34, weight: .light))
-                .foregroundStyle(Color.white.opacity(0.2))
-            Text("还没有音源脚本")
-                .font(.system(size: 14))
-                .foregroundStyle(Color.white.opacity(0.5))
-            Text("点右上角导入 .js 脚本")
-                .font(.system(size: 12))
-                .foregroundStyle(Color.white.opacity(0.3))
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
+        TrlaEmptyState(
+            icon: "doc.badge.plus",
+            title: "还没有音源脚本",
+            hint: "点右上角导入 .js 脚本，洛雪格式的都能跑"
+        )
+        .padding(.vertical, 22)
     }
 
     private func handleImport(_ result: Result<[URL], Error>) {
