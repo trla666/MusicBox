@@ -211,6 +211,103 @@ final class MusicSearchService {
         }
     }
 
+    // MARK: - 首页内容（网易云直连）
+
+    struct PlaylistSummary: Identifiable, Hashable {
+        let id: String
+        let name: String
+        let cover: String
+        let playCount: Int
+        let trackCount: Int
+    }
+
+    /// 推荐歌单
+    func fetchRecommendPlaylists(limit: Int = 12,
+                                 completion: @escaping ([PlaylistSummary]?, String?) -> Void) {
+        requestJSON(channel: .netease,
+                    path: "/api/personalized/playlist?limit=\(limit)",
+                    timeout: 10) { root, error in
+            guard let root, let list = root["result"] as? [[String: Any]] else {
+                completion(nil, error ?? "推荐歌单获取失败")
+                return
+            }
+            completion(list.compactMap { Self.summary($0, coverKeys: ["picUrl", "coverImgUrl"]) }, nil)
+        }
+    }
+
+    /// 排行榜（飙升榜、新歌榜、热歌榜……）
+    func fetchToplists(completion: @escaping ([PlaylistSummary]?, String?) -> Void) {
+        requestJSON(channel: .netease, path: "/api/toplist/detail", timeout: 10) { root, error in
+            guard let root, let list = root["list"] as? [[String: Any]] else {
+                completion(nil, error ?? "排行榜获取失败")
+                return
+            }
+            completion(list.compactMap {
+                Self.summary($0, coverKeys: ["coverImgUrl", "coverImageUrl", "iconImageUrl"])
+            }, nil)
+        }
+    }
+
+    /// 歌单广场
+    func fetchPlaylistSquare(cat: String = "全部",
+                             order: String = "hot",
+                             limit: Int = 24,
+                             completion: @escaping ([PlaylistSummary]?, String?) -> Void) {
+        let encodedCat = cat.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? cat
+        requestJSON(channel: .netease,
+                    path: "/api/playlist/list?cat=\(encodedCat)&order=\(order)&limit=\(limit)",
+                    timeout: 10) { root, error in
+            guard let root, let list = root["playlists"] as? [[String: Any]] else {
+                completion(nil, error ?? "歌单广场获取失败")
+                return
+            }
+            completion(list.compactMap { Self.summary($0, coverKeys: ["coverImgUrl", "picUrl"]) }, nil)
+        }
+    }
+
+    /// 新歌速递
+    func fetchNewSongs(limit: Int = 12, completion: @escaping ([Song]?, String?) -> Void) {
+        requestJSON(channel: .netease,
+                    path: "/api/personalized/newsong?limit=\(limit)",
+                    timeout: 10) { root, error in
+            guard let root, let list = root["result"] as? [[String: Any]] else {
+                completion(nil, error ?? "新歌获取失败")
+                return
+            }
+            var songs: [Song] = []
+            for item in list {
+                if let inner = item["song"] as? [String: Any] {
+                    if var song = self.mapSong(inner) {
+                        if song.coverURL == nil, let pic = item["picUrl"] as? String {
+                            song.coverURL = pic
+                        }
+                        songs.append(song)
+                    }
+                } else if let song = self.mapSong(item) {
+                    songs.append(song)
+                }
+            }
+            completion(songs, songs.isEmpty ? "新歌获取失败" : nil)
+        }
+    }
+
+    private static func summary(_ dict: [String: Any], coverKeys: [String]) -> PlaylistSummary? {
+        guard let id = intValue(dict["id"]) else { return nil }
+        let name = (dict["name"] as? String) ?? (dict["title"] as? String) ?? "歌单"
+        var cover = ""
+        for key in coverKeys {
+            if let value = dict[key] as? String, !value.isEmpty {
+                cover = value
+                break
+            }
+        }
+        return PlaylistSummary(id: String(id),
+                               name: name,
+                               cover: cover,
+                               playCount: intValue(dict["playCount"]) ?? 0,
+                               trackCount: intValue(dict["trackCount"]) ?? 0)
+    }
+
     // MARK: - 歌词
 
     func fetchLyric(songID: String, completion: @escaping (String?) -> Void) {

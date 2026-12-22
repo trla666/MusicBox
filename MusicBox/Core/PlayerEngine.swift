@@ -22,6 +22,42 @@ final class PlayerEngine: ObservableObject {
     /// 解析/播放失败提示
     @Published var errorMessage: String?
 
+    /// 睡眠定时剩余秒数（0 = 未启用）
+    @Published private(set) var sleepRemaining: Int = 0
+
+    private var sleepTimer: Timer?
+
+    /// 音质偏好：flac / 320k / 128k
+    var preferredQuality: String {
+        get { UserDefaults.standard.string(forKey: "trla.quality") ?? "320k" }
+        set { UserDefaults.standard.set(newValue, forKey: "trla.quality") }
+    }
+
+    /// 开启睡眠定时（分钟），到点自动暂停
+    func startSleepTimer(minutes: Int) {
+        sleepTimer?.invalidate()
+        sleepTimer = nil
+        guard minutes > 0 else {
+            sleepRemaining = 0
+            return
+        }
+        sleepRemaining = minutes * 60
+        sleepTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
+            if self.sleepRemaining > 1 {
+                self.sleepRemaining -= 1
+            } else {
+                timer.invalidate()
+                self.sleepTimer = nil
+                self.sleepRemaining = 0
+                self.pause()
+            }
+        }
+    }
+
     enum RepeatMode: String, CaseIterable {
         case off, all, one
 
@@ -159,7 +195,8 @@ final class PlayerEngine: ObservableObject {
         errorMessage = nil
 
         SourceEngine.shared.resolveMusicURL(source: sourceKey,
-                                            musicInfo: song.musicInfo()) { [weak self] url, error in
+                                            musicInfo: song.musicInfo(),
+                                            quality: preferredQuality) { [weak self] url, error in
             guard let self else { return }
             self.isResolving = false
             guard let url, !url.isEmpty else {
@@ -188,6 +225,7 @@ final class PlayerEngine: ObservableObject {
         player.play()
         isPlaying = true
         errorMessage = nil
+        LibraryStore.shared.recordPlay(song)
         refreshNowPlaying()
     }
 

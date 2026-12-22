@@ -50,11 +50,24 @@ final class SourceEngine: ObservableObject {
 
     // MARK: - 内置脚本
 
+    /// 内置脚本：首启写入沙盒一次，用户手动删掉后不再强行塞回去
+    private static let bundledScripts: [(resource: String, fileName: String)] = [
+        ("feichangdao", "feichangdao.js"),
+        ("bundled-source", "doubao-aggregate.js")
+    ]
+
+    private static let bundledInstalledKey = "trla.bundledScripts.v2"
+
     private func installBundledScriptIfNeeded() {
-        let target = sourcesDir.appendingPathComponent("doubao-aggregate.js")
-        guard !FileManager.default.fileExists(atPath: target.path) else { return }
-        guard let bundled = Bundle.main.url(forResource: "bundled-source", withExtension: "js") else { return }
-        try? FileManager.default.copyItem(at: bundled, to: target)
+        guard !UserDefaults.standard.bool(forKey: Self.bundledInstalledKey) else { return }
+        for item in Self.bundledScripts {
+            let target = sourcesDir.appendingPathComponent(item.fileName)
+            if !FileManager.default.fileExists(atPath: target.path),
+               let bundled = Bundle.main.url(forResource: item.resource, withExtension: "js") {
+                try? FileManager.default.copyItem(at: bundled, to: target)
+            }
+        }
+        UserDefaults.standard.set(true, forKey: Self.bundledInstalledKey)
     }
 
     // MARK: - 脚本列表
@@ -260,18 +273,26 @@ final class SourceEngine: ObservableObject {
         Array(Set(capabilities.map { $0.key })).sorted()
     }
 
-    /// 解析播放地址：先原平台，再换酷我/QQ/酷狗/咪咕兜底，每种再降一档音质
+    /// 解析播放地址：原平台 → 酷我 → 原平台降档 → 酷我降档 → QQ → 酷狗
+    /// 只跑有必要的几次，避免一次点播等太久
     func resolveMusicURL(source: String,
                          musicInfo: [String: Any],
-                         quality: String = "flac",
+                         quality: String = "320k",
                          completion: @escaping (String?, String?) -> Void) {
-        var attempts: [(String, String)] = [(source, quality)]
-        if quality != "128k" { attempts.append((source, "128k")) }
-        for key in ["kw", "tx", "kg", "mg"] where key != source {
+        let topGrade = quality == "flac" ? "flac" : "320k"
+        var attempts: [(String, String)] = [(source, topGrade), ("kw", topGrade), (source, "128k")]
+        for key in ["kw", "tx", "kg"] where key != source {
             attempts.append((key, "128k"))
-            if quality != "128k" { attempts.append((key, quality)) }
         }
-        runAttempts(attempts, index: 0, musicInfo: musicInfo, errors: [], completion: completion)
+        if source != "tx" { attempts.append(("tx", topGrade)) }
+
+        var seen = Set<String>()
+        var unique: [(String, String)] = []
+        for item in attempts {
+            let key = item.0 + "|" + item.1
+            if seen.insert(key).inserted { unique.append(item) }
+        }
+        runAttempts(unique, index: 0, musicInfo: musicInfo, errors: [], completion: completion)
     }
 
     private func runAttempts(_ attempts: [(String, String)],
@@ -322,14 +343,21 @@ final class SourceEngine: ObservableObject {
     }
 
     private func orderedSandboxes(for source: String) -> [JSSandbox] {
-        let ids = capabilities(for: source).map { $0.scriptID }
         var seen = Set<String>()
-        var result: [JSSandbox] = []
-        for id in ids where !seen.contains(id) {
-            seen.insert(id)
-            if let sandbox = sandboxes[id] { result.append(sandbox) }
+        var ids = capabilities(for: source).map { $0.scriptID }
+        ids = ids.filter { seen.insert($0).inserted }
+        ids.sort { a, b in
+            let ap = preferredIDs.contains(a)
+            let bp = preferredIDs.contains(b)
+            if ap != bp { return ap }
+            return a < b
         }
-        return result
+        return ids.compactMap { sandboxes[$0] }
+    }
+
+    /// 实测可用率高的脚本，优先尝试
+    private var preferredIDs: Set<String> {
+        ["feichangdao.js"]
     }
 
     private func attempt(_ list: [JSSandbox],

@@ -8,6 +8,8 @@ final class LibraryStore: ObservableObject {
 
     @Published private(set) var songs: [Song] = []
     @Published private(set) var playlists: [Playlist] = [.liked]
+    /// 最近播放（最新在前，最多 50 条，含在线歌曲）
+    @Published private(set) var historySongs: [Song] = []
     /// 最近一次导入失败的原因，供界面提示
     @Published var lastImportError: String?
 
@@ -30,6 +32,7 @@ final class LibraryStore: ObservableObject {
     private struct Snapshot: Codable {
         var songs: [Song]
         var playlists: [Playlist]
+        var historySongs: [Song]?
     }
 
     func load() {
@@ -39,14 +42,26 @@ final class LibraryStore: ObservableObject {
         guard let snapshot = try? decoder.decode(Snapshot.self, from: data) else { return }
         songs = snapshot.songs
         playlists = snapshot.playlists.isEmpty ? [.liked] : snapshot.playlists
+        historySongs = snapshot.historySongs ?? []
     }
 
     func save() {
-        let snapshot = Snapshot(songs: songs, playlists: playlists)
+        let snapshot = Snapshot(songs: songs, playlists: playlists, historySongs: historySongs)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         guard let data = try? encoder.encode(snapshot) else { return }
         try? data.write(to: indexURL, options: .atomic)
+    }
+
+    // MARK: - 播放历史
+
+    /// 记录一次播放：同一首提到最前，最多留 50 条
+    func recordPlay(_ song: Song) {
+        guard !song.id.isEmpty else { return }
+        var list = historySongs.filter { $0.id != song.id }
+        list.insert(song, at: 0)
+        historySongs = Array(list.prefix(50))
+        save()
     }
 
     // MARK: - 导入

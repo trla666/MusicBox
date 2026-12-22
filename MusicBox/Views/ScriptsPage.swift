@@ -6,6 +6,9 @@ struct SourceScriptsView: View {
     @ObservedObject private var engine = SourceEngine.shared
     @Environment(\.dismiss) private var dismiss
 
+    /// 已验证可用的推荐音源直链（仓库里的「非常刀」脚本）
+    static let recommendedLink = "https://raw.githubusercontent.com/Mac-XK/KMusic/main/%E9%9D%9E%E5%B8%B8%E5%88%80.js"
+
     @State private var showImporter = false
     @State private var showLinkImport = false
     @State private var linkDraft = ""
@@ -52,7 +55,7 @@ struct SourceScriptsView: View {
                             Label("从文件选 .js", systemImage: "doc.badge.plus")
                         }
                         Button {
-                            linkDraft = ""
+                            linkDraft = Self.recommendedLink
                             showLinkImport = true
                         } label: {
                             Label("从链接下载", systemImage: "link")

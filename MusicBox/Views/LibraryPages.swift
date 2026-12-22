@@ -615,6 +615,7 @@ struct SearchPageView: View {
 struct SettingsPageView: View {
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var sourceEngine = SourceEngine.shared
+    @ObservedObject private var player = PlayerEngine.shared
     @State private var showScripts = false
     @State private var showSearchBase = false
     @State private var searchBaseDraft = ""
@@ -631,6 +632,30 @@ struct SettingsPageView: View {
                     row(icon: "music.note.list", title: "本地歌曲", detail: "\(library.songs.count) 首")
                     row(icon: "arrow.down.circle", title: "已下载", detail: "\(library.downloadedSongs.count) 首")
                     row(icon: "heart", title: "收藏", detail: "\(library.likedSongs.count) 首")
+                    row(icon: "clock.arrow.circlepath", title: "最近播放", detail: "\(library.historySongs.count) 首")
+                }
+
+                group(title: "播放") {
+                    Menu {
+                        ForEach(["flac", "320k", "128k"], id: \.self) { grade in
+                            Button {
+                                player.preferredQuality = grade
+                            } label: {
+                                Text(player.preferredQuality == grade ? "✓ \(qualityName(grade))" : qualityName(grade))
+                            }
+                        }
+                    } label: {
+                        row(icon: "waveform", title: "音质偏好", detail: qualityName(player.preferredQuality))
+                    }
+
+                    Menu {
+                        Button("关闭") { player.startSleepTimer(minutes: 0) }
+                        Button("15 分钟") { player.startSleepTimer(minutes: 15) }
+                        Button("30 分钟") { player.startSleepTimer(minutes: 30) }
+                        Button("60 分钟") { player.startSleepTimer(minutes: 60) }
+                    } label: {
+                        row(icon: "moon.zzz", title: "睡眠定时", detail: sleepText)
+                    }
                 }
 
                 group(title: "音源") {
@@ -684,6 +709,19 @@ struct SettingsPageView: View {
         } message: {
             Text("留空恢复自动：优先网易云直连，不通再走内置 wow-origin。")
         }
+    }
+
+    private func qualityName(_ grade: String) -> String {
+        switch grade {
+        case "flac": return "无损 flac"
+        case "320k": return "320k 高品"
+        default: return "128k 省流量"
+        }
+    }
+
+    private var sleepText: String {
+        guard player.sleepRemaining > 0 else { return "未开启" }
+        return "\(player.sleepRemaining / 60) 分 \(player.sleepRemaining % 60) 秒后暂停"
     }
 
     private func group<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {

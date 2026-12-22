@@ -1,0 +1,272 @@
+import SwiftUI
+
+/// 网络封面图（异步加载，带占位）
+struct RemoteCover: View {
+    let url: String
+    var size: CGFloat
+    var corner: CGFloat = 14
+
+    var body: some View {
+        Group {
+            if !url.isEmpty, let link = URL(string: url) {
+                AsyncImage(url: link) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().scaledToFill()
+                    default:
+                        placeholder
+                    }
+                }
+            } else {
+                placeholder
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .stroke(Color.white.opacity(0.06), lineWidth: 0.5)
+        )
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            Color.white.opacity(0.07)
+            Image(systemName: "music.note")
+                .font(.system(size: max(size * 0.26, 12), weight: .light))
+                .foregroundStyle(Color.white.opacity(0.22))
+        }
+    }
+}
+
+/// 歌单卡片（竖版：封面 + 名称 + 播放量）
+struct PlaylistCard: View {
+    let playlist: MusicSearchService.PlaylistSummary
+    var width: CGFloat = 132
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            RemoteCover(url: playlist.cover, size: width, corner: 16)
+            Text(playlist.name)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .frame(width: width, alignment: .leading)
+            if playlist.playCount > 0 {
+                Text(playCountText)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.white.opacity(0.35))
+            }
+        }
+    }
+
+    private var playCountText: String {
+        if playlist.playCount >= 100_000_000 {
+            return String(format: "%.0f亿", Double(playlist.playCount) / 100_000_000)
+        }
+        if playlist.playCount >= 10_000 {
+            return String(format: "%.0f万", Double(playlist.playCount) / 10_000)
+        }
+        return "\(playlist.playCount)"
+    }
+}
+
+/// 在线歌单详情：拉取歌单歌曲，整单播放
+struct OnlinePlaylistView: View {
+    let playlistID: String
+    let title: String
+    let cover: String
+
+    @EnvironmentObject private var player: PlayerEngine
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var songs: [Song] = []
+    @State private var isLoading = true
+    @State private var errorText: String?
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    header
+
+                    if isLoading {
+                        loadingView
+                    } else if let errorText {
+                        errorView(errorText)
+                    } else if songs.isEmpty {
+                        errorView("这个歌单没有取到歌曲")
+                    } else {
+                        songList
+                    }
+
+                    Color.clear.frame(height: 90)
+                }
+                .padding(.top, 6)
+            }
+
+            VStack {
+                topBar
+                Spacer()
+            }
+        }
+        .task { load() }
+    }
+
+    // MARK: - 组件
+
+    private var topBar: some View {
+        HStack {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .frame(maxWidth: 200)
+
+            Spacer()
+
+            Color.clear.frame(width: 36, height: 36)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .background(
+            LinearGradient(colors: [Color.black.opacity(0.75), Color.black.opacity(0)],
+                           startPoint: .top, endPoint: .bottom)
+            .ignoresSafeArea(edges: .top)
+        )
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 14) {
+            RemoteCover(url: cover, size: 96, corner: 18)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+
+                Text(songs.isEmpty ? "加载中…" : "\(songs.count) 首")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.4))
+
+                Button {
+                    playAll()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.fill").font(.system(size: 11, weight: .bold))
+                        Text("播放全部").font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color.white, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(songs.isEmpty)
+                .opacity(songs.isEmpty ? 0.4 : 1)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 56)
+    }
+
+    private var loadingView: some View {
+        VStack(spacing: 10) {
+            ProgressView().tint(.white)
+            Text("正在加载歌单…")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.white.opacity(0.4))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
+    }
+
+    private func errorView(_ text: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.bubble")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(Color.white.opacity(0.2))
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(Color.orange.opacity(0.9))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 30)
+            Button {
+                isLoading = true
+                errorText = nil
+                load()
+            } label: {
+                Text("重试")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+                    .background(Color.white, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 50)
+    }
+
+    private var songList: some View {
+        VStack(spacing: 2) {
+            ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
+                Button {
+                    player.play(song, queue: songs)
+                } label: {
+                    HStack(spacing: 10) {
+                        Text("\(index + 1)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Color.white.opacity(0.3))
+                            .frame(width: 22, alignment: .trailing)
+
+                        SongRowView(song: song,
+                                    isCurrent: player.currentSong?.id == song.id,
+                                    isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+
+    // MARK: - 行为
+
+    private func load() {
+        MusicSearchService.shared.fetchPlaylist(id: playlistID) { result, error in
+            isLoading = false
+            if let result {
+                songs = result.songs
+                errorText = nil
+            } else {
+                errorText = error ?? "歌单获取失败"
+            }
+        }
+    }
+
+    private func playAll() {
+        guard let first = songs.first else { return }
+        player.play(first, queue: songs)
+    }
+}
