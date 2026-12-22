@@ -346,6 +346,23 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
+    /// 改名（"我喜欢"不允许改名）
+    func renamePlaylist(_ id: String, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, id != "liked" else { return }
+        guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[index].name = String(trimmed.prefix(40))
+        save()
+    }
+
+    /// 把一首歌从歌单里拿掉（歌本身还在歌库里）
+    func removeSong(_ songID: String, fromPlaylist id: String) {
+        guard id != "liked" else { return }
+        guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[index].songIDs.removeAll { $0 == songID }
+        save()
+    }
+
     /// 把一首在线歌确保在歌库里（收藏/下载前调用）
     func ensureSong(_ song: Song) {
         guard !songs.contains(where: { $0.id == song.id }) else { return }

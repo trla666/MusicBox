@@ -281,6 +281,11 @@ struct PlaylistDetailView: View {
     @EnvironmentObject private var player: PlayerEngine
     @Environment(\.dismiss) private var dismiss
 
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var confirmingDelete = false
+    @State private var toast: String?
+
     private var playlist: Playlist? {
         library.playlists.first(where: { $0.id == playlistID })
     }
@@ -290,19 +295,40 @@ struct PlaylistDetailView: View {
         return library.songs(in: playlist)
     }
 
+    private var isLikedList: Bool { playlistID == "liked" }
+
+    private var pendingCount: Int {
+        songs.filter { $0.localFile == nil }.count
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 4) {
-                    ForEach(songs) { song in
-                        Button {
-                            player.play(song, queue: songs)
-                        } label: {
-                            SongRowView(song: song,
-                                        isCurrent: player.currentSong?.id == song.id,
-                                        isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                    if songs.isEmpty {
+                        emptyState
+                    } else {
+                        ForEach(songs) { song in
+                            Button {
+                                player.play(song, queue: songs)
+                            } label: {
+                                SongRowView(song: song,
+                                            isCurrent: player.currentSong?.id == song.id,
+                                            isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button {
+                                    player.play(song, queue: songs)
+                                } label: { Label("立即播放", systemImage: "play.fill") }
+                                if !isLikedList {
+                                    Button(role: .destructive) {
+                                        library.removeSong(song.id, fromPlaylist: playlistID)
+                                        flash("已移出歌单")
+                                    } label: { Label("从歌单移除", systemImage: "minus.circle") }
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 10)
@@ -316,21 +342,116 @@ struct PlaylistDetailView: View {
             )
             .navigationTitle(playlist?.name ?? "歌单")
             .navigationBarTitleDisplayMode(.inline)
+            .overlay(alignment: .bottom) {
+                if let toast {
+                    Text(toast)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.5))
+                        .padding(.bottom, 26)
+                        .transition(.opacity)
+                }
+            }
+            .alert("重命名歌单", isPresented: $renaming) {
+                TextField("歌单名", text: $newName)
+                Button("取消", role: .cancel) {}
+                Button("保存") {
+                    library.renamePlaylist(playlistID, to: newName)
+                    flash("已重命名")
+                }
+            }
+            .alert("删除这个歌单？", isPresented: $confirmingDelete) {
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) {
+                    if let playlist { library.deletePlaylist(playlist) }
+                    dismiss()
+                }
+            } message: {
+                Text("歌本身不会删，只是这个歌单没了。")
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("完成") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        player.play(songs[0], queue: songs)
+                        guard let first = songs.first else { return }
+                        player.isShuffle = false
+                        player.play(first, queue: songs)
                     } label: {
                         Image(systemName: "play.fill")
                     }
                     .disabled(songs.isEmpty)
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            player.isShuffle = true
+                            if let first = songs.randomElement() { player.play(first, queue: songs) }
+                        } label: { Label("随机播放", systemImage: "shuffle") }
+                        .disabled(songs.isEmpty)
+
+                        Button {
+                            downloadAll()
+                        } label: {
+                            Label(pendingCount > 0 ? "全部下载（\(pendingCount)）" : "已全部下载",
+                                  systemImage: pendingCount > 0 ? "arrow.down.circle" : "checkmark.circle")
+                        }
+                        .disabled(pendingCount == 0)
+
+                        if !isLikedList {
+                            Divider()
+                            Button {
+                                newName = playlist?.name ?? ""
+                                renaming = true
+                            } label: { Label("重命名", systemImage: "pencil") }
+                            Button(role: .destructive) {
+                                confirmingDelete = true
+                            } label: { Label("删除歌单", systemImage: "trash") }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                }
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "music.note.list")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(Trla.ink4)
+            Text("这个歌单还是空的")
+                .font(.system(size: 13))
+                .foregroundStyle(Trla.ink3)
+            Text("在歌曲上长按，选「加到歌单」")
+                .font(.system(size: 11))
+                .foregroundStyle(Trla.ink4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 90)
+    }
+
+    private func downloadAll() {
+        let targets = songs.filter { $0.localFile == nil }
+        guard !targets.isEmpty else { return }
+        for song in targets {
+            library.ensureSong(song)
+            DownloadManager.shared.enqueue(song)
+        }
+        flash("已把 \(targets.count) 首加入下载队列")
+    }
+
+    private func flash(_ text: String) {
+        withAnimation(.easeOut(duration: 0.15)) { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            if toast == text { withAnimation(.easeIn(duration: 0.2)) { toast = nil } }
+        }
     }
 }
 
