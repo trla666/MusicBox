@@ -1,0 +1,326 @@
+import Foundation
+import AVFoundation
+import MediaPlayer
+import Combine
+import UIKit
+
+/// 播放内核：AVPlayer + 后台播放 + 锁屏信息 + 耳机/锁屏控制
+final class PlayerEngine: ObservableObject {
+    static let shared = PlayerEngine()
+
+    @Published private(set) var currentSong: Song?
+    @Published private(set) var isPlaying = false
+    @Published private(set) var currentTime: Double = 0
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var queue: [Song] = []
+
+    @Published var repeatMode: RepeatMode = .all
+    @Published var isShuffle = false
+
+    /// 正在向音源脚本要播放地址
+    @Published private(set) var isResolving = false
+    /// 解析/播放失败提示
+    @Published var errorMessage: String?
+
+    enum RepeatMode: String, CaseIterable {
+        case off, all, one
+
+        var icon: String {
+            switch self {
+            case .off: return "repeat"
+            case .all: return "repeat"
+            case .one: return "repeat.1"
+            }
+        }
+    }
+
+    private let player = AVPlayer()
+    private var timeObserver: Any?
+    private var cancellables = Set<AnyCancellable>()
+
+    private init() {
+        configureAudioSession()
+        setupRemoteCommands()
+        setupObservers()
+    }
+
+    // MARK: - 准备
+
+    private func configureAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [])
+        try? session.setActive(true)
+    }
+
+    private func setupObservers() {
+        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            guard let self else { return }
+            self.currentTime = CMTimeGetSeconds(time)
+            if let item = self.player.currentItem {
+                let total = CMTimeGetSeconds(item.duration)
+                if total.isFinite, total > 0, self.duration == 0 {
+                    self.duration = total
+                }
+            }
+        }
+
+        NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.handleItemEnded()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshNowPlaying()
+            }
+            .store(in: &cancellables)
+    }
+
+    private func setupRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+
+        center.playCommand.isEnabled = true
+        center.pauseCommand.isEnabled = true
+        center.togglePlayPauseCommand.isEnabled = true
+        center.nextTrackCommand.isEnabled = true
+        center.previousTrackCommand.isEnabled = true
+        center.changePlaybackPositionCommand.isEnabled = true
+
+        center.playCommand.addTarget { [weak self] _ -> MPRemoteCommandHandlerStatus in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.resume() }
+            return .success
+        }
+
+        center.pauseCommand.addTarget { [weak self] _ -> MPRemoteCommandHandlerStatus in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.pause() }
+            return .success
+        }
+
+        center.togglePlayPauseCommand.addTarget { [weak self] _ -> MPRemoteCommandHandlerStatus in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.togglePlayPause() }
+            return .success
+        }
+
+        center.nextTrackCommand.addTarget { [weak self] _ -> MPRemoteCommandHandlerStatus in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.next() }
+            return .success
+        }
+
+        center.previousTrackCommand.addTarget { [weak self] _ -> MPRemoteCommandHandlerStatus in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.previous() }
+            return .success
+        }
+
+        center.changePlaybackPositionCommand.addTarget { [weak self] event -> MPRemoteCommandHandlerStatus in
+            guard let self, let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let target = e.positionTime
+            Task { @MainActor in self.seek(to: target) }
+            return .success
+        }
+    }
+
+    // MARK: - 播放控制
+
+    /// 播放指定歌曲；传入 songs 时会把它设为当前播放队列
+    /// 没有直链的在线歌会先向音源脚本要地址，拿到再播
+    func play(_ song: Song, queue songs: [Song]? = nil) {
+        if let songs, !songs.isEmpty {
+            self.queue = songs
+        }
+        if queue.isEmpty {
+            queue = [song]
+        }
+
+        if song.playableURL(in: LibraryStore.shared.musicDir) != nil {
+            startPlayback(song)
+            loadLyricIfNeeded(song)
+            return
+        }
+
+        guard let sourceKey = song.sourceKey else {
+            currentSong = song
+            isPlaying = false
+            errorMessage = "这首歌没有可播放的地址"
+            return
+        }
+
+        currentSong = song
+        isPlaying = false
+        isResolving = true
+        errorMessage = nil
+
+        SourceEngine.shared.resolveMusicURL(source: sourceKey,
+                                            musicInfo: song.musicInfo()) { [weak self] url, error in
+            guard let self else { return }
+            self.isResolving = false
+            guard let url, !url.isEmpty else {
+                self.errorMessage = error ?? "这个源没拿到播放地址"
+                return
+            }
+            var resolved = song
+            resolved.remoteURL = url
+            self.replaceInQueue(resolved)
+            self.startPlayback(resolved)
+            self.loadLyricIfNeeded(resolved)
+        }
+    }
+
+    private func startPlayback(_ song: Song) {
+        currentSong = song
+        guard let url = song.playableURL(in: LibraryStore.shared.musicDir) else {
+            isPlaying = false
+            return
+        }
+
+        let item = AVPlayerItem(url: url)
+        player.replaceCurrentItem(with: item)
+        currentTime = 0
+        duration = song.duration
+        player.play()
+        isPlaying = true
+        errorMessage = nil
+        refreshNowPlaying()
+    }
+
+    /// 解析出直链后把队列里的占位替换掉，避免下次播放重复解析
+    private func replaceInQueue(_ song: Song) {
+        if let index = queue.firstIndex(where: { $0.id == song.id }) {
+            queue[index] = song
+        }
+        currentSong = song
+    }
+
+    /// 在线歌没有歌词时拉一份
+    private func loadLyricIfNeeded(_ song: Song) {
+        guard (song.lyric ?? "").isEmpty, let songmid = song.songmid, !songmid.isEmpty else { return }
+        MusicSearchService.shared.fetchLyric(songID: songmid) { [weak self] text in
+            guard let self, let text, !text.isEmpty else { return }
+            guard self.currentSong?.id == song.id else { return }
+            self.currentSong?.lyric = text
+            LibraryStore.shared.updateLyric(songID: song.id, lyric: text)
+        }
+    }
+
+    func togglePlayPause() {
+        if isPlaying {
+            pause()
+        } else {
+            resume()
+        }
+    }
+
+    func resume() {
+        guard currentSong != nil else { return }
+        if player.currentItem == nil {
+            if let song = currentSong { play(song) }
+            return
+        }
+        player.play()
+        isPlaying = true
+        refreshNowPlaying()
+    }
+
+    func pause() {
+        player.pause()
+        isPlaying = false
+        refreshNowPlaying()
+    }
+
+    func seek(to seconds: Double) {
+        let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        player.seek(to: target)
+        currentTime = max(0, seconds)
+        refreshNowPlaying()
+    }
+
+    func next() {
+        guard !queue.isEmpty, let current = currentSong else { return }
+        if isShuffle {
+            if let random = queue.randomElement(), queue.count > 1 {
+                play(random)
+                return
+            }
+        }
+        guard let index = queue.firstIndex(where: { $0.id == current.id }) else { return }
+        let nextIndex = index + 1
+        if nextIndex < queue.count {
+            play(queue[nextIndex])
+        } else if repeatMode == .all {
+            play(queue[0])
+        } else {
+            pause()
+        }
+    }
+
+    func previous() {
+        guard !queue.isEmpty, let current = currentSong else { return }
+        if currentTime > 3 {
+            seek(to: 0)
+            return
+        }
+        guard let index = queue.firstIndex(where: { $0.id == current.id }) else { return }
+        if index > 0 {
+            play(queue[index - 1])
+        } else if repeatMode == .all {
+            play(queue[queue.count - 1])
+        } else {
+            seek(to: 0)
+        }
+    }
+
+    func cycleRepeatMode() {
+        switch repeatMode {
+        case .off: repeatMode = .all
+        case .all: repeatMode = .one
+        case .one: repeatMode = .off
+        }
+    }
+
+    private func handleItemEnded() {
+        if repeatMode == .one {
+            seek(to: 0)
+            resume()
+        } else {
+            next()
+        }
+    }
+
+    // MARK: - 锁屏信息
+
+    private func refreshNowPlaying() {
+        guard let song = currentSong else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: song.title,
+            MPMediaItemPropertyArtist: song.artist,
+            MPMediaItemPropertyPlaybackDuration: duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+        ]
+
+        if let image = coverImage(for: song) {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        }
+
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func coverImage(for song: Song) -> UIImage? {
+        guard let file = song.coverFile else { return nil }
+        let url = LibraryStore.shared.coverDir.appendingPathComponent(file)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return UIImage(data: data)
+    }
+}

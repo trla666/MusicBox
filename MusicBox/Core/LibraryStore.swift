@@ -1,0 +1,222 @@
+import Foundation
+import AVFoundation
+import Combine
+
+/// 本地歌库：所有数据都存在 App 沙盒的 Documents 里，不联网、不登录。
+final class LibraryStore: ObservableObject {
+    static let shared = LibraryStore()
+
+    @Published private(set) var songs: [Song] = []
+    @Published private(set) var playlists: [Playlist] = [.liked]
+
+    private let fm = FileManager.default
+
+    private init() {
+        load()
+        rescanFolder()
+    }
+
+    // MARK: - 路径
+
+    var documentsDir: URL { AppPaths.documentsDir }
+    var musicDir: URL { AppPaths.musicDir }
+    var coverDir: URL { AppPaths.coverDir }
+    private var indexURL: URL { AppPaths.indexURL }
+
+    // MARK: - 持久化
+
+    private struct Snapshot: Codable {
+        var songs: [Song]
+        var playlists: [Playlist]
+    }
+
+    func load() {
+        guard let data = try? Data(contentsOf: indexURL) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let snapshot = try? decoder.decode(Snapshot.self, from: data) else { return }
+        songs = snapshot.songs
+        playlists = snapshot.playlists.isEmpty ? [.liked] : snapshot.playlists
+    }
+
+    func save() {
+        let snapshot = Snapshot(songs: songs, playlists: playlists)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(snapshot) else { return }
+        try? data.write(to: indexURL, options: .atomic)
+    }
+
+    // MARK: - 导入
+
+    /// 从文件 App 或其它 App 拷进来的音频，复制到 Music 目录并入库
+    @discardableResult
+    func importAudio(from url: URL) -> Song? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+        do {
+            try fm.createDirectory(at: musicDir, withIntermediateDirectories: true)
+        } catch {
+            return nil
+        }
+
+        let fileName = url.lastPathComponent
+        let dest = musicDir.appendingPathComponent(fileName)
+        if fm.fileExists(atPath: dest.path) {
+            try? fm.removeItem(at: dest)
+        }
+        do {
+            try fm.copyItem(at: url, to: dest)
+        } catch {
+            return nil
+        }
+
+        let title = (fileName as NSString).deletingPathExtension
+        let song = Song(title: title, localFile: fileName, source: "本地")
+        songs.append(song)
+        save()
+        refreshMetadata(for: song.id)
+        return song
+    }
+
+    /// 扫一遍 Music 目录，把用户手动丢进来的音频补进歌库
+    func rescanFolder() {
+        try? fm.createDirectory(at: musicDir, withIntermediateDirectories: true)
+        guard let files = try? fm.contentsOfDirectory(at: musicDir,
+                                                      includingPropertiesForKeys: nil,
+                                                      options: [.skipsHiddenFiles]) else { return }
+        let audioExts: Set<String> = ["mp3", "m4a", "aac", "flac", "wav", "aiff", "alac", "ogg", "opus"]
+        var changed = false
+        for file in files where audioExts.contains(file.pathExtension.lowercased()) {
+            let name = file.lastPathComponent
+            if songs.contains(where: { $0.localFile == name }) { continue }
+            let song = Song(title: (name as NSString).deletingPathExtension,
+                            localFile: name,
+                            source: "本地")
+            songs.append(song)
+            changed = true
+            refreshMetadata(for: song.id)
+        }
+        if changed { save() }
+    }
+
+    /// 异步补时长和内嵌封面
+    private func refreshMetadata(for songID: String) {
+        guard let index = songs.firstIndex(where: { $0.id == songID }),
+              let file = songs[index].localFile else { return }
+        let url = musicDir.appendingPathComponent(file)
+
+        Task { @MainActor in
+            let asset = AVURLAsset(url: url)
+            var seconds: Double = 0
+            if let duration = try? await asset.load(.duration) {
+                let value = CMTimeGetSeconds(duration)
+                if value.isFinite, value > 0 { seconds = value }
+            }
+
+            var changed = false
+            if seconds > 0, let i = self.songs.firstIndex(where: { $0.id == songID }), self.songs[i].duration == 0 {
+                self.songs[i].duration = seconds
+                changed = true
+            }
+
+            if let meta = try? await asset.load(.commonMetadata) {
+                for item in meta {
+                    if item.commonKey == .commonKeyArtist {
+                        if let value = try? await item.load(.stringValue),
+                           let artist = value,
+                           !artist.isEmpty,
+                           let i = self.songs.firstIndex(where: { $0.id == songID }),
+                           self.songs[i].artist == "未知歌手" {
+                            self.songs[i].artist = artist
+                            changed = true
+                        }
+                    }
+                    if item.commonKey == .commonKeyArtwork {
+                        if let value = try? await item.load(.dataValue),
+                           let data = value,
+                           let i = self.songs.firstIndex(where: { $0.id == songID }),
+                           self.songs[i].coverFile == nil {
+                            try? FileManager.default.createDirectory(at: self.coverDir,
+                                                                    withIntermediateDirectories: true)
+                            let coverName = songID + ".jpg"
+                            let coverURL = self.coverDir.appendingPathComponent(coverName)
+                            try? data.write(to: coverURL, options: .atomic)
+                            self.songs[i].coverFile = coverName
+                            changed = true
+                        }
+                    }
+                }
+            }
+
+            if changed { self.save() }
+        }
+    }
+
+    // MARK: - 在线歌曲
+
+    /// 在线歌曲入库（同一直链只存一次）
+    func addRemote(_ song: Song) {
+        if let key = song.remoteURL, songs.contains(where: { $0.remoteURL == key }) { return }
+        songs.append(song)
+        save()
+    }
+
+    // MARK: - 删除
+
+    func delete(_ song: Song) {
+        if let file = song.localFile {
+            try? fm.removeItem(at: musicDir.appendingPathComponent(file))
+        }
+        songs.removeAll { $0.id == song.id }
+        for i in playlists.indices {
+            playlists[i].songIDs.removeAll { $0 == song.id }
+        }
+        save()
+    }
+
+    // MARK: - 喜欢
+
+    var likedSongs: [Song] {
+        let ids = playlists.first(where: { $0.id == "liked" })?.songIDs ?? []
+        return ids.compactMap { id in songs.first(where: { $0.id == id }) }
+    }
+
+    var downloadedSongs: [Song] {
+        songs.filter { $0.isDownloaded }
+    }
+
+    func isLiked(_ songID: String) -> Bool {
+        playlists.first(where: { $0.id == "liked" })?.songIDs.contains(songID) ?? false
+    }
+
+    func toggleLike(_ songID: String) {
+        guard let index = playlists.firstIndex(where: { $0.id == "liked" }) else { return }
+        if let pos = playlists[index].songIDs.firstIndex(of: songID) {
+            playlists[index].songIDs.remove(at: pos)
+        } else {
+            playlists[index].songIDs.insert(songID, at: 0)
+        }
+        save()
+    }
+
+    /// 把一首在线歌确保在歌库里（收藏/下载前调用）
+    func ensureSong(_ song: Song) {
+        guard !songs.contains(where: { $0.id == song.id }) else { return }
+        songs.append(song)
+        save()
+    }
+
+    /// 歌词拿到后回写
+    func updateLyric(songID: String, lyric: String) {
+        guard let index = songs.firstIndex(where: { $0.id == songID }) else { return }
+        guard songs[index].lyric != lyric else { return }
+        songs[index].lyric = lyric
+        save()
+    }
+
+    func song(withID id: String) -> Song? {
+        songs.first(where: { $0.id == id })
+    }
+}

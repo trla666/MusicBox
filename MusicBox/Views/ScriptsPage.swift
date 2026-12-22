@@ -1,0 +1,247 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// 音源脚本管理：开关、导入、删除、查看能力
+struct SourceScriptsView: View {
+    @ObservedObject private var engine = SourceEngine.shared
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showImporter = false
+    @State private var importError: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 20) {
+                    statusCard
+
+                    if engine.scripts.isEmpty {
+                        emptyState
+                    } else {
+                        VStack(spacing: 10) {
+                            ForEach(engine.scripts) { script in
+                                scriptCard(script)
+                            }
+                        }
+                    }
+
+                    Text("脚本按洛雪音乐的自定义源协议执行：脚本上报可用的平台和音质，App 播放时把歌曲信息交给脚本换取直链。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.3))
+                        .padding(.horizontal, 4)
+
+                    Color.clear.frame(height: 20)
+                }
+                .padding(18)
+            }
+            .background(background)
+            .navigationTitle("音源脚本")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("完成") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showImporter = true
+                    } label: {
+                        Label("导入", systemImage: "square.and.arrow.down")
+                    }
+                }
+            }
+            .fileImporter(isPresented: $showImporter,
+                          allowedContentTypes: [.data, .plainText],
+                          allowsMultipleSelection: false) { result in
+                handleImport(result)
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var background: some View {
+        LinearGradient(colors: [Color(red: 0.05, green: 0.05, blue: 0.08),
+                                Color(red: 0.10, green: 0.09, blue: 0.14)],
+                       startPoint: .top, endPoint: .bottom)
+            .ignoresSafeArea()
+    }
+
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(engine.isLoaded ? Color.green : Color.orange)
+                    .frame(width: 7, height: 7)
+                Text(engine.isLoaded ? "已加载" : "未加载到可用脚本")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+            }
+
+            if engine.isLoaded {
+                Text("可用平台：" + engine.availableSources.map { sourceName($0) }.joined(separator: "、"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.45))
+            }
+
+            if let message = engine.lastMessage {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.orange.opacity(0.8))
+                    .lineLimit(3)
+            }
+
+            if let importError {
+                Text(importError)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.orange.opacity(0.9))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func scriptCard(_ script: SourceScript) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(script.name)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    Text(script.id)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.3))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Toggle("", isOn: Binding(
+                    get: { script.isEnabled },
+                    set: { engine.setEnabled($0, for: script) }
+                ))
+                .labelsHidden()
+                .tint(.green)
+            }
+
+            let caps = engine.capabilities.filter { $0.scriptID == script.id }
+            if !caps.isEmpty {
+                FlowRow(spacing: 6) {
+                    ForEach(caps) { cap in
+                        Text("\(sourceName(cap.key)) · \(cap.qualities.joined(separator: "/"))")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.white.opacity(0.55))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.07), in: Capsule())
+                    }
+                }
+            }
+
+            HStack(spacing: 16) {
+                Button {
+                    engine.deleteScript(script)
+                } label: {
+                    Label("删除", systemImage: "trash")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.red.opacity(0.8))
+                }
+                .buttonStyle(.plain)
+                Spacer()
+            }
+        }
+        .padding(16)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "doc.badge.plus")
+                .font(.system(size: 34, weight: .light))
+                .foregroundStyle(Color.white.opacity(0.2))
+            Text("还没有音源脚本")
+                .font(.system(size: 14))
+                .foregroundStyle(Color.white.opacity(0.5))
+            Text("点右上角导入 .js 脚本")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.white.opacity(0.3))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+    }
+
+    private func handleImport(_ result: Result<[URL], Error>) {
+        importError = nil
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            guard url.pathExtension.lowercased() == "js" else {
+                importError = "只支持 .js 音源脚本"
+                return
+            }
+            if !engine.importScript(from: url) {
+                importError = engine.lastMessage ?? "导入失败"
+            }
+        case .failure(let error):
+            importError = error.localizedDescription
+        }
+    }
+
+    private func sourceName(_ key: String) -> String {
+        switch key {
+        case "wy": return "网易云"
+        case "tx": return "QQ音乐"
+        case "kw": return "酷我"
+        case "kg": return "酷狗"
+        case "mg": return "咪咕"
+        case "local": return "本地"
+        default: return key
+        }
+    }
+}
+
+/// 简单流式布局，脚本能力标签用
+struct FlowRow: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var rowWidth: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var totalHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if rowWidth + size.width > maxWidth, rowWidth > 0 {
+                totalHeight += rowHeight + spacing
+                totalWidth = max(totalWidth, rowWidth - spacing)
+                rowWidth = 0
+                rowHeight = 0
+            }
+            rowWidth += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        totalHeight += rowHeight
+        totalWidth = max(totalWidth, rowWidth - spacing)
+        return CGSize(width: min(totalWidth, maxWidth), height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x + size.width > bounds.maxX, x > bounds.minX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}

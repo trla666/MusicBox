@@ -1,0 +1,387 @@
+import SwiftUI
+
+// MARK: - 收藏
+
+struct LikedView: View {
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerEngine
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("收藏")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+
+                if library.likedSongs.isEmpty {
+                    emptyState
+                } else {
+                    VStack(spacing: 4) {
+                        ForEach(library.likedSongs) { song in
+                            Button {
+                                player.play(song, queue: library.likedSongs)
+                            } label: {
+                                SongRowView(song: song,
+                                            isCurrent: player.currentSong?.id == song.id,
+                                            isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                }
+
+                Color.clear.frame(height: 8)
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "heart")
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(Color.white.opacity(0.2))
+            Text("还没有收藏")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.6))
+            Text("在播放页点个心，歌就会出现在这里")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.white.opacity(0.35))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 100)
+    }
+}
+
+// MARK: - 下载
+
+struct DownloadsView: View {
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerEngine
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("下载")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+
+                if library.downloadedSongs.isEmpty {
+                    emptyState
+                } else {
+                    VStack(spacing: 4) {
+                        ForEach(library.downloadedSongs) { song in
+                            Button {
+                                player.play(song, queue: library.downloadedSongs)
+                            } label: {
+                                SongRowView(song: song,
+                                            isCurrent: player.currentSong?.id == song.id,
+                                            isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                }
+
+                Color.clear.frame(height: 8)
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "arrow.down.circle")
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(Color.white.opacity(0.2))
+            Text("还没有下载")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.6))
+            Text("在线歌接进来之后，下载会存到这里")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.white.opacity(0.35))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 100)
+    }
+}
+
+// MARK: - 搜索（在线 + 本地）
+
+struct SearchPageView: View {
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerEngine
+    @ObservedObject private var sourceEngine = SourceEngine.shared
+
+    @State private var keyword = ""
+    @State private var onlineResults: [Song] = []
+    @State private var isSearching = false
+    @State private var searchError: String?
+
+    private var trimmedKeyword: String {
+        keyword.trimmingCharacters(in: .whitespaces)
+    }
+
+    private var localResults: [Song] {
+        guard !trimmedKeyword.isEmpty else { return [] }
+        return library.songs.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmedKeyword) ||
+            $0.artist.localizedCaseInsensitiveContains(trimmedKeyword) ||
+            $0.album.localizedCaseInsensitiveContains(trimmedKeyword)
+        }
+    }
+
+    private var mergedQueue: [Song] {
+        onlineResults + localResults
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            searchBar
+            statusBar
+
+            if trimmedKeyword.isEmpty {
+                hint
+            } else {
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if !onlineResults.isEmpty {
+                            sectionTitle("在线 · 网易云")
+                            songList(onlineResults)
+                        }
+                        if !localResults.isEmpty {
+                            sectionTitle("本地")
+                            songList(localResults)
+                        }
+                        if onlineResults.isEmpty && localResults.isEmpty && !isSearching && searchError == nil {
+                            Text("没有找到「\(trimmedKeyword)」")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.white.opacity(0.4))
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 50)
+                        }
+                    }
+                    .padding(.bottom, 20)
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15))
+                .foregroundStyle(Color.white.opacity(0.4))
+
+            TextField("", text: $keyword,
+                      prompt: Text("搜歌名、歌手").foregroundStyle(Color.white.opacity(0.35)))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .foregroundStyle(.white)
+                .submitLabel(.search)
+                .onSubmit { runSearch() }
+
+            if isSearching {
+                ProgressView()
+                    .scaleEffect(0.7)
+                    .tint(.white)
+            } else if !keyword.isEmpty {
+                Button {
+                    keyword = ""
+                    onlineResults = []
+                    searchError = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Color.white.opacity(0.3))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.white.opacity(0.07), in: Capsule())
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+    }
+
+    @ViewBuilder
+    private var statusBar: some View {
+        if player.isResolving {
+            HStack(spacing: 8) {
+                ProgressView().scaleEffect(0.65).tint(.white)
+                Text("正在向音源要播放地址…")
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Color.white.opacity(0.5))
+            .padding(.horizontal, 20)
+        } else if let error = player.errorMessage {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                Text(error).lineLimit(2)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Color.orange.opacity(0.85))
+            .padding(.horizontal, 20)
+        } else if let searchError {
+            HStack(spacing: 8) {
+                Image(systemName: "wifi.exclamationmark")
+                Text(searchError).lineLimit(2)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Color.orange.opacity(0.85))
+            .padding(.horizontal, 20)
+        } else if !sourceEngine.isLoaded {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.circle")
+                Text("没有加载到音源脚本，去设置里开启")
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Color.orange.opacity(0.7))
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Color.white.opacity(0.38))
+            .padding(.horizontal, 22)
+    }
+
+    private func songList(_ songs: [Song]) -> some View {
+        VStack(spacing: 4) {
+            ForEach(songs) { song in
+                Button {
+                    player.play(song, queue: mergedQueue)
+                } label: {
+                    SongRowView(song: song,
+                                isCurrent: player.currentSong?.id == song.id,
+                                isPlaying: player.isPlaying && player.currentSong?.id == song.id)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+    }
+
+    private var hint: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 34, weight: .light))
+                .foregroundStyle(Color.white.opacity(0.18))
+            Text("输入歌名或歌手，回车搜索\n同时会搜本地歌库")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.white.opacity(0.35))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 40)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
+    }
+
+    private func runSearch() {
+        guard !trimmedKeyword.isEmpty else { return }
+        isSearching = true
+        searchError = nil
+        MusicSearchService.shared.search(keyword: trimmedKeyword) { result in
+            isSearching = false
+            switch result {
+            case .success(let songs):
+                onlineResults = songs
+            case .failure(let message):
+                searchError = message
+                onlineResults = []
+            }
+        }
+    }
+}
+
+// MARK: - 设置
+
+struct SettingsPageView: View {
+    @EnvironmentObject private var library: LibraryStore
+    @ObservedObject private var sourceEngine = SourceEngine.shared
+    @State private var showScripts = false
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 24) {
+                Text("设置")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+                group(title: "歌库") {
+                    row(icon: "music.note.list", title: "本地歌曲", detail: "\(library.songs.count) 首")
+                    row(icon: "arrow.down.circle", title: "已下载", detail: "\(library.downloadedSongs.count) 首")
+                    row(icon: "heart", title: "收藏", detail: "\(library.likedSongs.count) 首")
+                }
+
+                group(title: "音源") {
+                    row(icon: "antenna.radiowaves.left.and.right",
+                        title: "在线音源",
+                        detail: sourceEngine.isLoaded
+                            ? "\(sourceEngine.availableSources.count) 个平台可用"
+                            : "未加载")
+                    Button {
+                        showScripts = true
+                    } label: {
+                        row(icon: "doc.text",
+                            title: "自定义源脚本",
+                            detail: "\(sourceEngine.scripts.count) 个 · 启用 \(sourceEngine.scripts.filter(\.isEnabled).count) 个")
+                    }
+                    .buttonStyle(.plain)
+                    row(icon: "server.rack",
+                        title: "搜索接口",
+                        detail: MusicSearchService.shared.baseURL.contains("workers.dev") ? "wow-origin" : "自定义")
+                }
+
+                group(title: "关于") {
+                    row(icon: "info.circle", title: "版本", detail: "0.2.0")
+                    row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
+                }
+
+                Color.clear.frame(height: 8)
+            }
+        }
+        .sheet(isPresented: $showScripts) {
+            SourceScriptsView()
+        }
+    }
+
+    private func group<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.38))
+                .padding(.horizontal, 24)
+            VStack(spacing: 0) { content() }
+                .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 18)
+        }
+    }
+
+    private func row(icon: String, title: String, detail: String) -> some View {
+        HStack(spacing: 13) {
+            Image(systemName: icon)
+                .font(.system(size: 15))
+                .foregroundStyle(Color.white.opacity(0.5))
+                .frame(width: 24)
+            Text(title)
+                .font(.system(size: 15))
+                .foregroundStyle(.white)
+            Spacer()
+            Text(detail)
+                .font(.system(size: 12))
+                .foregroundStyle(Color.white.opacity(0.35))
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 15)
+    }
+}

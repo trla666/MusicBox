@@ -35,6 +35,8 @@ struct RootView: View {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+                MiniPlayerView()
+
                 tabBar
             }
         }
@@ -54,25 +56,15 @@ struct RootView: View {
     private var content: some View {
         switch tab {
         case .home:
-            PlaceholderView(title: "发现",
-                            subtitle: "推荐、歌单广场和最近添加会出现在这里",
-                            symbol: "square.stack")
+            DiscoverView()
         case .search:
-            PlaceholderView(title: "搜索",
-                            subtitle: "音源接好之后，这里就能搜歌了",
-                            symbol: "magnifyingglass")
+            SearchPageView()
         case .library:
-            PlaceholderView(title: "收藏",
-                            subtitle: "喜欢的歌和自建歌单",
-                            symbol: "heart")
+            LikedView()
         case .downloads:
-            PlaceholderView(title: "下载",
-                            subtitle: "离线的歌曲、封面和歌词",
-                            symbol: "arrow.down.circle")
+            DownloadsView()
         case .settings:
-            PlaceholderView(title: "设置",
-                            subtitle: "音源、缓存与数据备份",
-                            symbol: "gearshape")
+            SettingsPageView()
         }
     }
 
@@ -100,30 +92,5 @@ struct RootView: View {
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
-    }
-}
-
-struct PlaceholderView: View {
-    let title: String
-    let subtitle: String
-    let symbol: String
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 46, weight: .light))
-                .foregroundStyle(Color.white.opacity(0.22))
-
-            Text(title)
-                .font(.system(size: 28, weight: .bold))
-                .foregroundStyle(.white)
-
-            Text(subtitle)
-                .font(.system(size: 14))
-                .foregroundStyle(Color.white.opacity(0.4))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
