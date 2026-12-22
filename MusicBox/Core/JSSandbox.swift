@@ -17,6 +17,8 @@ final class JSSandbox {
 
     private(set) var isReady = false
 
+    private static let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+
     init?() {
         guard let ctx = JSContext() else { return nil }
         context = ctx
@@ -134,6 +136,11 @@ final class JSSandbox {
             if let timeout = options["timeout"] as? Double, timeout > 0 {
                 request.timeoutInterval = max(3, timeout / 1000.0)
             }
+        }
+
+        // 有些音源接口对没有 UA 的请求会返回空数据，统一补一个移动端 UA
+        if request.value(forHTTPHeaderField: "User-Agent") == nil {
+            request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
         }
 
         let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
@@ -295,33 +302,162 @@ final class JSSandbox {
         globalThis.atob = function(s) { return __nativeAtob__(String(s)); };
       }
 
+      function __utf8ToBinary__(str) {
+        var out = '', i = 0;
+        while (i < str.length) {
+          var c = str.charCodeAt(i++);
+          if (c < 0x80) { out += String.fromCharCode(c); }
+          else if (c < 0x800) { out += String.fromCharCode(0xC0 | (c >> 6), 0x80 | (c & 0x3F)); }
+          else if (c >= 0xD800 && c <= 0xDBFF && i < str.length) {
+            var c2 = str.charCodeAt(i++);
+            var cp = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00);
+            out += String.fromCharCode(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3F), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F));
+          } else {
+            out += String.fromCharCode(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+          }
+        }
+        return out;
+      }
+      function __binaryToUtf8__(bin) {
+        var out = '', i = 0;
+        while (i < bin.length) {
+          var c = bin.charCodeAt(i++);
+          if (c < 0x80) { out += String.fromCharCode(c); }
+          else if (c >= 0xC0 && c < 0xE0) { out += String.fromCharCode(((c & 0x1F) << 6) | (bin.charCodeAt(i++) & 0x3F)); }
+          else if (c >= 0xE0 && c < 0xF0) { out += String.fromCharCode(((c & 0x0F) << 12) | ((bin.charCodeAt(i++) & 0x3F) << 6) | (bin.charCodeAt(i++) & 0x3F)); }
+          else {
+            var cp = ((c & 0x07) << 18) | ((bin.charCodeAt(i++) & 0x3F) << 12) | ((bin.charCodeAt(i++) & 0x3F) << 6) | (bin.charCodeAt(i++) & 0x3F);
+            cp -= 0x10000;
+            out += String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
+          }
+        }
+        return out;
+      }
+      var __B64__ = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+      function __binaryToBase64__(bin) {
+        var out = '', i = 0;
+        for (; i + 2 < bin.length; i += 3) {
+          var n = (bin.charCodeAt(i) << 16) | (bin.charCodeAt(i + 1) << 8) | bin.charCodeAt(i + 2);
+          out += __B64__[(n >> 18) & 63] + __B64__[(n >> 12) & 63] + __B64__[(n >> 6) & 63] + __B64__[n & 63];
+        }
+        var rest = bin.length - i;
+        if (rest === 1) {
+          var a = bin.charCodeAt(i) << 16;
+          out += __B64__[(a >> 18) & 63] + __B64__[(a >> 12) & 63] + '==';
+        } else if (rest === 2) {
+          var b = (bin.charCodeAt(i) << 16) | (bin.charCodeAt(i + 1) << 8);
+          out += __B64__[(b >> 18) & 63] + __B64__[(b >> 12) & 63] + __B64__[(b >> 6) & 63] + '=';
+        }
+        return out;
+      }
+      function __base64ToBinary__(b64) {
+        var clean = String(b64).replace(/[^A-Za-z0-9+/=]/g, '');
+        var out = '', i = 0;
+        for (; i < clean.length; i += 4) {
+          var c1 = __B64__.indexOf(clean.charAt(i));
+          var c2 = __B64__.indexOf(clean.charAt(i + 1));
+          var c3 = __B64__.indexOf(clean.charAt(i + 2));
+          var c4 = __B64__.indexOf(clean.charAt(i + 3));
+          var n = (c1 << 18) | (c2 << 12) | ((c3 & 63) << 6) | (c4 & 63);
+          out += String.fromCharCode((n >> 16) & 0xFF);
+          if (clean.charAt(i + 2) !== '=') out += String.fromCharCode((n >> 8) & 0xFF);
+          if (clean.charAt(i + 3) !== '=') out += String.fromCharCode(n & 0xFF);
+        }
+        return out;
+      }
+      function __binaryToHex__(bin) {
+        var out = '';
+        for (var i = 0; i < bin.length; i++) {
+          var h = bin.charCodeAt(i).toString(16);
+          out += h.length === 1 ? '0' + h : h;
+        }
+        return out;
+      }
+      function __hexToBinary__(hex) {
+        var out = '';
+        var text = String(hex);
+        for (var i = 0; i + 1 < text.length; i += 2) out += String.fromCharCode(parseInt(text.substr(i, 2), 16));
+        return out;
+      }
+
       globalThis.lx = {
         EVENT_NAMES: eventNames,
         env: 'mobile',
         version: '2.0.0',
-        utils: {},
+        utils: {
+          buffer: {
+            from: function(input, format) {
+              var text = (typeof input === 'string') ? input : String(input);
+              var bin;
+              if (format === 'hex') bin = __hexToBinary__(text);
+              else if (format === 'base64') bin = __base64ToBinary__(text);
+              else bin = __utf8ToBinary__(text);
+              var arr = new Uint8Array(bin.length);
+              for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i) & 0xFF;
+              return arr;
+            },
+            bufToString: function(buf, format) {
+              var bin = '';
+              for (var i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i] & 0xFF);
+              if (format === 'hex') return __binaryToHex__(bin);
+              if (format === 'base64') return __binaryToBase64__(bin);
+              return __binaryToUtf8__(bin);
+            }
+          }
+        },
         request: function(url, options, callback) {
-          var opts = '{}';
+          var method = 'GET', headers = {}, bodyText = null, timeoutMs = 12000;
           try {
             if (options && typeof options === 'object') {
-              opts = JSON.stringify({
-                method: options.method || 'GET',
-                headers: options.headers || {},
-                body: (typeof options.body === 'string') ? options.body : null,
-                timeout: Number(options.timeout) || 10000,
-                follow_max: Number(options.follow_max) || 3
-              });
+              method = String(options.method || 'GET').toUpperCase();
+              headers = options.headers || {};
+              timeoutMs = Number(options.timeout) || 12000;
+              if (typeof options.body === 'string') {
+                bodyText = options.body;
+              } else if (options.body && typeof options.body === 'object') {
+                bodyText = JSON.stringify(options.body);
+                if (!headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = 'application/json';
+              } else if (options.form && typeof options.form === 'object') {
+                var parts = [];
+                for (var k in options.form) {
+                  if (!Object.prototype.hasOwnProperty.call(options.form, k)) continue;
+                  var v = options.form[k];
+                  parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(typeof v === 'object' ? JSON.stringify(v) : String(v)));
+                }
+                bodyText = parts.join('&');
+                if (!headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+              }
             }
           } catch (e) { }
-          __nativeRequest__(String(url), opts, function(errMsg, resJson) {
+
+          __nativeRequest__(String(url), JSON.stringify({
+            method: method,
+            headers: headers,
+            body: bodyText,
+            timeout: timeoutMs,
+            follow_max: Number(options && options.follow_max) || 5
+          }), function(errMsg, resJson) {
             if (errMsg) {
-              callback(new Error(String(errMsg)), null);
+              callback(new Error(String(errMsg)), null, null);
               return;
             }
-            var res = null;
-            try { res = JSON.parse(resJson || '{}'); }
-            catch (e) { res = { body: '', statusCode: 0, headers: {}, url: String(url) }; }
-            callback(null, res);
+            var raw = null;
+            try { raw = JSON.parse(resJson || '{}'); } catch (e) { raw = {}; }
+            var bodyTextOut = String(raw.body || '');
+            var parsed = bodyTextOut;
+            var head = bodyTextOut.replace(/^\s+/, '').charAt(0);
+            if (head === '{' || head === '[') {
+              try { parsed = JSON.parse(bodyTextOut); } catch (e) { parsed = bodyTextOut; }
+            }
+            var resp = {
+              statusCode: raw.statusCode || 0,
+              headers: raw.headers || {},
+              url: raw.url || String(url),
+              raw: bodyTextOut,
+              body: parsed,
+              bytes: null
+            };
+            callback(null, resp, parsed);
           });
         },
         on: function(name, handler) {

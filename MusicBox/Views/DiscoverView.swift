@@ -25,10 +25,13 @@ struct DiscoverView: View {
             }
             .padding(.top, 10)
         }
-        .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: [.audio],
-                      allowsMultipleSelection: true) { result in
-            handleImport(result)
+        .sheet(isPresented: $showImporter) {
+            SystemFilePicker(types: [.audio], allowsMultiple: true) { urls in
+                showImporter = false
+                guard !urls.isEmpty else { return }
+                handleImport(.success(urls))
+            }
+            .ignoresSafeArea()
         }
         .overlay(alignment: .top) {
             if let toast {

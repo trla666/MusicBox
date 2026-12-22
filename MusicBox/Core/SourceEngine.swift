@@ -145,16 +145,96 @@ final class SourceEngine: ObservableObject {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
+        var data: Data?
+        data = try? Data(contentsOf: url)
+        if data == nil || data?.isEmpty == true {
+            var coordinatorError: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinatorError) { readURL in
+                data = try? Data(contentsOf: readURL)
+            }
+        }
+        guard let payload = data, !payload.isEmpty else {
+            lastMessage = "读取脚本失败：文件不可读（若在 iCloud，请先下载到本机）"
+            return false
+        }
+        guard let text = String(data: payload, encoding: .utf8), !text.isEmpty else {
+            lastMessage = "这个文件不是文本，可能不是音源脚本"
+            return false
+        }
+
+        var fileName = url.lastPathComponent
+        if !fileName.lowercased().hasSuffix(".js") {
+            fileName = (fileName as NSString).deletingPathExtension + ".js"
+        }
+        return installScript(text: text, fileName: fileName)
+    }
+
+    /// 从网络链接下载脚本并安装
+    func importScriptFromURL(_ address: String, completion: @escaping (Bool, String?) -> Void) {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            completion(false, "链接无效，需要 http/https 开头")
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+                         forHTTPHeaderField: "User-Agent")
+
+        URLSession.shared.dataTask(with: request) { [weak self] data, _, error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let error {
+                    let ns = error as NSError
+                    let text = ns.code == NSURLErrorTimedOut ? "请求超时" : error.localizedDescription
+                    completion(false, "下载失败：\(text)")
+                    return
+                }
+                guard let data, !data.isEmpty,
+                      let text = String(data: data, encoding: .utf8), !text.isEmpty else {
+                    completion(false, "下载到的内容为空，或者不是文本")
+                    return
+                }
+                guard text.contains("@name") || text.contains("globalThis.lx") || text.contains("lx.on") else {
+                    completion(false, "这不像洛雪音源脚本（没有找到 lx 相关代码）")
+                    return
+                }
+
+                var fileName = url.lastPathComponent
+                if fileName.isEmpty || !fileName.lowercased().hasSuffix(".js") {
+                    let base = fileName.isEmpty ? "remote-source" : (fileName as NSString).deletingPathExtension
+                    fileName = base + ".js"
+                }
+                if self.installScript(text: text, fileName: fileName) {
+                    completion(true, nil)
+                } else {
+                    completion(false, self.lastMessage ?? "保存失败")
+                }
+            }
+        }.resume()
+    }
+
+    private func installScript(text: String, fileName: String) -> Bool {
         try? FileManager.default.createDirectory(at: sourcesDir, withIntermediateDirectories: true)
-        let target = sourcesDir.appendingPathComponent(url.lastPathComponent)
+        let target = sourcesDir.appendingPathComponent(fileName)
         try? FileManager.default.removeItem(at: target)
+        guard let data = text.data(using: .utf8) else {
+            lastMessage = "脚本编码异常"
+            return false
+        }
         do {
-            try FileManager.default.copyItem(at: url, to: target)
+            try data.write(to: target, options: .atomic)
         } catch {
-            lastMessage = "导入失败：\(error.localizedDescription)"
+            lastMessage = "保存失败：\(error.localizedDescription)"
             return false
         }
         reloadAll()
+        if !isLoaded {
+            lastMessage = "脚本已保存，但没有上报音源（可能格式不兼容）"
+        }
         return true
     }
 
@@ -180,37 +260,65 @@ final class SourceEngine: ObservableObject {
         Array(Set(capabilities.map { $0.key })).sorted()
     }
 
-    /// 解析播放地址，失败自动换下一个脚本
+    /// 解析播放地址：先原平台，再换酷我/QQ/酷狗/咪咕兜底，每种再降一档音质
     func resolveMusicURL(source: String,
                          musicInfo: [String: Any],
                          quality: String = "flac",
                          completion: @escaping (String?, String?) -> Void) {
-        resolve(source: source, musicInfo: musicInfo, quality: quality,
-                retried: false, completion: completion)
+        var attempts: [(String, String)] = [(source, quality)]
+        if quality != "128k" { attempts.append((source, "128k")) }
+        for key in ["kw", "tx", "kg", "mg"] where key != source {
+            attempts.append((key, "128k"))
+            if quality != "128k" { attempts.append((key, quality)) }
+        }
+        runAttempts(attempts, index: 0, musicInfo: musicInfo, errors: [], completion: completion)
     }
 
-    private func resolve(source: String,
-                         musicInfo: [String: Any],
-                         quality: String,
-                         retried: Bool,
-                         completion: @escaping (String?, String?) -> Void) {
-        let list = orderedSandboxes(for: source)
+    private func runAttempts(_ attempts: [(String, String)],
+                             index: Int,
+                             musicInfo: [String: Any],
+                             errors: [String],
+                             hasWaited: Bool = false,
+                             completion: @escaping (String?, String?) -> Void) {
+        guard index < attempts.count else {
+            let tail = errors.suffix(3).joined(separator: " / ")
+            completion(nil, tail.isEmpty ? "所有音源都失败了" : tail)
+            return
+        }
 
-        // 脚本初始化是异步的，首次调用如果还没加载完，等一拍再试一次
-        if list.isEmpty && !retried && !isLoaded {
+        let (platform, grade) = attempts[index]
+        var info = musicInfo
+        info["source"] = platform
+
+        let list = orderedSandboxes(for: platform)
+
+        // 脚本加载是异步的，首次还没就绪时等一拍
+        if list.isEmpty && !isLoaded && !hasWaited {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                self?.resolve(source: source, musicInfo: musicInfo, quality: quality,
-                              retried: true, completion: completion)
+                self?.runAttempts(attempts, index: index, musicInfo: musicInfo,
+                                  errors: errors, hasWaited: true, completion: completion)
             }
             return
         }
 
         guard !list.isEmpty else {
-            completion(nil, "没有可用于「\(source)」的音源脚本")
+            runAttempts(attempts, index: index + 1, musicInfo: musicInfo,
+                        errors: errors + ["\(platform) 没有可用脚本"],
+                        hasWaited: hasWaited, completion: completion)
             return
         }
-        attempt(list, index: 0, source: source, musicInfo: musicInfo,
-                quality: quality, errors: [], completion: completion)
+
+        attempt(list, index: 0, source: platform, musicInfo: info, quality: grade, errors: []) { [weak self] url, message in
+            guard let self else { return }
+            if let url, !url.isEmpty {
+                self.lastMessage = nil
+                completion(url, nil)
+            } else {
+                self.runAttempts(attempts, index: index + 1, musicInfo: musicInfo,
+                                 errors: errors + ["\(platform)/\(grade)：\(message ?? "失败")"],
+                                 hasWaited: hasWaited, completion: completion)
+            }
+        }
     }
 
     private func orderedSandboxes(for source: String) -> [JSSandbox] {

@@ -226,9 +226,21 @@ struct NowPlayingView: View {
                         Image(systemName: "text.alignleft")
                             .font(.system(size: 30, weight: .light))
                             .foregroundStyle(Color.white.opacity(0.18))
-                        Text("这首歌还没有歌词")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color.white.opacity(0.35))
+                        if let error = player.errorMessage {
+                            Text(error)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.orange.opacity(0.85))
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 24)
+                        } else if player.isResolving {
+                            Text("正在向音源要播放地址…")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.white.opacity(0.45))
+                        } else {
+                            Text("这首歌还没有歌词")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.white.opacity(0.35))
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 120)

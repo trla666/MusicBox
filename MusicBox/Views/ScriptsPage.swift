@@ -7,6 +7,9 @@ struct SourceScriptsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showImporter = false
+    @State private var showLinkImport = false
+    @State private var linkDraft = ""
+    @State private var isDownloading = false
     @State private var importError: String?
 
     var body: some View {
@@ -42,17 +45,42 @@ struct SourceScriptsView: View {
                     Button("完成") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showImporter = true
+                    Menu {
+                        Button {
+                            showImporter = true
+                        } label: {
+                            Label("从文件选 .js", systemImage: "doc.badge.plus")
+                        }
+                        Button {
+                            linkDraft = ""
+                            showLinkImport = true
+                        } label: {
+                            Label("从链接下载", systemImage: "link")
+                        }
                     } label: {
-                        Label("导入", systemImage: "square.and.arrow.down")
+                        Image(systemName: "plus")
                     }
                 }
             }
-            .fileImporter(isPresented: $showImporter,
-                          allowedContentTypes: [.data, .plainText],
-                          allowsMultipleSelection: false) { result in
-                handleImport(result)
+            .sheet(isPresented: $showImporter) {
+                SystemFilePicker(types: [.data, .plainText, .text, .sourceCode],
+                                 allowsMultiple: false) { urls in
+                    showImporter = false
+                    guard let url = urls.first else { return }
+                    handleImport(.success([url]))
+                }
+                .ignoresSafeArea()
+            }
+            .alert("从链接导入音源", isPresented: $showLinkImport) {
+                TextField("https://example.com/source.js", text: $linkDraft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("下载") {
+                    importFromLink()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("填入洛雪音源脚本的直链，App 会下载并放进音源库。")
             }
         }
         .preferredColorScheme(.dark)
@@ -87,6 +115,15 @@ struct SourceScriptsView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Color.orange.opacity(0.8))
                     .lineLimit(3)
+            }
+
+            if isDownloading {
+                HStack(spacing: 6) {
+                    ProgressView().scaleEffect(0.7)
+                    Text("正在下载脚本…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.5))
+                }
             }
 
             if let importError {
@@ -174,9 +211,8 @@ struct SourceScriptsView: View {
         importError = nil
         switch result {
         case .success(let urls):
-            guard let url = urls.first else { return }
-            guard url.pathExtension.lowercased() == "js" else {
-                importError = "只支持 .js 音源脚本"
+            guard let url = urls.first else {
+                importError = "没有拿到文件（可能文件在 iCloud 还没下载到本机）"
                 return
             }
             if !engine.importScript(from: url) {
@@ -184,6 +220,17 @@ struct SourceScriptsView: View {
             }
         case .failure(let error):
             importError = error.localizedDescription
+        }
+    }
+
+    private func importFromLink() {
+        let link = linkDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !link.isEmpty else { return }
+        importError = nil
+        isDownloading = true
+        engine.importScriptFromURL(link) { ok, message in
+            isDownloading = false
+            if !ok { importError = message ?? "下载失败" }
         }
     }
 
