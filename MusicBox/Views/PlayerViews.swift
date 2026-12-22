@@ -442,6 +442,16 @@ struct NowPlayingView: View {
                             .foregroundStyle(Trla.ink3)
                     }
                     .padding(.top, 2)
+                } else if let via = player.resolvedVia {
+                    // 明明白白告诉用户这首歌最后是谁给的地址
+                    HStack(spacing: 4) {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text(via)
+                            .font(.system(size: 10))
+                    }
+                    .foregroundStyle(Trla.ink4)
+                    .padding(.top, 2)
                 }
             }
             .padding(.horizontal, 34)

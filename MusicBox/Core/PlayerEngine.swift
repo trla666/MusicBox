@@ -25,6 +25,9 @@ final class PlayerEngine: ObservableObject {
 
     /// 睡眠定时剩余秒数（0 = 未启用）
     @Published private(set) var sleepRemaining: Int = 0
+    /// 这次播放最终是哪个音源给的地址，播出来后显示在歌名下面
+    @Published private(set) var resolvedVia: String?
+
     /// 歌词整体偏移（秒）。LRC 时间轴不准时，用它把歌词整体前后挪
     @Published private(set) var lyricOffset: Double = UserDefaults.standard.double(forKey: "trla.lyricOffset")
 
@@ -422,7 +425,9 @@ final class PlayerEngine: ObservableObject {
             queue = [song]
         }
 
+        resolvedVia = nil
         if song.playableURL(in: LibraryStore.shared.musicDir) != nil {
+            resolvedVia = song.localFile != nil ? "本地文件" : nil
             startPlayback(song)
             loadLyricIfNeeded(song)
             return
@@ -439,6 +444,7 @@ final class PlayerEngine: ObservableObject {
         isPlaying = false
         isResolving = true
         errorMessage = nil
+        resolvedVia = nil
 
         Diagnostics.log("播放", "点歌《\(song.title)》/ \(song.artist)  源=\(sourceKey)  rid=\(song.songmid ?? "-")  音质=\(preferredQuality)")
 
@@ -479,6 +485,7 @@ final class PlayerEngine: ObservableObject {
                 guard let self else { return }
                 self.probe(url) { ok in
                     if ok {
+                        self.resolvedVia = "酷我直链"
                         done(url, nil)
                     } else {
                         self.resolveStep2(song, sourceKey: sourceKey, done: done)
@@ -501,6 +508,7 @@ final class PlayerEngine: ObservableObject {
             guard let self else { return }
             self.probe(url) { ok in
                 if ok {
+                    self.resolvedVia = "酷我（按歌名匹配）"
                     done(url, nil)
                 } else {
                     self.resolveStep2_5(song, sourceKey: sourceKey, done: done)
@@ -522,6 +530,7 @@ final class PlayerEngine: ObservableObject {
         }
 
         Diagnostics.log("第2.5级", "跨源换 ID：\(song.title) / \(song.artist) → 网易云")
+        resolvedVia = "跨源 → 网易云"
         MusicSearchService.shared.findNeteaseID(title: song.title, artist: song.artist) { [weak self] id, cover in
             guard let self else { return }
             guard let id, !id.isEmpty else {
@@ -548,6 +557,9 @@ final class PlayerEngine: ObservableObject {
             guard let self else { return }
             self.probe(url) { ok in
                 if ok {
+                    if self.resolvedVia == nil {
+                        self.resolvedVia = "音源脚本 · \(sourceKey)"
+                    }
                     done(url, nil)
                 } else if let error, !error.isEmpty {
                     done(nil, error)
