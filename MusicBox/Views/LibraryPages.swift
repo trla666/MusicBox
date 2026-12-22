@@ -60,19 +60,25 @@ struct LikedView: View {
 struct DownloadsView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
+    @ObservedObject private var downloads = DownloadManager.shared
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
-                Text("下载")
-                    .font(.system(size: 32, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.top, 10)
+                header
 
-                if library.downloadedSongs.isEmpty {
+                if !downloads.items.isEmpty {
+                    VStack(spacing: 10) {
+                        ForEach(downloads.items) { item in
+                            taskRow(item)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
+
+                if library.downloadedSongs.isEmpty && downloads.items.isEmpty {
                     emptyState
-                } else {
+                } else if !library.downloadedSongs.isEmpty {
                     VStack(spacing: 4) {
                         ForEach(library.downloadedSongs) { song in
                             Button {
@@ -93,6 +99,96 @@ struct DownloadsView: View {
         }
     }
 
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("下载")
+                .font(.system(size: 32, weight: .bold))
+                .foregroundStyle(.white)
+
+            Spacer()
+
+            if downloads.activeCount > 0 {
+                Text("\(downloads.activeCount) 个进行中")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.4))
+            } else if !downloads.items.isEmpty {
+                Button {
+                    downloads.clearFinished()
+                } label: {
+                    Text("清除记录")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+    }
+
+    private func taskRow(_ item: DownloadManager.DownloadItem) -> some View {
+        HStack(spacing: 12) {
+            CoverView(song: item.song, size: 46, corner: 10)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.song.title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(item.song.artist)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.white.opacity(0.4))
+                    .lineLimit(1)
+                statusView(item.phase)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                downloads.cancel(item.song.id)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(Color.white.opacity(0.22))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func statusView(_ phase: DownloadManager.Phase) -> some View {
+        switch phase {
+        case .waiting:
+            statusText("排队中", color: Color.white.opacity(0.35))
+        case .resolving:
+            statusText("正在向音源要地址…", color: Color.white.opacity(0.35))
+        case .downloading(let progress):
+            HStack(spacing: 8) {
+                ProgressView(value: progress)
+                    .progressViewStyle(.linear)
+                    .tint(.white.opacity(0.7))
+                    .frame(width: 120)
+                Text("\(Int(progress * 100))%")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.white.opacity(0.4))
+            }
+            .padding(.top, 2)
+        case .finished:
+            statusText("已下载", color: Color.green.opacity(0.7))
+        case .failed(let message):
+            statusText(message, color: Color.orange.opacity(0.85))
+        }
+    }
+
+    private func statusText(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(color)
+            .lineLimit(1)
+    }
+
     private var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "arrow.down.circle")
@@ -101,7 +197,7 @@ struct DownloadsView: View {
             Text("还没有下载")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.6))
-            Text("在线歌接进来之后，下载会存到这里")
+            Text("在播放页点下载，歌会存到本机")
                 .font(.system(size: 12))
                 .foregroundStyle(Color.white.opacity(0.35))
         }

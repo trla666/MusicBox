@@ -108,6 +108,8 @@ struct MiniPlayerView: View {
 
 struct NowPlayingView: View {
     @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var library: LibraryStore
+    @ObservedObject private var downloads = DownloadManager.shared
     @Environment(\.dismiss) private var dismiss
     @State private var showLyrics = true
 
@@ -125,6 +127,7 @@ struct NowPlayingView: View {
                     lyricsPlaceholder
                 }
                 controls
+                secondaryActions
             }
             .padding(.bottom, 18)
         }
@@ -329,6 +332,63 @@ struct NowPlayingView: View {
             .buttonStyle(.plain)
         }
         .padding(.top, 14)
+    }
+
+    private var secondaryActions: some View {
+        HStack(spacing: 52) {
+            Button {
+                guard let song = player.currentSong else { return }
+                library.ensureSong(song)
+                library.toggleLike(song.id)
+            } label: {
+                Image(systemName: isLiked ? "heart.fill" : "heart")
+                    .font(.system(size: 19))
+                    .foregroundStyle(isLiked
+                                     ? Color(red: 1.0, green: 0.36, blue: 0.45)
+                                     : Color.white.opacity(0.45))
+                    .frame(width: 26, height: 26)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                guard let song = player.currentSong else { return }
+                library.ensureSong(song)
+                DownloadManager.shared.enqueue(song)
+            } label: {
+                downloadIcon
+                    .frame(width: 26, height: 26)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.top, 16)
+    }
+
+    private var isLiked: Bool {
+        guard let song = player.currentSong else { return false }
+        return library.isLiked(song.id)
+    }
+
+    @ViewBuilder
+    private var downloadIcon: some View {
+        if let song = player.currentSong {
+            if song.isDownloaded {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 19))
+                    .foregroundStyle(Color.green.opacity(0.7))
+            } else if let phase = downloads.phase(for: song.id), phase.isActive {
+                ProgressView()
+                    .scaleEffect(0.65)
+                    .tint(.white)
+            } else if let phase = downloads.phase(for: song.id), phase.isFailed {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 19))
+                    .foregroundStyle(Color.orange.opacity(0.85))
+            } else {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 19))
+                    .foregroundStyle(Color.white.opacity(0.45))
+            }
+        }
     }
 
     private func timeString(_ seconds: Double) -> String {

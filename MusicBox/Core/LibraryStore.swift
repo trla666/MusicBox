@@ -199,6 +199,16 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
+    /// 整体写入一首歌（存在则更新，不存在则追加）
+    func upsert(_ song: Song) {
+        if let index = songs.firstIndex(where: { $0.id == song.id }) {
+            songs[index] = song
+        } else {
+            songs.append(song)
+        }
+        save()
+    }
+
     /// 把一首在线歌确保在歌库里（收藏/下载前调用）
     func ensureSong(_ song: Song) {
         guard !songs.contains(where: { $0.id == song.id }) else { return }

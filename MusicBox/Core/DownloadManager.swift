@@ -1,0 +1,259 @@
+import Foundation
+import Combine
+
+/// 离线下载：音频落盘 + 封面 + 歌词 + 元数据入歌库
+final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
+    static let shared = DownloadManager()
+
+    enum Phase: Equatable {
+        case waiting
+        case resolving
+        case downloading(Double)
+        case finished
+        case failed(String)
+
+        var isActive: Bool {
+            switch self {
+            case .waiting, .resolving, .downloading: return true
+            case .finished, .failed: return false
+            }
+        }
+
+        var isFailed: Bool {
+            if case .failed = self { return true }
+            return false
+        }
+    }
+
+    struct DownloadItem: Identifiable {
+        var id: String { song.id }
+        var song: Song
+        var phase: Phase
+    }
+
+    @Published private(set) var items: [DownloadItem] = []
+
+    private var session: URLSession!
+    private var idByTask: [Int: String] = [:]
+    private var pendingFile: [Int: URL] = [:]
+
+    private override init() {
+        super.init()
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 900
+        session = URLSession(configuration: config, delegate: self, delegateQueue: .main)
+    }
+
+    // MARK: - 查询
+
+    func phase(for songID: String) -> Phase? {
+        items.first(where: { $0.song.id == songID })?.phase
+    }
+
+    var activeCount: Int {
+        items.filter { $0.phase.isActive }.count
+    }
+
+    // MARK: - 入队
+
+    func enqueue(_ song: Song) {
+        // 已经在本地
+        if let file = song.localFile {
+            let path = LibraryStore.shared.musicDir.appendingPathComponent(file)
+            if FileManager.default.fileExists(atPath: path.path) { return }
+        }
+
+        if items.contains(where: { $0.song.id == song.id && $0.phase.isActive }) { return }
+
+        items.removeAll { $0.song.id == song.id }
+        items.append(DownloadItem(song: song, phase: .waiting))
+
+        if let remote = song.remoteURL, let url = URL(string: remote) {
+            start(song, url: url)
+            return
+        }
+
+        guard let sourceKey = song.sourceKey else {
+            update(song.id, phase: .failed("这首歌没有可用地址"))
+            return
+        }
+
+        update(song.id, phase: .resolving)
+        SourceEngine.shared.resolveMusicURL(source: sourceKey,
+                                            musicInfo: song.musicInfo()) { [weak self] url, error in
+            guard let self else { return }
+            guard let url, let realURL = URL(string: url) else {
+                self.update(song.id, phase: .failed(error ?? "音源没给地址"))
+                return
+            }
+            var resolved = song
+            resolved.remoteURL = url
+            self.start(resolved, url: realURL)
+        }
+    }
+
+    func cancel(_ songID: String) {
+        session.getAllTasks { tasks in
+            for task in tasks where task.taskDescription == songID {
+                task.cancel()
+            }
+        }
+        DispatchQueue.main.async {
+            self.items.removeAll { $0.song.id == songID }
+        }
+    }
+
+    func clearFinished() {
+        items.removeAll { !$0.phase.isActive }
+    }
+
+    func retry(_ songID: String) {
+        guard let item = items.first(where: { $0.song.id == songID }) else { return }
+        items.removeAll { $0.song.id == songID }
+        enqueue(item.song)
+    }
+
+    // MARK: - 下载
+
+    private func start(_ song: Song, url: URL) {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 60
+        let task = session.downloadTask(with: request)
+        task.taskDescription = song.id
+        idByTask[task.taskIdentifier] = song.id
+        update(song.id, song: song, phase: .downloading(0))
+        task.resume()
+    }
+
+    func urlSession(_ session: URLSession,
+                    downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        guard let songID = idByTask[downloadTask.taskIdentifier],
+              totalBytesExpectedToWrite > 0 else { return }
+        let progress = min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
+        update(songID, phase: .downloading(progress))
+    }
+
+    func urlSession(_ session: URLSession,
+                    downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        // 系统会立刻删除这个临时文件，先搬走
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString + ".part")
+        try? FileManager.default.removeItem(at: temp)
+        do {
+            try FileManager.default.moveItem(at: location, to: temp)
+            pendingFile[downloadTask.taskIdentifier] = temp
+        } catch {
+            pendingFile.removeValue(forKey: downloadTask.taskIdentifier)
+        }
+    }
+
+    func urlSession(_ session: URLSession,
+                    task: URLSessionTask,
+                    didCompleteWithError error: Error?) {
+        guard let songID = idByTask[task.taskIdentifier] else { return }
+        idByTask.removeValue(forKey: task.taskIdentifier)
+
+        if let error {
+            if let temp = pendingFile.removeValue(forKey: task.taskIdentifier) {
+                try? FileManager.default.removeItem(at: temp)
+            }
+            update(songID, phase: .failed(error.localizedDescription))
+            return
+        }
+
+        guard let temp = pendingFile.removeValue(forKey: task.taskIdentifier) else {
+            update(songID, phase: .failed("下载文件丢失"))
+            return
+        }
+        save(songID: songID, temp: temp)
+    }
+
+    // MARK: - 落盘
+
+    private func save(songID: String, temp: URL) {
+        guard let index = items.firstIndex(where: { $0.song.id == songID }) else {
+            try? FileManager.default.removeItem(at: temp)
+            return
+        }
+
+        var song = items[index].song
+        let ext = fileExtension(for: song)
+        let fileName = songID + "." + ext
+        let dest = LibraryStore.shared.musicDir.appendingPathComponent(fileName)
+
+        do {
+            try FileManager.default.createDirectory(at: LibraryStore.shared.musicDir,
+                                                    withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.moveItem(at: temp, to: dest)
+        } catch {
+            update(songID, phase: .failed("保存失败：\(error.localizedDescription)"))
+            return
+        }
+
+        song.localFile = fileName
+        LibraryStore.shared.upsert(song)
+        update(songID, song: song, phase: .finished)
+
+        fetchCoverIfNeeded(songID: songID)
+        fetchLyricIfNeeded(songID: songID)
+    }
+
+    private func fileExtension(for song: Song) -> String {
+        if let remote = song.remoteURL, let url = URL(string: remote) {
+            let ext = url.pathExtension.lowercased()
+            if ["mp3", "m4a", "flac", "wav", "aac", "ogg"].contains(ext) { return ext }
+        }
+        return "mp3"
+    }
+
+    // MARK: - 封面与歌词
+
+    private func fetchCoverIfNeeded(songID: String) {
+        guard let song = LibraryStore.shared.song(withID: songID),
+              song.coverFile == nil,
+              let coverURL = song.coverURL,
+              let url = URL(string: coverURL) else { return }
+
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            guard let data, !data.isEmpty else { return }
+            DispatchQueue.main.async {
+                guard var current = LibraryStore.shared.song(withID: songID) else { return }
+                try? FileManager.default.createDirectory(at: AppPaths.coverDir,
+                                                        withIntermediateDirectories: true)
+                let name = songID + ".jpg"
+                let path = AppPaths.coverDir.appendingPathComponent(name)
+                try? data.write(to: path, options: .atomic)
+                current.coverFile = name
+                LibraryStore.shared.upsert(current)
+            }
+        }.resume()
+    }
+
+    private func fetchLyricIfNeeded(songID: String) {
+        guard let song = LibraryStore.shared.song(withID: songID),
+              (song.lyric ?? "").isEmpty,
+              let songmid = song.songmid, !songmid.isEmpty else { return }
+
+        MusicSearchService.shared.fetchLyric(songID: songmid) { text in
+            guard let text, !text.isEmpty else { return }
+            LibraryStore.shared.updateLyric(songID: songID, lyric: text)
+        }
+    }
+
+    // MARK: - 状态
+
+    private func update(_ songID: String, song: Song? = nil, phase: Phase) {
+        if let index = items.firstIndex(where: { $0.song.id == songID }) {
+            if let song { items[index].song = song }
+            items[index].phase = phase
+        } else if let song {
+            items.append(DownloadItem(song: song, phase: phase))
+        }
+    }
+}
