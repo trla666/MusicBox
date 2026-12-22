@@ -560,7 +560,10 @@ struct PlaylistDetailView: View {
     private func batchAdd(to targetID: String) {
         let picks = selectedSongs()
         guard !picks.isEmpty else { return }
-        for song in picks { library.addSong(song, toPlaylist: targetID) }
+        for song in picks {
+            library.ensureSong(song)
+            library.addSong(song.id, toPlaylist: targetID)
+        }
         finishSelecting()
         flash("已加入 \(picks.count) 首")
     }

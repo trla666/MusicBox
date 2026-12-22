@@ -56,8 +56,8 @@ struct SongInfoSheet: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Trla.ink3)
                     .lineLimit(1)
-                if let album = song.album, !album.isEmpty, album != "未知专辑" {
-                    Text(album)
+                if !song.album.isEmpty, song.album != "未知专辑" {
+                    Text(song.album)
                         .font(.system(size: 11))
                         .foregroundStyle(Trla.ink4)
                         .lineLimit(1)
@@ -178,7 +178,7 @@ struct SongInfoSheet: View {
         lines.append("版本 \(SongInfoSheet.appVersion)")
         lines.append("歌名 \(song.title)")
         lines.append("歌手 \(song.artist)")
-        lines.append("专辑 \(song.album ?? "-")")
+        lines.append("专辑 \(song.album.isEmpty ? "-" : song.album)")
         for item in rows {
             lines.append("\(item.0) \(item.1)")
         }

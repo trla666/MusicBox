@@ -344,13 +344,15 @@ struct NowPlayingView: View {
                                          platform: .netease) { results, _ in
             guard let hit = results?.first(where: {
                 $0.title.contains(song.title) || song.title.contains($0.title)
-            }), let remoteID = hit.songmid ?? hit.id else {
+            }) else {
                 DispatchQueue.main.async {
                     lyricRefetching = false
                     lyricRefetchMessage = "没搜到这首歌"
                 }
                 return
             }
+
+            let remoteID = hit.songmid ?? hit.id
 
             MusicSearchService.shared.fetchLyric(songID: remoteID) { text in
                 DispatchQueue.main.async {
