@@ -123,6 +123,8 @@ struct NowPlayingView: View {
     /// 「跟着封面」模式下从封面算出来的色板
     @State private var coverPalette: [Color]?
     @State private var coverSaveMessage: String?
+    @State private var lyricRefetching = false
+    @State private var lyricRefetchMessage: String?
     @State private var posterRequest: LyricPosterRequest?
 
     enum Mode { case cover, lyrics }
@@ -329,6 +331,42 @@ struct NowPlayingView: View {
     }
 
     // MARK: 顶栏
+
+    /// 歌词缺失时按「歌名 + 歌手」去网易云搜同款，取到 id 再抓歌词，回写库里和当前播放
+    private func refetchLyric() {
+        guard let song else { return }
+        lyricRefetching = true
+        lyricRefetchMessage = nil
+
+        MusicSearchService.shared.search(keyword: "\(song.title) \(song.artist)",
+                                         limit: 8,
+                                         offset: 0,
+                                         platform: .netease) { results, _ in
+            guard let hit = results?.first(where: {
+                $0.title.contains(song.title) || song.title.contains($0.title)
+            }), let remoteID = hit.songmid ?? hit.id else {
+                DispatchQueue.main.async {
+                    lyricRefetching = false
+                    lyricRefetchMessage = "没搜到这首歌"
+                }
+                return
+            }
+
+            MusicSearchService.shared.fetchLyric(songID: remoteID) { text in
+                DispatchQueue.main.async {
+                    lyricRefetching = false
+                    guard let text, !text.isEmpty else {
+                        lyricRefetchMessage = "那个平台也没歌词"
+                        return
+                    }
+                    library.ensureSong(song)
+                    library.updateLyric(songID: song.id, lyric: text)
+                    player.applyLyric(text, to: song.id)
+                    lyricRefetchMessage = "歌词补上了"
+                }
+            }
+        }
+    }
 
     // MARK: 元信息胶囊（音质 / 实际音源）
 
@@ -555,6 +593,35 @@ struct NowPlayingView: View {
                         Text(player.isResolving ? "正在取播放地址…" : "这首歌还没有歌词")
                             .font(.system(size: 12.5))
                             .foregroundStyle(Trla.ink3)
+
+                        if !player.isResolving, song != nil, lyricLines.isEmpty {
+                            Button {
+                                refetchLyric()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if lyricRefetching {
+                                        ProgressView().scaleEffect(0.55).tint(.white)
+                                    } else {
+                                        Image(systemName: "arrow.triangle.2.circlepath")
+                                            .font(.system(size: 10, weight: .semibold))
+                                    }
+                                    Text(lyricRefetching ? "正在找歌词…" : "去网上找歌词")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                                .foregroundStyle(Trla.accent)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 7)
+                                .background(Capsule().stroke(Trla.accent.opacity(0.4), lineWidth: 0.8))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(lyricRefetching)
+
+                            if let message = lyricRefetchMessage {
+                                Text(message)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Trla.ink4)
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 130)

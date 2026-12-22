@@ -705,6 +705,17 @@ final class PlayerEngine: ObservableObject {
         refreshNowPlaying()
     }
 
+    /// 歌词补抓 / 编辑后，把新歌词同步进当前播放歌与队列（currentSong 是 struct 副本）
+    func applyLyric(_ text: String, to songID: String) {
+        if var song = currentSong, song.id == songID {
+            song.lyric = text
+            currentSong = song
+        }
+        for index in queue.indices where queue[index].id == songID {
+            queue[index].lyric = text
+        }
+    }
+
     func seek(to seconds: Double) {
         let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         player.seek(to: target)
