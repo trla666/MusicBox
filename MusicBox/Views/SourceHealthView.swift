@@ -124,7 +124,7 @@ final class SourceHealthChecker: ObservableObject {
             }
 
         case "kg":
-            MusicSearchService.shared.search(keyword: keyword, limit: 5, offset: 0, platform: .kugou) { songs, message in
+            MusicSearchService.shared.search(keyword: keyword, limit: 5, offset: 0, platform: .kg) { songs, message in
                 DispatchQueue.main.async {
                     if let songs, !songs.isEmpty {
                         finish(.ok, "\(songs.count) 首")
