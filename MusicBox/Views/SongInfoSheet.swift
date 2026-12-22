@@ -1,0 +1,197 @@
+import SwiftUI
+import UIKit
+
+/// 单曲信息面板：把这首歌的身份、来源、落盘状态一次摊开，
+/// 并给一个「复制诊断」——用户报问题时直接粘贴，不用再靠截图猜。
+struct SongInfoSheet: View {
+    let song: Song
+
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerEngine
+
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    headerRow
+                    infoCard
+                    copyButton
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+            }
+            .background(
+                LinearGradient(colors: [Color(red: 0.05, green: 0.05, blue: 0.08),
+                                        Color(red: 0.10, green: 0.09, blue: 0.14)],
+                               startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+            )
+            .navigationTitle("歌曲信息")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    // MARK: 头部
+
+    private var headerRow: some View {
+        HStack(spacing: 13) {
+            CoverView(song: song, size: 66, corner: 14)
+                .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(song.title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Text(song.artist)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Trla.ink3)
+                    .lineLimit(1)
+                if let album = song.album, !album.isEmpty, album != "未知专辑" {
+                    Text(album)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Trla.ink4)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: 字段表
+
+    private var infoCard: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, item in
+                HStack(alignment: .top, spacing: 12) {
+                    Text(item.0)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Trla.ink4)
+                        .frame(width: 74, alignment: .leading)
+                    Text(item.1)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Trla.ink2)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+
+                if index < rows.count - 1 {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.06))
+                        .frame(height: 0.6)
+                        .padding(.leading, 14)
+                }
+            }
+        }
+        .liquidGlass(radius: 18)
+    }
+
+    private var rows: [(String, String)] {
+        var list: [(String, String)] = []
+
+        list.append(("时长", durationText))
+        list.append(("来源", song.source.isEmpty ? "-" : song.source))
+        if let key = song.sourceKey, !key.isEmpty {
+            list.append(("源标识", key))
+        }
+        if let mid = song.songmid, !mid.isEmpty {
+            list.append(("源曲 ID", mid))
+        }
+        if let copyright = song.copyrightId, !copyright.isEmpty {
+            list.append(("版权 ID", copyright))
+        }
+
+        if song.localFile != nil {
+            list.append(("本地文件", "已落盘"))
+        } else {
+            list.append(("本地文件", "未下载（在线播放）"))
+        }
+
+        if song.coverFile != nil || song.coverURL != nil {
+            list.append(("封面", song.coverFile != nil ? "已缓存到本地" : "在线封面"))
+        } else {
+            list.append(("封面", "无"))
+        }
+
+        if let text = song.lyric, !text.isEmpty {
+            list.append(("歌词", "\(LRCParser.parse(text).count) 行"))
+        } else {
+            list.append(("歌词", "无"))
+        }
+
+        list.append(("收藏", library.isLiked(song.id) ? "已收藏" : "未收藏"))
+        list.append(("播放次数", "\(song.playCount ?? 0) 次"))
+
+        if player.currentSong?.id == song.id {
+            list.append(("当前播放", "是" + (player.resolvedVia.map { " · \($0)" } ?? "")))
+        }
+
+        return list
+    }
+
+    private var durationText: String {
+        guard song.duration > 0 else { return "未知" }
+        let total = Int(song.duration.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    // MARK: 复制诊断
+
+    private var copyButton: some View {
+        Button {
+            UIPasteboard.general.string = diagnosticsText
+            withAnimation(.easeOut(duration: 0.16)) { copied = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                withAnimation(.easeOut(duration: 0.2)) { copied = false }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: copied ? "checkmark.circle.fill" : "doc.on.doc")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(copied ? "已复制，直接发我就行" : "复制诊断信息")
+                    .font(.system(size: 12.5, weight: .semibold))
+            }
+            .foregroundStyle(copied ? Trla.accent2 : Trla.ink2)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 11)
+            .background(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2)
+    }
+
+    private var diagnosticsText: String {
+        var lines: [String] = []
+        lines.append("【Trla 歌曲信息】")
+        lines.append("版本 \(SongInfoSheet.appVersion)")
+        lines.append("歌名 \(song.title)")
+        lines.append("歌手 \(song.artist)")
+        lines.append("专辑 \(song.album ?? "-")")
+        for item in rows {
+            lines.append("\(item.0) \(item.1)")
+        }
+        lines.append("内部 id \(song.id)")
+        if let url = song.remoteURL {
+            lines.append("远端地址 \(url.prefix(160))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static var appVersion: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(version) (\(build))"
+    }
+}

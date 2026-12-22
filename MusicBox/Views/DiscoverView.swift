@@ -1014,6 +1014,7 @@ struct SongRowView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
     @State private var showAddToPlaylist = false
+    @State private var showInfo = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -1119,10 +1120,22 @@ struct SongRowView: View {
                     Label("从歌单移除", systemImage: "minus.circle")
                 }
             }
+
+            Divider()
+            Button {
+                showInfo = true
+            } label: {
+                Label("歌曲信息 / 复制诊断", systemImage: "info.circle")
+            }
         }
         .sheet(isPresented: $showAddToPlaylist) {
             AddToPlaylistSheet(song: song)
                 .environmentObject(library)
+        }
+        .sheet(isPresented: $showInfo) {
+            SongInfoSheet(song: song)
+                .environmentObject(library)
+                .environmentObject(player)
         }
     }
 
