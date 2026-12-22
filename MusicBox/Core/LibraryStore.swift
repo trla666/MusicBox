@@ -124,8 +124,7 @@ final class LibraryStore: ObservableObject {
             if let meta = try? await asset.load(.commonMetadata) {
                 for item in meta {
                     if item.commonKey == .commonKeyArtist {
-                        if let value = try? await item.load(.stringValue),
-                           let artist = value,
+                        if let artist = try? await item.load(.stringValue),
                            !artist.isEmpty,
                            let i = self.songs.firstIndex(where: { $0.id == songID }),
                            self.songs[i].artist == "未知歌手" {
@@ -134,8 +133,7 @@ final class LibraryStore: ObservableObject {
                         }
                     }
                     if item.commonKey == .commonKeyArtwork {
-                        if let value = try? await item.load(.dataValue),
-                           let data = value,
+                        if let data = try? await item.load(.dataValue),
                            let i = self.songs.firstIndex(where: { $0.id == songID }),
                            self.songs[i].coverFile == nil {
                             try? FileManager.default.createDirectory(at: self.coverDir,

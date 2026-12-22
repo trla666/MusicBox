@@ -14,18 +14,19 @@ final class MusicSearchService {
 
     // MARK: - 搜索
 
+    /// completion(结果, 错误说明)
     func search(keyword: String,
                 limit: Int = 30,
-                completion: @escaping (Result<[Song], String>) -> Void) {
+                completion: @escaping ([Song]?, String?) -> Void) {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            completion(.success([]))
+            completion([], nil)
             return
         }
 
         let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         guard let url = URL(string: "\(baseURL)/search?keywords=\(encoded)&limit=\(limit)&type=1") else {
-            completion(.failure("搜索地址无效"))
+            completion(nil, "搜索地址无效")
             return
         }
 
@@ -35,12 +36,12 @@ final class MusicSearchService {
         URLSession.shared.dataTask(with: request) { data, _, error in
             DispatchQueue.main.async {
                 if let error {
-                    completion(.failure("网络错误：\(error.localizedDescription)"))
+                    completion(nil, "网络错误：\(error.localizedDescription)")
                     return
                 }
                 guard let data,
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    completion(.failure("返回内容无法解析"))
+                    completion(nil, "返回内容无法解析")
                     return
                 }
 
@@ -83,7 +84,7 @@ final class MusicSearchService {
                                 songmid: String(songID))
                 }
 
-                completion(.success(songs))
+                completion(songs, nil)
             }
         }.resume()
     }

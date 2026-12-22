@@ -186,12 +186,13 @@ final class JSSandbox {
 
     // MARK: - 调用 musicUrl
 
+    /// completion(播放地址, 错误说明)
     func requestMusicURL(source: String,
                          musicInfo: [String: Any],
                          quality: String,
-                         completion: @escaping (Result<String, String>) -> Void) {
+                         completion: @escaping (String?, String?) -> Void) {
         guard requestHandler != nil else {
-            completion(.failure("脚本没有注册 request"))
+            completion(nil, "脚本没有注册 request")
             return
         }
 
@@ -206,22 +207,22 @@ final class JSSandbox {
 
         guard let payloadData = try? JSONSerialization.data(withJSONObject: payload),
               let payloadJSON = String(data: payloadData, encoding: .utf8) else {
-            completion(.failure("参数编码失败"))
+            completion(nil, "参数编码失败")
             return
         }
 
         let invoke = context.objectForKeyedSubscript("__invokeMusicUrl__")
         guard let promise = invoke?.call(withArguments: [payloadJSON]), promise.isObject else {
-            completion(.failure("调用脚本失败"))
+            completion(nil, "调用脚本失败")
             return
         }
 
         let onFulfilled: @convention(block) (JSValue) -> Void = { value in
             let url = value.toString() ?? ""
             if url.isEmpty {
-                completion(.failure("脚本返回空地址"))
+                completion(nil, "脚本返回空地址")
             } else {
-                completion(.success(url))
+                completion(url, nil)
             }
         }
 
@@ -230,12 +231,12 @@ final class JSSandbox {
             if let detail = error.objectForKeyedSubscript("message")?.toString(), !detail.isEmpty {
                 message = detail
             }
-            completion(.failure(message))
+            completion(nil, message)
         }
 
         guard let fulfilled = JSValue(object: onFulfilled, in: context),
               let rejected = JSValue(object: onRejected, in: context) else {
-            completion(.failure("回调创建失败"))
+            completion(nil, "回调创建失败")
             return
         }
 

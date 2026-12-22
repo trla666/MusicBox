@@ -238,19 +238,18 @@ final class SourceEngine: ObservableObject {
 
         list[index].requestMusicURL(source: source,
                                     musicInfo: musicInfo,
-                                    quality: quality) { [weak self] result in
+                                    quality: quality) { [weak self] url, message in
             guard let self else { return }
-            switch result {
-            case .success(let url):
+            if let url, !url.isEmpty {
                 self.lastMessage = nil
                 completion(url, nil)
-            case .failure(let message):
+            } else {
                 self.attempt(list,
                              index: index + 1,
                              source: source,
                              musicInfo: musicInfo,
                              quality: quality,
-                             errors: errors + [message],
+                             errors: errors + [message ?? "未知错误"],
                              completion: completion)
             }
         }

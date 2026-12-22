@@ -289,13 +289,12 @@ struct SearchPageView: View {
         guard !trimmedKeyword.isEmpty else { return }
         isSearching = true
         searchError = nil
-        MusicSearchService.shared.search(keyword: trimmedKeyword) { result in
+        MusicSearchService.shared.search(keyword: trimmedKeyword) { songs, message in
             isSearching = false
-            switch result {
-            case .success(let songs):
+            if let songs {
                 onlineResults = songs
-            case .failure(let message):
-                searchError = message
+            } else {
+                searchError = message ?? "搜索失败"
                 onlineResults = []
             }
         }
