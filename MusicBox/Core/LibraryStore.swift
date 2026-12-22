@@ -134,6 +134,19 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
+    // MARK: - 最近播放
+
+    func clearHistory() {
+        guard !historySongs.isEmpty else { return }
+        historySongs = []
+        save()
+    }
+
+    func removeHistory(_ songID: String) {
+        historySongs.removeAll { $0.id == songID }
+        save()
+    }
+
     // MARK: - 导入
 
     /// 从文件 App 或其它 App 拷进来的音频，复制到 Music 目录并入库

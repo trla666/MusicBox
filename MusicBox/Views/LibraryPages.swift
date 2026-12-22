@@ -41,7 +41,25 @@ struct LikedView: View {
                 }
 
                 if !library.historySongs.isEmpty {
-                    sectionTitle("最近播放")
+                    HStack(alignment: .firstTextBaseline) {
+                        sectionTitle("最近播放")
+                        Spacer()
+                        if library.historySongs.count > 12 {
+                            Text("\(library.historySongs.count) 首")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Trla.ink4)
+                                .padding(.trailing, 10)
+                        }
+                        Button {
+                            library.clearHistory()
+                        } label: {
+                            Text("清空")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Trla.ink3)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 22)
+                    }
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(Array(library.historySongs.prefix(12))) { song in
@@ -58,6 +76,17 @@ struct LikedView: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button {
+                                        player.play(song, queue: library.historySongs)
+                                    } label: { Label("播放", systemImage: "play.fill") }
+                                    Button {
+                                        player.insertNext(song)
+                                    } label: { Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward") }
+                                    Button(role: .destructive) {
+                                        library.removeHistory(song.id)
+                                    } label: { Label("从最近播放移除", systemImage: "minus.circle") }
+                                }
                             }
                         }
                         .padding(.horizontal, 18)
