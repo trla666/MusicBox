@@ -9,9 +9,13 @@ on:
 # 后面的改动得等前面五个白白跑完才轮得到，出一版要等半小时。
 # 组名带版本后缀：曾经有一笔 test job 卡在模拟器上（状态一直 in_progress，
 # cancel 也不生效），后面所有 run 都在排队等它。换组名就能立刻甩开这种僵尸 run。
+#
+# 2026-12-23 又踩一次：cancel-in-progress 在「刚推完又推」的竞态下会把新 run
+# 自己的 build job 也 cancel 掉（job 还没分到 runner 就变 cancelled，一个包都拿不到）。
+# 已经吃过两次亏，改成不 cancel、按顺序排队 —— 慢一点，但每一笔都能出包。
 concurrency:
-  group: build-${{ github.ref }}-b6
-  cancel-in-progress: true
+  group: build-${{ github.ref }}-b7
+  cancel-in-progress: false
 
 jobs:
   # 逻辑回归：纯函数单测。跟出包并行跑，互不阻塞——
