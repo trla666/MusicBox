@@ -2572,333 +2572,21 @@ struct SettingsPageView: View {
                 brandCard
                     .padding(.horizontal, 18)
 
-                group(title: "外观") {
-                    HStack(spacing: 8) {
-                        ForEach(TrlaAppearance.allCases) { item in
-                            Button {
-                                UISelectionFeedbackGenerator().selectionChanged()
-                                withAnimation(.easeOut(duration: 0.18)) {
-                                    appearanceRaw = item.rawValue
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: item.icon)
-                                        .font(.system(size: 11.5, weight: .medium))
-                                    Text(item.label)
-                                        .font(.system(size: 12.5,
-                                                      weight: appearanceRaw == item.rawValue ? .semibold : .regular))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.85)
-                                }
-                                .foregroundStyle(appearanceRaw == item.rawValue ? Trla.bg0 : Trla.ink2)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(
-                                    appearanceRaw == item.rawValue
-                                        ? AnyShapeStyle(Trla.ink)
-                                        : AnyShapeStyle(Trla.w(0.06)),
-                                    in: Capsule()
-                                )
-                            }
-                            .buttonStyle(PressableRow())
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                }
+                settingsAppearanceSection
 
-                group(title: "歌库") {
-                    Button {
-                        showLocalSongs = true
-                    } label: {
-                        row(icon: "music.note.list", title: "本地歌曲", detail: "\(library.songs.count) 首")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+                settingsLibrarySection
 
-                    Button {
-                        showDownloads = true
-                    } label: {
-                        row(icon: "arrow.down.circle", title: "已下载", detail: "\(library.downloadedSongs.count) 首")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+                settingsDataSection
 
-                    Button {
-                        // 「收藏」就是外面那张「我的」页本身，关掉设置就回到它
-                        dismiss()
-                    } label: {
-                        row(icon: "heart", title: "收藏", detail: "\(library.likedSongs.count) 首")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+                settingsPlaybackSection
 
-                    Button {
-                        showRecentPlay = true
-                    } label: {
-                        row(icon: "clock.arrow.circlepath", title: "最近播放", detail: "\(library.historySongs.count) 首")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+                settingsSourceSection
 
-                    Button {
-                        showStats = true
-                    } label: {
-                        row(icon: "chart.bar.xaxis",
-                            title: "聆听统计",
-                            detail: "最常听的歌手和歌")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-                }
+                settingsStorageSection
 
-                group(title: "数据") {
-                    Button {
-                        if let url = library.exportBackup() {
-                            backupURL = url
-                            dataMessage = "已生成 \(url.lastPathComponent)"
-                        } else {
-                            dataMessage = "导出失败，去诊断看日志"
-                        }
-                    } label: {
-                        row(icon: "square.and.arrow.up",
-                            title: "导出备份",
-                            detail: dataMessage ?? "歌单/收藏/历史 存成 JSON")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+                settingsDiagnosticsSection
 
-                    Button {
-                        showBackupPicker = true
-                    } label: {
-                        row(icon: "square.and.arrow.down",
-                            title: "从备份恢复",
-                            detail: "只增不删，不覆盖现有")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-                }
-
-                group(title: "播放") {
-                    Menu {
-                        ForEach(["flac", "320k", "128k"], id: \.self) { grade in
-                            Button {
-                                player.preferredQuality = grade
-                            } label: {
-                                Text(player.preferredQuality == grade ? "✓ \(qualityName(grade))" : qualityName(grade))
-                            }
-                        }
-                    } label: {
-                        row(icon: "waveform", title: "音质偏好", detail: qualityName(player.preferredQuality))
-                    }
-
-                    Toggle(isOn: $showMiniLyric) {
-                        row(icon: "text.bubble",
-                            title: "迷你条显示歌词",
-                            detail: showMiniLyric ? "跟着歌词走" : "只显示歌手",
-                            chevron: false)
-                    }
-                    .tint(Trla.accent)
-
-                    // 和播放页循环按钮共用同一个状态：在哪改都改的是同一件事，
-                    // 这样设置页这一行不再是"点了没反应"的死行
-                    Menu {
-                        ForEach(PlayerEngine.RepeatMode.allCases) { mode in
-                            Button {
-                                player.repeatMode = mode
-                                UISelectionFeedbackGenerator().selectionChanged()
-                            } label: {
-                                Label(player.repeatMode == mode
-                                        ? "✓ \(mode.title) · \(mode.hint)"
-                                        : "\(mode.title) · \(mode.hint)",
-                                      systemImage: mode.icon)
-                            }
-                        }
-                    } label: {
-                        row(icon: "repeat",
-                            title: "播完怎么播",
-                            detail: player.repeatMode.title)
-                    }
-
-                    Menu {
-                        if player.sleepRemaining > 0 {
-                            Button("关闭定时") { player.startSleepTimer(minutes: 0) }
-                            Divider()
-                        }
-                        ForEach([30, 60, 90, 120], id: \.self) { minutes in
-                            Button("\(minutes) 分钟") { player.startSleepTimer(minutes: minutes) }
-                        }
-                    } label: {
-                        row(icon: "moon.zzz", title: "睡眠定时", detail: sleepText)
-                    }
-
-                    Menu {
-                        ForEach(VisualizerTheme.allCases) { item in
-                            Button {
-                                visualizerTheme = item.rawValue
-                            } label: {
-                                Text(visualizerTheme == item.rawValue ? "✓ \(item.rawValue)" : item.rawValue)
-                            }
-                        }
-                    } label: {
-                        row(icon: "sparkles", title: "播放可视化", detail: visualizerTheme)
-                    }
-                }
-
-                group(title: "音源") {
-                    Button {
-                        showScripts = true
-                    } label: {
-                        row(icon: "antenna.radiowaves.left.and.right",
-                            title: "音源管理",
-                            detail: sourceEngine.isLoaded
-                                ? "\(sourceEngine.availableSources.count) 个平台可用 · \(sourceEngine.scripts.count) 个脚本（启用 \(sourceEngine.scripts.filter(\.isEnabled).count) 个）"
-                                : "未加载")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-                    // 网易云的正版源：320k 与无损都从这儿来，关掉就退回音源脚本
-                    Toggle(isOn: $gdEnabled) {
-                        row(icon: "waveform.badge.magnifyingglass",
-                            title: "GD 音乐台",
-                            detail: GdStudioService.shared.statusText,
-                            chevron: false)
-                    }
-                    .tint(Trla.accent)
-                    .onChange(of: gdEnabled) { _, on in
-                        if on { GdStudioService.shared.resetCooldown() }
-                    }
-
-                    Button {
-                        searchBaseDraft = MusicSearchService.shared.baseURL
-                        showSearchBase = true
-                    } label: {
-                        row(icon: "server.rack",
-                            title: "搜索接口",
-                            detail: MusicSearchService.shared.baseURL.isEmpty ? "网易云直连 · 自动" : "自定义中转")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-                    Button {
-                        showHealth = true
-                    } label: {
-                        // 这条查的是「搜索 → 解析 → 出地址」整条链路，
-                        // 和音源页每条源后面那个闪电（单条源能不能出声）是两件事，
-                        // 名字得分开，不然会以为是同一个东西
-                        row(icon: "waveform.path.ecg",
-                            title: "链路诊断",
-                            detail: healthSummary)
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-                }
-
-                group(title: "存储") {
-                    Button {
-                        jump(to: .downloads)
-                    } label: {
-                        row(icon: "internaldrive", title: "已下载音频", detail: CacheStore.human(CacheStore.musicBytes))
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-                    Button {
-                        showStorageDetail = true
-                    } label: {
-                        row(icon: "photo", title: "本地封面", detail: CacheStore.human(CacheStore.localCoverBytes))
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-                    Button {
-                        showStorageDetail = true
-                    } label: {
-                        row(icon: "square.stack.3d.down.right",
-                            title: "网络封面缓存",
-                            detail: "\(CacheStore.human(CacheStore.coverCacheBytes)) / \(CacheStore.capLabel)")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-                    Button {
-                        showPlayCacheInfo = true
-                    } label: {
-                        row(icon: "play.rectangle.on.rectangle",
-                            title: "播放缓存",
-                            detail: "\(CacheStore.human(CacheStore.playCacheBytes)) / \(playCacheLabel) · 听过就存")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-                    playCacheSlider
-
-                    cacheLimitSlider
-
-                    Button {
-                        CacheStore.clearCoverCache()
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        storageMessage = "网络缓存已清空"
-                    } label: {
-                        row(icon: "trash",
-                            title: "清空网络缓存",
-                            detail: storageMessage ?? "不动下载的歌和本地封面")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-                    Button {
-                        cleanUnusedCovers()
-                    } label: {
-                        row(icon: "trash", title: "清理未使用的封面", detail: "只删没被歌曲引用的")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-                    Button {
-                        cleanCrashLog()
-                    } label: {
-                        row(icon: "exclamationmark.triangle", title: "清除崩溃日志", detail: "崩溃 \(crashCount) 条")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-                }
-
-                group(title: "诊断") {
-                    Button {
-                        showDiagnostics = true
-                    } label: {
-                        row(icon: "stethoscope",
-                            title: "自检与日志",
-                            detail: SelfTest.shared.isRunning ? "检测中…" : startup.shortLine)
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-                    Button {
-                        UIPasteboard.general.string = Diagnostics.shared.exportText()
-                    } label: {
-                        row(icon: "doc.on.doc",
-                            title: "复制日志",
-                            detail: "崩溃 \(crashCount) 条")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-                }
-
-                group(title: "关于") {
-                    Button {
-                        showChangelog = true
-                    } label: {
-                        row(icon: "clock.arrow.circlepath",
-                            title: "更新记录",
-                            detail: "这一版改了什么")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-                    Button {
-                        showVersionInfo = true
-                    } label: {
-                        row(icon: "info.circle", title: "版本", detail: appVersion)
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-                    Button {
-                        showPrivacy = true
-                    } label: {
-                        row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-                    Button {
-                        showDisclaimer = true
-                    } label: {
-                        row(icon: "text.badge.checkmark",
-                            title: "免责声明",
-                            detail: "学习研究用途 · 下载后 24 小时内卸载")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-                }
+                settingsAboutSection
 
                 Color.clear.frame(height: 8)
             }
@@ -3016,6 +2704,359 @@ struct SettingsPageView: View {
         }
         .sheet(isPresented: $showDisclaimer) {
             NavigationStack { DisclaimerView() }
+        }
+    }
+
+    /// 设置页的「外观」一节，从 body 里搬出来：八段叠在一个表达式里，
+    /// Swift 的类型推断会在这段上直接超时（CI 实报 unable to type-check）。
+    private var settingsAppearanceSection: some View {
+        group(title: "外观") {
+            HStack(spacing: 8) {
+                ForEach(TrlaAppearance.allCases) { item in
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            appearanceRaw = item.rawValue
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 11.5, weight: .medium))
+                            Text(item.label)
+                                .font(.system(size: 12.5,
+                                              weight: appearanceRaw == item.rawValue ? .semibold : .regular))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .foregroundStyle(appearanceRaw == item.rawValue ? Trla.bg0 : Trla.ink2)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(
+                            appearanceRaw == item.rawValue
+                                ? AnyShapeStyle(Trla.ink)
+                                : AnyShapeStyle(Trla.w(0.06)),
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(PressableRow())
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+        }
+    }
+    /// 设置页的「歌库」一节，从 body 里搬出来：八段叠在一个表达式里，
+    /// Swift 的类型推断会在这段上直接超时（CI 实报 unable to type-check）。
+    private var settingsLibrarySection: some View {
+        group(title: "歌库") {
+            Button {
+                showLocalSongs = true
+            } label: {
+                row(icon: "music.note.list", title: "本地歌曲", detail: "\(library.songs.count) 首")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                showDownloads = true
+            } label: {
+                row(icon: "arrow.down.circle", title: "已下载", detail: "\(library.downloadedSongs.count) 首")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                // 「收藏」就是外面那张「我的」页本身，关掉设置就回到它
+                dismiss()
+            } label: {
+                row(icon: "heart", title: "收藏", detail: "\(library.likedSongs.count) 首")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                showRecentPlay = true
+            } label: {
+                row(icon: "clock.arrow.circlepath", title: "最近播放", detail: "\(library.historySongs.count) 首")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                showStats = true
+            } label: {
+                row(icon: "chart.bar.xaxis",
+                    title: "聆听统计",
+                    detail: "最常听的歌手和歌")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+        }
+    }
+    /// 设置页的「数据」一节，从 body 里搬出来：八段叠在一个表达式里，
+    /// Swift 的类型推断会在这段上直接超时（CI 实报 unable to type-check）。
+    private var settingsDataSection: some View {
+        group(title: "数据") {
+            Button {
+                if let url = library.exportBackup() {
+                    backupURL = url
+                    dataMessage = "已生成 \(url.lastPathComponent)"
+                } else {
+                    dataMessage = "导出失败，去诊断看日志"
+                }
+            } label: {
+                row(icon: "square.and.arrow.up",
+                    title: "导出备份",
+                    detail: dataMessage ?? "歌单/收藏/历史 存成 JSON")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                showBackupPicker = true
+            } label: {
+                row(icon: "square.and.arrow.down",
+                    title: "从备份恢复",
+                    detail: "只增不删，不覆盖现有")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+        }
+    }
+    /// 设置页的「播放」一节，从 body 里搬出来：八段叠在一个表达式里，
+    /// Swift 的类型推断会在这段上直接超时（CI 实报 unable to type-check）。
+    private var settingsPlaybackSection: some View {
+        group(title: "播放") {
+            Menu {
+                ForEach(["flac", "320k", "128k"], id: \.self) { grade in
+                    Button {
+                        player.preferredQuality = grade
+                    } label: {
+                        Text(player.preferredQuality == grade ? "✓ \(qualityName(grade))" : qualityName(grade))
+                    }
+                }
+            } label: {
+                row(icon: "waveform", title: "音质偏好", detail: qualityName(player.preferredQuality))
+            }
+
+            Toggle(isOn: $showMiniLyric) {
+                row(icon: "text.bubble",
+                    title: "迷你条显示歌词",
+                    detail: showMiniLyric ? "跟着歌词走" : "只显示歌手",
+                    chevron: false)
+            }
+            .tint(Trla.accent)
+
+            // 和播放页循环按钮共用同一个状态：在哪改都改的是同一件事，
+            // 这样设置页这一行不再是"点了没反应"的死行
+            Menu {
+                ForEach(PlayerEngine.RepeatMode.allCases) { mode in
+                    Button {
+                        player.repeatMode = mode
+                        UISelectionFeedbackGenerator().selectionChanged()
+                    } label: {
+                        Label(player.repeatMode == mode
+                                ? "✓ \(mode.title) · \(mode.hint)"
+                                : "\(mode.title) · \(mode.hint)",
+                              systemImage: mode.icon)
+                    }
+                }
+            } label: {
+                row(icon: "repeat",
+                    title: "播完怎么播",
+                    detail: player.repeatMode.title)
+            }
+
+            Menu {
+                if player.sleepRemaining > 0 {
+                    Button("关闭定时") { player.startSleepTimer(minutes: 0) }
+                    Divider()
+                }
+                ForEach([30, 60, 90, 120], id: \.self) { minutes in
+                    Button("\(minutes) 分钟") { player.startSleepTimer(minutes: minutes) }
+                }
+            } label: {
+                row(icon: "moon.zzz", title: "睡眠定时", detail: sleepText)
+            }
+
+            Menu {
+                ForEach(VisualizerTheme.allCases) { item in
+                    Button {
+                        visualizerTheme = item.rawValue
+                    } label: {
+                        Text(visualizerTheme == item.rawValue ? "✓ \(item.rawValue)" : item.rawValue)
+                    }
+                }
+            } label: {
+                row(icon: "sparkles", title: "播放可视化", detail: visualizerTheme)
+            }
+        }
+    }
+    /// 设置页的「音源」一节，从 body 里搬出来：八段叠在一个表达式里，
+    /// Swift 的类型推断会在这段上直接超时（CI 实报 unable to type-check）。
+    private var settingsSourceSection: some View {
+        group(title: "音源") {
+            Button {
+                showScripts = true
+            } label: {
+                row(icon: "antenna.radiowaves.left.and.right",
+                    title: "音源管理",
+                    detail: sourceEngine.isLoaded
+                        ? "\(sourceEngine.availableSources.count) 个平台可用 · \(sourceEngine.scripts.count) 个脚本（启用 \(sourceEngine.scripts.filter(\.isEnabled).count) 个）"
+                        : "未加载")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            // 网易云的正版源：320k 与无损都从这儿来，关掉就退回音源脚本
+            Toggle(isOn: $gdEnabled) {
+                row(icon: "waveform.badge.magnifyingglass",
+                    title: "GD 音乐台",
+                    detail: GdStudioService.shared.statusText,
+                    chevron: false)
+            }
+            .tint(Trla.accent)
+            .onChange(of: gdEnabled) { _, on in
+                if on { GdStudioService.shared.resetCooldown() }
+            }
+
+            Button {
+                searchBaseDraft = MusicSearchService.shared.baseURL
+                showSearchBase = true
+            } label: {
+                row(icon: "server.rack",
+                    title: "搜索接口",
+                    detail: MusicSearchService.shared.baseURL.isEmpty ? "网易云直连 · 自动" : "自定义中转")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                showHealth = true
+            } label: {
+                // 这条查的是「搜索 → 解析 → 出地址」整条链路，
+                // 和音源页每条源后面那个闪电（单条源能不能出声）是两件事，
+                // 名字得分开，不然会以为是同一个东西
+                row(icon: "waveform.path.ecg",
+                    title: "链路诊断",
+                    detail: healthSummary)
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+        }
+    }
+    /// 设置页的「存储」一节，从 body 里搬出来：八段叠在一个表达式里，
+    /// Swift 的类型推断会在这段上直接超时（CI 实报 unable to type-check）。
+    private var settingsStorageSection: some View {
+        group(title: "存储") {
+            Button {
+                jump(to: .downloads)
+            } label: {
+                row(icon: "internaldrive", title: "已下载音频", detail: CacheStore.human(CacheStore.musicBytes))
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                showStorageDetail = true
+            } label: {
+                row(icon: "photo", title: "本地封面", detail: CacheStore.human(CacheStore.localCoverBytes))
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                showStorageDetail = true
+            } label: {
+                row(icon: "square.stack.3d.down.right",
+                    title: "网络封面缓存",
+                    detail: "\(CacheStore.human(CacheStore.coverCacheBytes)) / \(CacheStore.capLabel)")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                showPlayCacheInfo = true
+            } label: {
+                row(icon: "play.rectangle.on.rectangle",
+                    title: "播放缓存",
+                    detail: "\(CacheStore.human(CacheStore.playCacheBytes)) / \(playCacheLabel) · 听过就存")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            playCacheSlider
+
+            cacheLimitSlider
+
+            Button {
+                CacheStore.clearCoverCache()
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                storageMessage = "网络缓存已清空"
+            } label: {
+                row(icon: "trash",
+                    title: "清空网络缓存",
+                    detail: storageMessage ?? "不动下载的歌和本地封面")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                cleanUnusedCovers()
+            } label: {
+                row(icon: "trash", title: "清理未使用的封面", detail: "只删没被歌曲引用的")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                cleanCrashLog()
+            } label: {
+                row(icon: "exclamationmark.triangle", title: "清除崩溃日志", detail: "崩溃 \(crashCount) 条")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+        }
+    }
+    /// 设置页的「诊断」一节，从 body 里搬出来：八段叠在一个表达式里，
+    /// Swift 的类型推断会在这段上直接超时（CI 实报 unable to type-check）。
+    private var settingsDiagnosticsSection: some View {
+        group(title: "诊断") {
+            Button {
+                showDiagnostics = true
+            } label: {
+                row(icon: "stethoscope",
+                    title: "自检与日志",
+                    detail: SelfTest.shared.isRunning ? "检测中…" : startup.shortLine)
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+            Button {
+                UIPasteboard.general.string = Diagnostics.shared.exportText()
+            } label: {
+                row(icon: "doc.on.doc",
+                    title: "复制日志",
+                    detail: "崩溃 \(crashCount) 条")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+        }
+    }
+    /// 设置页的「关于」一节，从 body 里搬出来：八段叠在一个表达式里，
+    /// Swift 的类型推断会在这段上直接超时（CI 实报 unable to type-check）。
+    private var settingsAboutSection: some View {
+        group(title: "关于") {
+            Button {
+                showChangelog = true
+            } label: {
+                row(icon: "clock.arrow.circlepath",
+                    title: "更新记录",
+                    detail: "这一版改了什么")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+            Button {
+                showVersionInfo = true
+            } label: {
+                row(icon: "info.circle", title: "版本", detail: appVersion)
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                showPrivacy = true
+            } label: {
+                row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Button {
+                showDisclaimer = true
+            } label: {
+                row(icon: "text.badge.checkmark",
+                    title: "免责声明",
+                    detail: "学习研究用途 · 下载后 24 小时内卸载")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
         }
     }
 
