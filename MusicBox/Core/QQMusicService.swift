@@ -194,7 +194,7 @@ final class QQMusicService {
     }
 
     /// 中转给的是「3分43秒」这种中文时长，换算成秒
-    private static func seconds(fromIntervalText text: String?) -> Double {
+    static func seconds(fromIntervalText text: String?) -> Double {
         guard let text, !text.isEmpty else { return 0 }
         var minutes = 0.0
         var seconds = 0.0
@@ -205,7 +205,30 @@ final class QQMusicService {
             let head = text.range(of: "分")?.upperBound ?? text.startIndex
             seconds = Double(text[head..<unit.lowerBound]) ?? 0
         }
+        if minutes == 0, seconds == 0 {
+            // 别的接口有时给「3:43」或纯秒数，这里顺手兜一下，免得时长显示 0:00
+            let parts = text.split(separator: ":")
+            if parts.count == 2,
+               let m = Double(parts[0].trimmingCharacters(in: .whitespaces)),
+               let s = Double(parts[1].trimmingCharacters(in: .whitespaces)) {
+                return m * 60 + s
+            }
+            if let plain = Double(text.trimmingCharacters(in: .whitespaces)) {
+                return plain
+            }
+        }
         return minutes * 60 + seconds
+    }
+
+    /// 把 QQ 侧的 http 图升成 https（同一张图两种都能取，https 更稳）
+    static func httpsURL(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("//") { return "https:" + trimmed }
+        if trimmed.hasPrefix("http://") {
+            return "https://" + trimmed.dropFirst("http://".count)
+        }
+        return trimmed
     }
 
     // MARK: - 旧接口 + 兜底
@@ -331,6 +354,140 @@ final class QQMusicService {
         }.resume()
     }
 
+    // MARK: - 歌单
+
+    /// QQ 歌单 id 前缀。分享链接里那个 disstid 拼上它，在线歌单页和导入都能认出来。
+    static let playlistPrefix = "tx-diss-"
+
+    /// 歌单详情：名字 + 全部歌曲（实测 30 首的歌单 songnum=30、songlist 同样 30 条）
+    func fetchPlaylist(disstid: String,
+                       completion: @escaping (String?, [Song]?, String?) -> Void) {
+        guard !disstid.isEmpty,
+              let url = URL(string: "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&disstid=\(disstid)&format=json&g_tk=5381") else {
+            completion(nil, nil, "歌单地址无效")
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        request.setValue("uin=0", forHTTPHeaderField: "Cookie")
+
+        URLSession.shared.dataTask(with: request) { data, _, error in
+            guard let data, error == nil else {
+                let reason = error?.localizedDescription ?? "网络错误"
+                DispatchQueue.main.async { completion(nil, nil, "QQ 歌单请求失败：\(reason)") }
+                return
+            }
+
+            guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let cdlist = root["cdlist"] as? [[String: Any]],
+                  let cd = cdlist.first else {
+                DispatchQueue.main.async { completion(nil, nil, "QQ 歌单没取到（可能要登录，或分享的不是公开歌单）") }
+                return
+            }
+
+            let name = (cd["dissname"] as? String) ?? "QQ 音乐歌单"
+            let list = cd["songlist"] as? [[String: Any]] ?? []
+
+            var songs: [Song] = []
+            for item in list {
+                guard let mid = item["songmid"] as? String, !mid.isEmpty,
+                      let title = item["songname"] as? String, !title.isEmpty else { continue }
+                let singers = (item["singer"] as? [[String: Any]] ?? [])
+                    .compactMap { $0["name"] as? String }
+                let albumMid = (item["albummid"] as? String) ?? ""
+                songs.append(Song(id: "tx_\(mid)",
+                                  title: title,
+                                  artist: singers.isEmpty ? "未知歌手" : singers.joined(separator: " / "),
+                                  album: (item["albumname"] as? String) ?? "",
+                                  duration: Double((item["interval"] as? NSNumber)?.intValue ?? 0),
+                                  coverURL: albumMid.isEmpty ? nil : "https://y.qq.com/music/photo_new/T002R300x300M000\(albumMid).jpg",
+                                  source: "QQ音乐",
+                                  sourceKey: "tx",
+                                  songmid: mid))
+            }
+
+            Diagnostics.log("QQ音乐", "歌单 \(disstid) 《\(name)》\(songs.count) 首")
+            DispatchQueue.main.async {
+                if songs.isEmpty {
+                    completion(name, nil, "这个 QQ 歌单没有可播的歌")
+                } else {
+                    completion(name, songs, nil)
+                }
+            }
+        }.resume()
+    }
+
+    // MARK: - 歌单广场
+
+    /// 歌单广场（按听的人多少 / 最新排）。
+    /// 实测 2026-12-23：`categoryId=10000000`（全部）配 `sortId=2` 是「最热」共 30758 张，
+    /// `sortId=1` 是「最新」；这个接口回的是 **GBK** 编码，中文得按 GB18030 解，否则全是乱码。
+    func fetchSquare(sort: String = "hot",
+                     limit: Int = 24,
+                     sin: Int = 0,
+                     completion: @escaping ([MusicSearchService.PlaylistSummary]?, String?) -> Void) {
+        let sortId = sort == "new" ? 1 : 2
+        let start = max(sin, 0)
+        let end = start + max(limit, 1)
+        guard let url = URL(string: "https://c.y.qq.com/splcloud/fcgi-bin/fcg_get_diss_by_tag.fcg?categoryId=10000000&sortId=\(sortId)&sin=\(start)&ein=\(end)&format=json") else {
+            completion(nil, "广场地址无效")
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        request.setValue("uin=0", forHTTPHeaderField: "Cookie")
+
+        URLSession.shared.dataTask(with: request) { data, _, error in
+            guard let data, error == nil else {
+                let reason = error?.localizedDescription ?? "网络错误"
+                DispatchQueue.main.async { completion(nil, "QQ 歌单广场请求失败：\(reason)") }
+                return
+            }
+            guard let text = Self.decodeGBK(data),
+                  let root = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+                  let dataBox = root["data"] as? [String: Any],
+                  let list = dataBox["list"] as? [[String: Any]] else {
+                DispatchQueue.main.async { completion(nil, "QQ 歌单广场没取到") }
+                return
+            }
+
+            var items: [MusicSearchService.PlaylistSummary] = []
+            for item in list {
+                let dissid = (item["dissid"] as? String) ?? ""
+                let name = (item["dissname"] as? String) ?? ""
+                guard !dissid.isEmpty, !name.isEmpty else { continue }
+                let creator = (item["creator"] as? [String: Any])?["name"] as? String ?? ""
+                items.append(MusicSearchService.PlaylistSummary(
+                    id: Self.playlistPrefix + dissid,
+                    name: name,
+                    cover: Self.httpsURL((item["imgurl"] as? String) ?? "") ?? "",
+                    playCount: (item["listennum"] as? NSNumber)?.intValue ?? 0,
+                    trackCount: 0,
+                    creator: creator
+                ))
+            }
+
+            Diagnostics.log("QQ音乐", "歌单广场 \(sort) → \(items.count) 张")
+            DispatchQueue.main.async { completion(items.isEmpty ? nil : items, nil) }
+        }.resume()
+    }
+
+    /// QQ 这个接口回 GBK，按 GB18030 解才不是乱码
+    static func decodeGBK(_ data: Data) -> String? {
+        // 0x0632 = GB18030（CFStringEncodings.GB_18030_2000 的原始值），写数值免得多一层枚举名
+        let cf = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(0x0632))
+        if let text = String(data: data, encoding: String.Encoding(rawValue: cf)), !text.isEmpty {
+            return text
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
     // MARK: - 榜单
 
     /// QQ 音乐榜单 id 前缀。歌单广场在 QQ 平台下展示的就是这些榜，
@@ -365,8 +522,9 @@ final class QQMusicService {
                     guard !rawID.isEmpty else { continue }
                     let title = (item["topTitle"] as? String) ?? ""
                     guard !title.isEmpty else { continue }
-                    // picUrl 已经是完整地址；老接口字段名也可能叫 pic
-                    let cover = (item["picUrl"] as? String) ?? (item["pic"] as? String) ?? ""
+                    // picUrl 已经是完整地址；老接口字段名也可能叫 pic。
+                    // QQ 侧给的常是 http://qpic.y.qq.com/...，同一张图 https 也能取（实测 200），统一升上去
+                    let cover = Self.httpsURL((item["picUrl"] as? String) ?? (item["pic"] as? String) ?? "") ?? ""
                     let listen = (item["listenCount"] as? NSNumber)?.intValue ?? 0
                     result.append(MusicSearchService.PlaylistSummary(
                         id: Self.toplistPrefix + rawID,

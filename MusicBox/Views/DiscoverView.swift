@@ -19,6 +19,8 @@ struct DiscoverView: View {
     @State private var sourcePlatform: MusicSearchService.Platform? = .netease
     @State private var isLoadingSquare = false
     @State private var squareError: String?
+    @State private var isLoadingMoreSquare = false
+    @State private var squareEnd = false
     @State private var hasLoaded = false
     @State private var newSongs: [Song] = []
     @State private var guessSongs: [Song] = []
@@ -334,7 +336,7 @@ struct DiscoverView: View {
     private var squareSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                SectionHeader(text: sourceName == "QQ音乐" ? "QQ 巅峰榜" : "歌单广场")
+                SectionHeader(text: sourceName == "QQ音乐" ? "QQ 歌单广场" : "歌单广场")
                 Spacer()
                 Text(squareSubtitle)
                     .font(.system(size: 10.5))
@@ -348,7 +350,9 @@ struct DiscoverView: View {
     }
 
     private var squareSubtitle: String {
-        if sourceName == "QQ音乐" { return "官方榜单 · 每天更新" }
+        if sourceName == "QQ音乐" {
+            return sort == "hot" ? "3 万张 · 听的人最多" : "刚出的新歌单"
+        }
         return sort == "hot" ? "\(category) · 最多人听" : "全站推荐 · 每天换一批"
     }
 
@@ -425,20 +429,18 @@ struct DiscoverView: View {
 
             HStack(spacing: 16) {
                 ForEach(SortOption.all) { option in
-                    if sourceName != "QQ音乐" {
-                        Button {
-                            guard sort != option.key else { return }
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                sort = option.key
-                            }
-                            loadSquare()
-                        } label: {
-                            Text(option.label)
-                                .font(.system(size: 13, weight: sort == option.key ? .semibold : .regular))
-                                .foregroundStyle(sort == option.key ? Trla.ink : Trla.w(0.4))
+                    Button {
+                        guard sort != option.key else { return }
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            sort = option.key
                         }
-                        .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
+                        loadSquare()
+                    } label: {
+                        Text(option.label)
+                            .font(.system(size: 13, weight: sort == option.key ? .semibold : .regular))
+                            .foregroundStyle(sort == option.key ? Trla.ink : Trla.w(0.4))
                     }
+                    .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                 }
             }
         }
@@ -492,8 +494,48 @@ struct DiscoverView: View {
                         .contentShape(Rectangle())
                         .onTapGesture { openedPlaylist = item }
                 }
+
+                // QQ 的广场有 3 万张，一次只拿 24 张，末尾给一个「再拿一批」
+                if sourceName == "QQ音乐" {
+                    if squareEnd {
+                        moreRow("到底了 · 共 \(square.count) 张")
+                    } else {
+                        Button {
+                            loadMoreSquare()
+                        } label: {
+                            moreRow(isLoadingMoreSquare ? "正在取…" : "再加载 24 张")
+                        }
+                        .buttonStyle(PressableRow(scale: 0.98, dim: 0.8))
+                        .disabled(isLoadingMoreSquare)
+                    }
+                }
             }
             .padding(.horizontal, 18)
+        }
+    }
+
+    private func moreRow(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(Trla.w(0.42))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(Trla.w(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func loadMoreSquare() {
+        guard sourceName == "QQ音乐", !isLoadingMoreSquare, !squareEnd else { return }
+        isLoadingMoreSquare = true
+        QQMusicService.shared.fetchSquare(sort: sort, limit: 24, sin: square.count) { [self] list, _ in
+            isLoadingMoreSquare = false
+            guard let list, !list.isEmpty else {
+                squareEnd = true
+                return
+            }
+            let existing = Set(square.map(\.id))
+            let fresh = list.filter { !existing.contains($0.id) }
+            square.append(contentsOf: fresh)
+            if fresh.isEmpty { squareEnd = true }
         }
     }
 
@@ -515,9 +557,9 @@ struct DiscoverView: View {
     /// 排行榜（飙升榜 / 新歌榜 / 热歌榜…）
     @ViewBuilder
     private var toplistSection: some View {
-        if sourcePlatform == .netease, !toplists.isEmpty {
+        if (sourcePlatform == .netease || sourcePlatform == .qq), !toplists.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                SectionHeader(text: "排行榜")
+                SectionHeader(text: sourcePlatform == .qq ? "QQ 巅峰榜" : "排行榜")
                     .padding(.leading, 20)
                     .padding(.trailing, 20)
 
@@ -554,6 +596,12 @@ struct DiscoverView: View {
     }
 
     private func loadToplists() {
+        if sourcePlatform == .qq {
+            QQMusicService.shared.fetchToplists { [self] list, _ in
+                if let list, !list.isEmpty { toplists = list }
+            }
+            return
+        }
         MusicSearchService.shared.fetchToplists { list, _ in
             if let list, !list.isEmpty { toplists = list }
         }
@@ -847,6 +895,8 @@ struct DiscoverView: View {
         if platform.hasPlaylistSquare {
             loadSquare()
         }
+        toplists = []
+        loadToplists()
         loadNewSongs()
     }
 
@@ -854,17 +904,19 @@ struct DiscoverView: View {
         guard sourceName == "网易云音乐" || sourceName == "QQ音乐" else { return }
         isLoadingSquare = true
         squareError = nil
+        squareEnd = false
+        isLoadingMoreSquare = false
 
         if sourceName == "QQ音乐" {
-            // QQ 没有公开歌单广场，铺官方的巅峰榜：热歌 / 新歌 / 飙升 / 说唱 …
-            QQMusicService.shared.fetchToplists { [self] list, error in
+            // QQ 的歌单广场：3 万张公开歌单（实测最热 30758 张），按听的人多少排
+            QQMusicService.shared.fetchSquare(sort: sort) { [self] list, error in
                 isLoadingSquare = false
                 if let list, !list.isEmpty {
                     square = list
                     squareError = nil
                 } else {
                     square = []
-                    squareError = error ?? "QQ 榜单没取到"
+                    squareError = error ?? "QQ 歌单广场没取到"
                 }
             }
             return

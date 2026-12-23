@@ -308,7 +308,7 @@ struct LikedView: View {
             Button("取消", role: .cancel) { importText = "" }
             Button("导入") { importPlaylist() }
         } message: {
-            Text("粘贴 https://music.163.com/playlist?id=xxx 这样的链接")
+            Text("网易云、QQ 音乐的歌单链接都能贴，短链会自动解析")
         }
         .alert("新建歌单", isPresented: $showNewPlaylist) {            TextField("歌单名", text: $newPlaylistName)
             Button("取消", role: .cancel) { newPlaylistName = "" }
@@ -604,7 +604,7 @@ struct LikedView: View {
             MusicSearchService.shared.resolvePlaylistID(fromShortLink: link) { resolved in
                 guard let resolved else {
                     isImporting = false
-                    importMessage = "这条短链没解析出歌单，换成 https://music.163.com/playlist?id=数字 再试一次"
+                    importMessage = "这条短链没解析出歌单，换成网页版的歌单长链再试一次"
                     return
                 }
                 startImport(id: resolved)
@@ -639,6 +639,15 @@ struct LikedView: View {
             let range = NSRange(location: 0, length: (trimmed as NSString).length)
             if let match = regex.firstMatch(in: trimmed, range: range), match.numberOfRanges > 1 {
                 return (trimmed as NSString).substring(with: match.range(at: 1))
+            }
+        }
+
+        // QQ 音乐的歌单链接是路径式的：y.qq.com/n/ryqq/playlist/<数字>。
+        // 拼上 tx-diss- 前缀，后面取歌就知道该去问 QQ 而不是网易云
+        if let regex = try? NSRegularExpression(pattern: "/playlist/(\\d+)") {
+            let range = NSRange(location: 0, length: (trimmed as NSString).length)
+            if let match = regex.firstMatch(in: trimmed, range: range), match.numberOfRanges > 1 {
+                return QQMusicService.playlistPrefix + (trimmed as NSString).substring(with: match.range(at: 1))
             }
         }
 

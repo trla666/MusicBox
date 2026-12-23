@@ -318,6 +318,19 @@ final class MusicSearchService {
     // MARK: - 歌单
 
     func fetchPlaylist(id: String, completion: @escaping (PlaylistFetch?, String?) -> Void) {
+        // QQ 歌单（tx-diss-<disstid>）：导入分享链接、点开在线歌单都走这里
+        if id.hasPrefix(QQMusicService.playlistPrefix) {
+            let disstid = String(id.dropFirst(QQMusicService.playlistPrefix.count))
+            QQMusicService.shared.fetchPlaylist(disstid: disstid) { name, songs, error in
+                guard let songs, let name else {
+                    completion(nil, error ?? "QQ 歌单获取失败")
+                    return
+                }
+                completion(PlaylistFetch(name: name, songs: songs), nil)
+            }
+            return
+        }
+
         // 先走网易云 v6 直连（实测能拿到完整 1000 首），再退到内置中转
         fetchPlaylistViaNetease(id: id) { [weak self] direct, directError in
             if let direct {

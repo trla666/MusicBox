@@ -105,14 +105,15 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
             return
         }
 
-        guard let sourceKey = song.sourceKey else {
+        guard song.sourceKey != nil else {
             update(song.id, phase: .failed("这首歌没有可用地址"))
             return
         }
 
         update(song.id, phase: .resolving)
-        SourceEngine.shared.resolveMusicURL(source: sourceKey,
-                                            musicInfo: song.musicInfo()) { [weak self] url, error in
+        // 跟播放共用同一条四级链路（原源直出 / 酷我 / 换网易云 ID / 脚本），
+        // 以前这里直接问音源脚本，QQ 这种靠借壳的源一失败就下载不能
+        PlayerEngine.shared.resolveDownloadURL(for: song) { [weak self] url, error in
             guard let self else { return }
             guard let url, let realURL = URL(string: url) else {
                 self.update(song.id, phase: .failed(error ?? "音源没给地址"))
@@ -121,6 +122,7 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
             }
             var resolved = song
             resolved.remoteURL = url
+            self.update(song.id, song: resolved, phase: .resolving)
             self.start(resolved, url: realURL)
         }
     }

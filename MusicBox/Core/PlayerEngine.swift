@@ -548,6 +548,15 @@ final class PlayerEngine: ObservableObject {
         resolveStep0(song, sourceKey: sourceKey, done: finish)
     }
 
+    /// 只取地址、不播放。下载必须跟播放走同一条链路，否则会出现
+    /// 「能在线听、点了下载却失败」——下载器以前只问音源脚本，没有酷我兜底、
+    /// 也不会换网易云 ID，QQ 这种要靠借壳的源一失败就废。
+    func resolveDownloadURL(for song: Song, completion: @escaping (String?, String?) -> Void) {
+        let sourceKey = song.sourceKey ?? "wy"
+        Diagnostics.log("下载", "取地址 \(song.title) / \(song.artist) source=\(sourceKey)")
+        resolveStep0(song, sourceKey: sourceKey, done: completion)
+    }
+
     /// 第 0 级：先问原平台自己。
     /// tx / kg / mg / qs 这些源以前一律去酷我、网易云「借」一首同名的再播，
     /// 经常借到翻唱、Live 或者 48k 的码率 —— 这就是 QQ 音乐「听着像盗版」的原因。
