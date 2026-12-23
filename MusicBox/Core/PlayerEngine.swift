@@ -37,6 +37,9 @@ final class PlayerEngine: ObservableObject {
     /// 这次播放最终是哪个音源给的地址，播出来后显示在歌名下面
     @Published private(set) var resolvedVia: String?
 
+    /// 走 GD 音乐台拿到的地址，标签上要写清是谁给的（不然跟脚本出的网易云地址分不开）
+    private var pendingServedBy: String?
+
     /// 歌词整体偏移（秒）。LRC 时间轴不准时，用它把歌词整体前后挪
     @Published private(set) var lyricOffset: Double = UserDefaults.standard.double(forKey: "trla.lyricOffset")
 
@@ -641,6 +644,7 @@ final class PlayerEngine: ObservableObject {
         }
 
         resolvedVia = nil
+        pendingServedBy = nil
         if song.playableURL(in: LibraryStore.shared.musicDir) != nil {
             resolvedVia = song.localFile != nil ? "本地文件" : nil
             startPlayback(song)
@@ -681,7 +685,8 @@ final class PlayerEngine: ObservableObject {
             Diagnostics.ok("播放", "拿到地址 \(url.prefix(72))")
             // 标签只认现实：域名是谁的、脚本是谁给的，不再按「请求了哪个平台」编
             self.resolvedVia = SourceAttribution.label(url: url,
-                                                       servedBy: SourceEngine.shared.lastServedBy)
+                                                       servedBy: self.pendingServedBy
+                                                       ?? SourceEngine.shared.lastServedBy)
             var resolved = song
             resolved.remoteURL = url
             self.replaceInQueue(resolved)
@@ -689,8 +694,14 @@ final class PlayerEngine: ObservableObject {
             self.loadLyricIfNeeded(resolved)
         }
 
-        // 走四级链路，每一级都先验证地址真能取到数据
-        resolveStep0(song, sourceKey: sourceKey, done: finish)
+        // 网易云的歌先用 GD 音乐台的正版源（320k / 无损），拿不到再落回脚本链路。
+        // 别的平台不从它开局：那等于先播一首同名的再让用户发现串台。
+        if sourceKey == "wy" {
+            resolveStepGd(song, sourceKey: sourceKey, done: finish)
+        } else {
+            // 走四级链路，每一级都先验证地址真能取到数据
+            resolveStep0(song, sourceKey: sourceKey, done: finish)
+        }
     }
 
     /// 只取地址、不播放。下载必须跟播放走同一条链路，否则会出现
@@ -700,6 +711,63 @@ final class PlayerEngine: ObservableObject {
         let sourceKey = song.sourceKey ?? "wy"
         Diagnostics.log("下载", "取地址 \(song.title) / \(song.artist) source=\(sourceKey)")
         resolveStep0(song, sourceKey: sourceKey, done: completion)
+    }
+
+    /// 第 -1 级（只给网易云）：GD 音乐台。
+    ///
+    /// 在这之前，我们的网易云其实是绕的：脚本只给 `song/media/outer/url` 那条外链，
+    /// 那是 128k，会员歌直接 404，然后再去酷我借一首同名的。音质和「是不是原唱」
+    /// 两头都不占。GD 音乐台给的是真 320k（`br=999` 是 1624kbps 的 FLAC），
+    /// 而且响应直接带 `size`，占位音在发请求前就能判掉。
+    ///
+    /// 它一挂、或被限流、或这首歌它没有，就原样落回脚本链路，不额外拖时间。
+    private func resolveStepGd(_ song: Song,
+                               sourceKey: String,
+                               done: @escaping (String?, String?) -> Void) {
+        guard GdStudioService.shared.isReady,
+              let mid = song.songmid, !mid.isEmpty,
+              mid.allSatisfy(\.isNumber) else {
+            // 关着 / 冷却中 / 这条 ID 不是网易云的纯数字 id：直接按老顺序走
+            resolveWyScriptThenKuwo(song, done: done)
+            return
+        }
+
+        let wantFLAC = preferredQuality == "flac"
+        Diagnostics.log("GD级", "网易云 id=\(mid)《\(song.title)》要 \(wantFLAC ? "无损" : "320k")")
+
+        GdStudioService.shared.stream(neteaseID: mid, preferFLAC: wantFLAC) { [weak self] stream, failure in
+            guard let self else { return }
+            guard let stream else {
+                Diagnostics.log("GD级", "没成（\(failure?.rawValue ?? "-")），退网易云脚本")
+                self.resolveWyScriptThenKuwo(song, done: done)
+                return
+            }
+            self.probe(stream.url, seconds: song.duration, knownSize: stream.size) { ok in
+                guard ok else {
+                    Diagnostics.error("GD级", "地址验不过（可能就是占位音），退网易云脚本")
+                    self.resolveWyScriptThenKuwo(song, done: done)
+                    return
+                }
+                Diagnostics.ok("GD级", "命中 \(stream.br)kbps / \(stream.size) 字节")
+                self.pendingServedBy = "GD音乐台"
+                done(stream.url, nil)
+            }
+        }
+    }
+
+    /// 网易云的退路：脚本（128k 外链）→ 酷我借壳 → 最后才认输。
+    /// 顺序按音质与「是不是原唱」排，不按哪个接口先写出来排。
+    private func resolveWyScriptThenKuwo(_ song: Song,
+                                         done: @escaping (String?, String?) -> Void) {
+        resolveStep3(song, sourceKey: "wy") { [weak self] url, error in
+            guard let self else { return }
+            if let url, !url.isEmpty {
+                done(url, nil)
+                return
+            }
+            Diagnostics.log("第3级", "网易云脚本也没成（\(error ?? "-")），转酷我借壳")
+            self.resolveStep2(song, sourceKey: "wy", done: done)
+        }
     }
 
     /// 第 0 级：先问原平台自己。
@@ -840,7 +908,45 @@ final class PlayerEngine: ObservableObject {
     private func resolveStep2_5(_ song: Song,
                                 sourceKey: String,
                                 done: @escaping (String?, String?) -> Void) {
-        guard sourceKey != "wy", sourceKey != "kw" else {
+        guard sourceKey != "wy" else {
+            // 网易云自己的脚本在前面那轮已经试过了，这里不再重复撞一遍
+            done(nil, "网易云的几个源都没给出来")
+            return
+        }
+
+        // 先问 GD 音乐台：它一次请求就能搜到网易云 id 并换成 320k / 无损直链，
+        // 比「换 id 再交给脚本」少一跳，而且给的是正版源，不是 outer 外链。
+        if GdStudioService.shared.isReady {
+            GdStudioService.shared.resolveBySong(title: song.title, artist: song.artist,
+                                                 preferFLAC: preferredQuality == "flac") {
+                [weak self] stream, _, failure in
+                guard let self else { return }
+                guard let stream else {
+                    Diagnostics.log("第2.5级", "GD 没换成（\(failure?.rawValue ?? "-")），走老路")
+                    self.resolveStep2_5Legacy(song, sourceKey: sourceKey, done: done)
+                    return
+                }
+                self.probe(stream.url, seconds: song.duration, knownSize: stream.size) { ok in
+                    if ok {
+                        Diagnostics.ok("第2.5级", "GD 换源命中 \(stream.br)kbps / \(stream.size) 字节")
+                        self.pendingServedBy = "GD音乐台"
+                        done(stream.url, nil)
+                    } else {
+                        self.resolveStep2_5Legacy(song, sourceKey: sourceKey, done: done)
+                    }
+                }
+            }
+            return
+        }
+
+        resolveStep2_5Legacy(song, sourceKey: sourceKey, done: done)
+    }
+
+    /// 老路子：换成网易云 id 再交给 wy 脚本（GD 关着、冷却中，或者它没这首歌时兜底）
+    private func resolveStep2_5Legacy(_ song: Song,
+                                      sourceKey: String,
+                                      done: @escaping (String?, String?) -> Void) {
+        if sourceKey == "kw" {
             resolveStep3(song, sourceKey: sourceKey, done: done)
             return
         }
@@ -857,7 +963,8 @@ final class PlayerEngine: ObservableObject {
             switched.songmid = id
             switched.sourceKey = "wy"
             if (switched.coverURL ?? "").isEmpty { switched.coverURL = cover }
-            self.resolveStep3(switched, sourceKey: "wy", done: done)
+            // 换到 id 之后先问 GD 音乐台（它一步给 320k/无损），它不行再交给 wy 脚本
+            self.resolveStepGd(switched, sourceKey: "wy", done: done)
         }
     }
 
@@ -890,7 +997,11 @@ final class PlayerEngine: ObservableObject {
     /// 而真正在唱的那几首是 2.51 / 23.6 / 49.2 MB —— 差两百倍，用大小就能判死。
     ///
     /// 判据取码率（总长 ÷ 时长）而不是绝对大小：真歌最低 128k，占位音只有 1~2k，中间留着大余量。
-    private func probe(_ url: String?, seconds: Double, completion: @escaping (Bool) -> Void) {
+    ///
+    /// `knownSize` 是服务端自己报的字节数（GD 音乐台会给），有它就直接用，
+    /// 不用再依赖 Content-Range —— 有些 CDN 压根不回这个头。
+    private func probe(_ url: String?, seconds: Double, knownSize: Int = 0,
+                       completion: @escaping (Bool) -> Void) {
         guard let url, !url.isEmpty, let link = URL(string: url) else {
             completion(false)
             return
@@ -908,11 +1019,13 @@ final class PlayerEngine: ObservableObject {
             let code = http?.statusCode ?? 0
             var ok = error == nil && (code == 200 || code == 206)
 
-            if ok, let total = Self.totalBytes(in: http), seconds >= 45 {
+            let total = knownSize > 0 ? knownSize : Self.totalBytes(in: http)
+            if ok, seconds >= 45, let total {
                 let kbps = Double(total) * 8 / seconds / 1000
                 if kbps < 64 {
                     ok = false
-                    Diagnostics.error("验链", "疑似占位音，丢弃：\(Int(kbps))kbps（\(total) 字节 / \(Int(seconds)) 秒）")
+                    Diagnostics.error("验链", "疑似占位音，丢弃：\(Int(kbps))kbps"
+                                      + "（\(total) 字节 / \(Int(seconds)) 秒）")
                 }
             }
 

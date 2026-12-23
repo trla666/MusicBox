@@ -2225,6 +2225,8 @@ struct SettingsPageView: View {
     @ObservedObject private var startup = StartupCheck.shared
     @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
     @AppStorage("trla.miniLyric") private var showMiniLyric = true
+    /// GD 音乐台开关（网易云正版源），和 GdStudioService.isEnabled 共用同一个 key
+    @AppStorage("trla.gd.enabled") private var gdEnabled = true
     @AppStorage(TrlaAppearance.defaultsKey) private var appearanceRaw = TrlaAppearance.dark.rawValue
     @AppStorage(CacheStore.limitKey) private var cacheLimitMB = CacheStore.defaultLimit.rawValue
     /// 滑块的拖动草稿：拖动只改这个，松手才写进 CacheStore
@@ -2420,6 +2422,19 @@ struct SettingsPageView: View {
                                 : "未加载")
                     }
                     .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+                    // 网易云的正版源：320k 与无损都从这儿来，关掉就退回音源脚本
+                    Toggle(isOn: $gdEnabled) {
+                        row(icon: "waveform.badge.magnifyingglass",
+                            title: "GD 音乐台",
+                            detail: GdStudioService.shared.statusText,
+                            chevron: false)
+                    }
+                    .tint(Trla.accent)
+                    .onChange(of: gdEnabled) { _, on in
+                        if on { GdStudioService.shared.resetCooldown() }
+                    }
+
                     Button {
                         searchBaseDraft = MusicSearchService.shared.baseURL
                         showSearchBase = true
