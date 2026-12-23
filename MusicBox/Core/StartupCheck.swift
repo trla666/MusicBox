@@ -90,7 +90,7 @@ final class StartupCheck: ObservableObject {
             list.append(Item(id: "disk",
                              title: "剩余空间",
                              ok: ok,
-                             detail: ok ? CacheStore.human(free) : "只剩 \(CacheStore.human(free))，下载可能失败"))
+                             detail: ok ? CacheStore.human(Int(free)) : "只剩 \(CacheStore.human(Int(free)))，下载可能失败"))
         }
 
         items = list
