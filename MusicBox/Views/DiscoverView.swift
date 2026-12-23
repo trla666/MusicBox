@@ -185,8 +185,35 @@ struct DiscoverView: View {
             Text("一天一换，先从今天这张听起")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Trla.w(0.34))
+
+            searchEntry
         }
         .padding(.horizontal, 18)
+    }
+
+    /// 首页顶部这颗只是「搜索动作」的入口，不是搜索页本身。
+    /// 搜索不该是需要被导航到达的地点，点开就推一张全屏页。
+    private var searchEntry: some View {
+        Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            NotificationCenter.default.post(name: .trlaOpenSearch, object: nil)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Trla.w(0.38))
+
+                Text("搜歌名、歌手、歌单")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(Trla.w(0.34))
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .liquidGlass(radius: 18)
+        }
+        .buttonStyle(PressableRow(scale: 0.99, dim: 0.9))
     }
 
     // MARK: - 每日推荐大卡（发现页主角）

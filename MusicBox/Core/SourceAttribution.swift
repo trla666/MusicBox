@@ -43,6 +43,8 @@ enum SourceAttribution {
         let o = origin(of: url)
         guard let servedBy, !servedBy.isEmpty else { return o.rawValue }
         if o == .unknown { return servedBy }
+        // 链路名本身就带着来源名（「酷我借壳」+ 酷我 CDN）就别写两遍
+        if servedBy.contains(o.rawValue) { return servedBy }
         return "\(servedBy) · \(o.rawValue)"
     }
 }

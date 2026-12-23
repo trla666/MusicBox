@@ -94,22 +94,33 @@ final class PlayCache {
     // MARK: - 写
 
     /// 播放链路拿到地址后调它。已经在缓存里、已下载、或关了这项就直接返回。
-    func store(songID: String, remoteURL: String) {
+    func store(songID: String, remoteURL: String, duration: Double = 0) {
         guard limitMB > 0 else { return }
         guard cachedFile(songID: songID) == nil else { return }
         guard let url = URL(string: remoteURL),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else { return }
 
+        let cap = Self.sizeCap(duration: duration)
         queue.async { [weak self] in
             guard let self else { return }
             guard self.running < Self.maxConcurrent else { return }
             self.running += 1
-            self.download(songID: songID, from: url)
+            self.download(songID: songID, from: url, capBytes: cap)
         }
     }
 
-    private func download(songID: String, from url: URL) {
+    /// 一首歌该有多大：320kbps 约 40KB/s，正常体积不会超过「时长 × 40KB × 2」。
+    /// 酷我 CDN 偶尔对某些地址吐几十 MB 的整档或错误体（日志里 4 分钟的歌存了 63MB），
+    /// 照存就是白吃存储，还挤掉真正能用的缓存。
+    private static func sizeCap(duration: Double) -> Int {
+        let hardCap = 64 * 1024 * 1024
+        guard duration > 0 else { return hardCap }
+        let bytes = Int(duration * 40 * 1024 * 2)
+        return min(max(bytes, 4 * 1024 * 1024), hardCap)
+    }
+
+    private func download(songID: String, from url: URL, capBytes: Int) {
         let request = URLRequest(url: url, timeoutInterval: 30)
         Net.session.downloadTask(with: request) { [weak self] tmp, response, error in
             guard let self else { return }
@@ -123,8 +134,11 @@ final class PlayCache {
                   http.statusCode < 300 else { return }
 
             let size = (try? tmp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            guard size >= Self.minValidBytes else {
+            guard size >= Self.minValidBytes, size <= capBytes else {
                 try? FileManager.default.removeItem(at: tmp)
+                if size > capBytes {
+                    Diagnostics.error("播放缓存", "体积异常丢弃 \(songID) \(CacheStore.human(size))（上限 \(CacheStore.human(capBytes))）")
+                }
                 return
             }
 

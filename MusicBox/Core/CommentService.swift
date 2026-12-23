@@ -94,6 +94,15 @@ enum CommentService {
             let latest = (json["comments"] as? [[String: Any]] ?? []).compactMap { parse($0, hot: false) }
 
             Diagnostics.ok("评论", "\(songID) 拿到 热门 \(hot.count) 条 / 最新 \(latest.count) 条，共 \(total)")
+
+            // 首页留一份短期缓存：面板关掉再点开、或者切走又切回来，
+            // 都别再把同一页重新拉一遍（日志里同一首 40 秒内拉了三遍首页）
+            if offset == 0 {
+                memoLock.lock()
+                pageMemo[songID] = (hot: hot, latest: latest, total: total, more: hasMore, at: Date())
+                memoLock.unlock()
+            }
+
             done(total, hot, latest, hasMore, nil)
         }.resume()
     }
@@ -168,6 +177,21 @@ extension CommentService {
     private static var idMemo: [String: String] = [:]
     /// song.id → 探测结果（带时间戳，失败只缓存 3 分钟）
     private static var probeMemo: [String: (value: Availability, at: Date, failed: Bool)] = [:]
+    /// 网易云 id → 首页评论（热门 + 最新 + 总数）。评论更新慢，5 分钟内直接复用
+    private static var pageMemo: [String: (hot: [SongComment], latest: [SongComment], total: Int, more: Bool, at: Date)] = [:]
+
+    /// 面板打开时先看有没有首页缓存。
+    /// 命中就秒开、也不打接口；过期或没有就返回 nil，照常去请求。
+    static func cachedFirstPage(songID: String) -> ([SongComment], [SongComment], Int, Bool)? {
+        memoLock.lock()
+        defer { memoLock.unlock() }
+        guard let hit = pageMemo[songID] else { return nil }
+        guard Date().timeIntervalSince(hit.at) < 300 else {
+            pageMemo.removeValue(forKey: songID)
+            return nil
+        }
+        return (hit.hot, hit.latest, hit.total, hit.more)
+    }
 
     /// 这首歌对应的网易云 id：本来就是网易云的直接给；
     /// 别的平台按「歌名 + 歌手」去网易云搜一个回来，按歌缓存，滚动列表不会反复搜。

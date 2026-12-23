@@ -17,7 +17,10 @@ final class PlayerEngine: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var queue: [Song] = []
 
-    @Published var repeatMode: RepeatMode = .all
+    @Published var repeatMode: RepeatMode = .all {
+        // 只有 FM 模式才让锁屏露出 👍/👎：普通播放时那两颗会让人以为在给歌单打分
+        didSet { refreshFeedbackAvailability() }
+    }
     @Published var isShuffle = false
 
     /// 正在向音源脚本要播放地址
@@ -194,8 +197,10 @@ final class PlayerEngine: ObservableObject {
             .map { $0?.id }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
-            .sink { id in
+            .sink { [weak self] id in
                 NowPlayingState.shared.update(songID: id, playing: PlayerEngine.shared.isPlaying)
+                // 切歌后锁屏那两颗的亮灭要跟着换
+                self?.syncFeedbackState()
             }
             .store(in: &nowPlayingBridge)
 
@@ -481,6 +486,42 @@ final class PlayerEngine: ObservableObject {
             Task { @MainActor in self.seek(to: target) }
             return .success
         }
+
+        // 锁屏/控制中心的 👍 / 👎。
+        // 系统在「正在播放」里给反馈留了两格，第三方 enable 就显示；
+        // 我们没启用 15 秒快进/快退，那两格本来就空着，正好填进来，不挤掉任何现有按钮。
+        // 图标由 iOS 决定，App 里才能完全自定义。
+        center.likeCommand.addTarget { [weak self] _ -> MPRemoteCommandHandlerStatus in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.fmLikeCurrent() }
+            return .success
+        }
+
+        center.dislikeCommand.addTarget { [weak self] _ -> MPRemoteCommandHandlerStatus in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.fmDislikeCurrent() }
+            return .success
+        }
+
+        refreshFeedbackAvailability()
+    }
+
+    /// FM 模式才让锁屏露出 👍/👎
+    private func refreshFeedbackAvailability() {
+        // 播放页上这两颗是全模式可见的（老板圈的就是普通歌单里的歌），
+        // 锁屏若只在电台模式下露面，同一首歌 App 里能点、锁屏没有，看着就像坏了。
+        let center = MPRemoteCommandCenter.shared()
+        center.likeCommand.isEnabled = true
+        center.dislikeCommand.isEnabled = true
+        syncFeedbackState()
+    }
+
+    /// 把当前这首的赞/踩状态同步给锁屏，按钮会亮/灭
+    private func syncFeedbackState() {
+        guard let song = currentSong else { return }
+        let center = MPRemoteCommandCenter.shared()
+        center.likeCommand.isActive = FMStore.shared.isLiked(song.id)
+        center.dislikeCommand.isActive = FMStore.shared.isDisliked(song.id)
     }
 
     // MARK: - 队列编辑
@@ -649,8 +690,16 @@ final class PlayerEngine: ObservableObject {
         resolvedVia = nil
         pendingServedBy = nil
         gdRaceActive = false
-        if song.playableURL(in: LibraryStore.shared.musicDir) != nil {
-            resolvedVia = song.localFile != nil ? "本地文件" : nil
+        if let playable = song.playableURL(in: LibraryStore.shared.musicDir) {
+            // 标签要跟着「这一份声音从哪来」走，不能空着让上一首的名字留在这儿
+            if playable.isFileURL {
+                // 拿路径后比对，别只看 localFile 有没有值：文件被删掉时会落到缓存那份上
+                let downloaded = song.localFile.map { playable.path.hasSuffix($0) } ?? false
+                resolvedVia = downloaded ? "本地文件" : "本地缓存"
+            } else {
+                // 队列里存着上一轮解析好的直链：按真实域名报来源，不编是谁给的
+                resolvedVia = SourceAttribution.label(url: playable.absoluteString, servedBy: nil)
+            }
             startPlayback(song)
             loadLyricIfNeeded(song)
             return
@@ -809,13 +858,20 @@ final class PlayerEngine: ObservableObject {
                 return
             }
             self.probe(stream.url, seconds: song.duration, knownSize: stream.size) { ok in
-                if ok, !winner {
+                guard ok else {
+                    settle(nil, "GD 给的地址验不过")
+                    return
+                }
+                if !winner {
                     self.pendingServedBy = "GD音乐台"
                     Diagnostics.ok("竞速", "GD 先到《\(song.title)》\(stream.br)kbps / \(stream.size) 字节")
                     settle(stream.url, nil)
-                } else if !ok {
-                    settle(nil, "GD 给的地址验不过")
+                    return
                 }
+                // 竞速输了，但正版到底还是拿到了。QQ 那些歌「原源直出」给的是酷我借壳的地址，
+                // 此时用户已经在听借来的那份 —— 原位换过去，比整首听盗版强。
+                Diagnostics.log("竞速", "GD 晚到《\(song.title)》\(stream.br)kbps，尝试热切")
+                self.hotSwapToGd(stream.url, songID: song.id, br: stream.br)
             }
         }
     }
@@ -936,6 +992,8 @@ final class PlayerEngine: ObservableObject {
                 guard let self else { return }
                 self.probe(url, seconds: song.duration) { ok in
                     if ok {
+                        // 这条链路以前什么都不写，标签就会蹭上一首的脚本名（「豆包定制」就是这么来的）
+                        self.pendingServedBy = "酷我"
                         done(url, nil)
                     } else {
                         self.resolveStep2(song, sourceKey: sourceKey, done: done)
@@ -958,6 +1016,8 @@ final class PlayerEngine: ObservableObject {
             guard let self else { return }
             self.probe(url, seconds: song.duration) { ok in
                 if ok {
+                    // 这不是原平台的音源，是按名从酷我借来的同一首歌，说清楚
+                    self.pendingServedBy = "酷我借壳"
                     done(url, nil)
                 } else {
                     self.resolveStep2_5(song, sourceKey: sourceKey, done: done)
@@ -1171,7 +1231,7 @@ final class PlayerEngine: ObservableObject {
             if PlayCache.shared.cachedFile(songID: song.id) != nil {
                 PlayCache.shared.touch(songID: song.id)
             } else if let remote = song.remoteURL {
-                PlayCache.shared.store(songID: song.id, remoteURL: remote)
+                PlayCache.shared.store(songID: song.id, remoteURL: remote, duration: song.duration)
             }
         }
     }
@@ -1184,37 +1244,115 @@ final class PlayerEngine: ObservableObject {
         currentSong = song
     }
 
+    /// GD 正版晚到时在原地换掉「借壳」那份声音。
+    ///
+    /// 只在三种情况都成立时动：还在播同一首、当前地址确实是酷我 CDN（借来的）、
+    /// 而且刚开播不久（90 秒内）。换的时候把进度带过去，不打断队列。
+    private func hotSwapToGd(_ url: String, songID: String, br: Int) {
+        func run() {
+            guard currentSong?.id == songID else {
+                Diagnostics.log("热切", "已经换歌，放弃")
+                return
+            }
+            guard let asset = player.currentItem?.asset as? AVURLAsset,
+                  asset.url.absoluteString.contains("kuwo.cn") else {
+                Diagnostics.log("热切", "当前不是借壳地址，不动")
+                return
+            }
+            let at = currentTime
+            guard at < 90 else {
+                Diagnostics.log("热切", "已播 \(Int(at)) 秒，太晚不换")
+                return
+            }
+            guard let newURL = URL(string: url) else { return }
+
+            let wasPlaying = isPlaying
+            let item = AVPlayerItem(url: newURL)
+            item.preferredForwardBufferDuration = 15
+            player.replaceCurrentItem(with: item)
+            player.seek(to: CMTime(seconds: at, preferredTimescale: 600)) { [weak self] _ in
+                guard let self, self.currentSong?.id == songID else { return }
+                if wasPlaying { self.player.play() }
+            }
+            setTime(at)
+
+            if var song = currentSong {
+                song.remoteURL = url
+                currentSong = song
+                replaceInQueue(song)
+                // 缓存里那份是借壳的，删掉换成正版，别让下次接着播盗版
+                PlayCache.shared.remove(songID: songID)
+                PlayCache.shared.store(songID: songID, remoteURL: url, duration: song.duration)
+            }
+
+            resolvedVia = "GD音乐台 · 网易云"
+            Diagnostics.ok("热切", "酷我借壳 → GD 正版 \(br)kbps，接回 \(Int(at)) 秒")
+            refreshNowPlaying()
+        }
+
+        if Thread.isMainThread { run() }
+        else { DispatchQueue.main.async { run() } }
+    }
+
     /// 在线歌没有歌词时拉一份
     private func loadLyricIfNeeded(_ song: Song) {
         guard (song.lyric ?? "").isEmpty, let songmid = song.songmid, !songmid.isEmpty else { return }
 
+        // 三个平台都会对纯音乐 / 无版权歌回一句占位声明，二十来个字存进库里，
+        // 歌词页就是一整屏一句话。这里统一过一道闸，不合格就当没有。
+        let accept: (String?) -> Void = { [weak self] text in
+            guard let self, let text, !text.isEmpty else { return }
+            guard self.currentSong?.id == song.id else { return }
+            guard Self.lyricIsUsable(text) else {
+                Diagnostics.log("歌词", "丢弃占位/无效 \(song.id) \(text.count) 字")
+                return
+            }
+            self.currentSong?.lyric = text
+            LibraryStore.shared.updateLyric(songID: song.id, lyric: text)
+        }
+
         // 各平台走自己的歌词：酷我用 rid，QQ 用 songmid，其余走网易云
         if song.sourceKey == "kw" {
-            KuwoService.shared.fetchLyric(rid: songmid) { [weak self] text in
-                guard let self, let text, !text.isEmpty else { return }
-                guard self.currentSong?.id == song.id else { return }
-                self.currentSong?.lyric = text
-                LibraryStore.shared.updateLyric(songID: song.id, lyric: text)
-            }
+            KuwoService.shared.fetchLyric(rid: songmid, completion: accept)
             return
         }
 
         if song.sourceKey == "tx" {
-            QQMusicService.shared.fetchLyric(songmid: songmid) { [weak self] text in
-                guard let self, let text, !text.isEmpty else { return }
-                guard self.currentSong?.id == song.id else { return }
-                self.currentSong?.lyric = text
-                LibraryStore.shared.updateLyric(songID: song.id, lyric: text)
-            }
+            QQMusicService.shared.fetchLyric(songmid: songmid, completion: accept)
             return
         }
 
-        MusicSearchService.shared.fetchLyric(songID: songmid) { [weak self] text in
-            guard let self, let text, !text.isEmpty else { return }
-            guard self.currentSong?.id == song.id else { return }
-            self.currentSong?.lyric = text
-            LibraryStore.shared.updateLyric(songID: song.id, lyric: text)
+        MusicSearchService.shared.fetchLyric(songID: songmid, completion: accept)
+    }
+
+    /// 歌词值不值得存。
+    ///
+    /// 判据：剥掉 `[00:12.34]`、`[ar:xx]` 这类方括号标签后，正文至少要有点内容。
+    /// 一句「纯音乐，请欣赏」或一整段版权声明，对听歌的人毫无用处，
+    /// 存下来反而让人以为歌词坏了。
+    static func lyricIsUsable(_ raw: String) -> Bool {
+        var body = ""
+        var depth = 0
+        for ch in raw {
+            if ch == "[" { depth += 1; continue }
+            if ch == "]" { if depth > 0 { depth -= 1 }; continue }
+            if depth == 0 { body.append(ch) }
         }
+
+        let lines = body
+            .split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        let text = lines.joined()
+        if text.count < 20 { return false }
+        if lines.count <= 1 && text.count < 40 { return false }
+
+        let lower = text.lowercased()
+        for bad in ["纯音乐", "请欣赏", "暂无歌词", "没有歌词", "instrumental", "lyrics not available"] {
+            if lower.contains(bad) { return false }
+        }
+        return true
     }
 
     func togglePlayPause() {
@@ -1323,6 +1461,14 @@ final class PlayerEngine: ObservableObject {
         var collected: [Song] = []
         let group = DispatchGroup()
 
+        // 第一路：歌单同框关系。这一路能跨到没听过的歌手，比「顺着同一个歌手搜」跨得开。
+        // 索引没建好就是空数组，不影响下面照常搜。
+        let similarPool = FMSimilarity.shared.similar(to: seed, limit: 30)
+        if !similarPool.isEmpty {
+            collected.append(contentsOf: similarPool)
+            Diagnostics.log("漫游", "同框候选 \(similarPool.count) 首")
+        }
+
         // 漫游跟着当前这首歌的平台走：听 QQ 就继续在 QQ 里找他同风格的歌。
         // 以前死写网易云，听两首 QQ 就被拽回网易云，界面看不出来，耳朵能听出来。
         let radioPlatform = radioSearchPlatform
@@ -1360,9 +1506,12 @@ final class PlayerEngine: ObservableObject {
                 var artistCount: [String: Int] = [:]
                 var picks: [Song] = []
 
-                for song in collected.shuffled() {
+                // 按点赞喂出来的歌手热度打散：赞过的歌手整体靠前，但内部还是乱的
+                for song in FMStore.shared.ranked(collected) {
                     guard picks.count < 8 else { break }
                     guard !existing.contains(song.id), !seenIDs.contains(song.id) else { continue }
+                    // 点过不喜欢的这首永远不再推（只排这一首，不碰歌手）
+                    guard !FMStore.shared.isDisliked(song.id) else { continue }
                     guard !(song.title == seed.title && song.artist == seed.artist) else { continue }
                     if careAboutRecent, recentPlayed.contains(song.id) { continue }
                     let key = song.artist.isEmpty ? "未知歌手" : song.artist
@@ -1399,6 +1548,146 @@ final class PlayerEngine: ObservableObject {
             self.queue.append(contentsOf: picks)
             Diagnostics.ok("漫游", "续了 \(picks.count) 首，\(Set(picks.map { $0.artist }).count) 个歌手")
             self.play(picks[0])
+        }
+    }
+
+    // MARK: - FM
+
+    /// 开台：从「口味账本」起一批，之后靠队尾续歌一直不停。
+    /// 有点赞过的歌手就按他们开；没有就用收藏里的歌手；再没有就从本地索引池捞。
+    func startFM() {
+        repeatMode = .radio
+        autoRadio = true
+
+        let seeds = fmSeedArtists()
+        if seeds.isEmpty {
+            let pool = FMStore.shared.filterDisliked(FMSimilarity.shared.pool(limit: 40))
+            guard let first = pool.first else {
+                radioMessage = "还没有口味线索：先听几首、点几个赞，FM 才推得动"
+                clearRadioMessage(after: 5)
+                return
+            }
+            Diagnostics.ok("FM", "无种子，直接用索引池开台 \(pool.count) 首")
+            play(first, queue: pool)
+            return
+        }
+
+        isRadioLoading = true
+        radioMessage = "按「\(seeds[0])」的口味开台…"
+        Diagnostics.log("FM", "开台种子=\(seeds.joined(separator: " / "))")
+
+        let lock = NSLock()
+        var collected: [Song] = []
+        let group = DispatchGroup()
+        let radioPlatform = radioSearchPlatform
+
+        for keyword in seeds {
+            group.enter()
+            MusicSearchService.shared.search(keyword: keyword,
+                                             limit: 15,
+                                             offset: 0,
+                                             platform: radioPlatform) { results, _ in
+                lock.lock()
+                collected.append(contentsOf: results ?? [])
+                lock.unlock()
+                group.leave()
+            }
+        }
+
+        group.notify(queue: .main) { [weak self] in
+            guard let self else { return }
+            self.isRadioLoading = false
+            self.radioMessage = nil
+
+            var seenIDs = Set<String>()
+            var artistCount: [String: Int] = [:]
+            var picks: [Song] = []
+
+            for song in FMStore.shared.ranked(FMStore.shared.filterDisliked(collected)) {
+                guard picks.count < 20 else { break }
+                guard seenIDs.insert(song.id).inserted else { continue }
+                let key = song.artist.isEmpty ? "未知歌手" : song.artist
+                guard artistCount[key, default: 0] < 3 else { continue }
+                artistCount[key, default: 0] += 1
+                picks.append(song)
+            }
+
+            // 搜不到就退回索引池，总之别一进来就是黑的
+            if picks.isEmpty {
+                picks = FMStore.shared.filterDisliked(FMSimilarity.shared.pool(limit: 40))
+            }
+
+            guard let first = picks.first else {
+                self.radioMessage = "没找到歌，过一会儿再试"
+                self.clearRadioMessage(after: 5)
+                return
+            }
+
+            self.play(first, queue: picks)
+            Diagnostics.ok("FM", "开台 \(picks.count) 首 / \(artistCount.count) 个歌手")
+        }
+    }
+
+    /// 起播种子：点赞过的歌手 → 收藏里的歌手
+    private func fmSeedArtists() -> [String] {
+        var seeds = FMStore.shared.seedArtists(limit: 3)
+        if seeds.isEmpty {
+            var seen = Set<String>()
+            seeds = LibraryStore.shared.likedSongs
+                .map { $0.artist }
+                .filter { !$0.isEmpty && seen.insert($0).inserted }
+                .prefix(3)
+                .map { $0 }
+        }
+        return seeds
+    }
+
+    private func clearRadioMessage(after seconds: Double) {
+        let stamp = radioMessage
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, self.radioMessage == stamp else { return }
+            self.radioMessage = nil
+        }
+    }
+
+    /// 点赞：只喂推荐权重，不进任何歌单。锁屏和 App 内都走这里。
+    func fmLikeCurrent() {
+        guard let song = currentSong else { return }
+        FMStore.shared.toggleLike(song)
+        syncFeedbackState()
+    }
+
+    /// 不喜欢：只排这一首，立刻切下一首接着播，不打断
+    func fmDislikeCurrent() {
+        guard let song = currentSong else { return }
+        let wasDisliked = FMStore.shared.isDisliked(song.id)
+        FMStore.shared.toggleDislike(song)
+        syncFeedbackState()
+
+        // 再点一次是撤销，不切歌
+        guard !wasDisliked else { return }
+
+        // 先把「接下来该放的那首」拿到，再把当前这首从队列里摘掉：
+        // 直接删了当前再调 next() 会找不到位置，卡住不动
+        guard let index = queue.firstIndex(where: { $0.id == song.id }) else {
+            next()
+            return
+        }
+        let upcoming = queue.enumerated()
+            .filter { $0.offset > index }
+            .map { $0.element }
+            .first
+
+        queue.remove(at: index)
+        if let upcoming {
+            play(upcoming)
+        } else if repeatMode == .radio {
+            // 电台里踩到队尾：不暂停，直接续一批接着放
+            continueRadio()
+        } else {
+            // 普通歌单踩到队尾：这儿没有下一首了，也不该擅自把歌单改成漫游，
+            // 就停这儿。用户想接着听自己点别的
+            pause()
         }
     }
 

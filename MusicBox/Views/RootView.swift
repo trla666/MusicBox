@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 extension Notification.Name {
-    /// 从发现页的引导卡跳到「设置 → 音源脚本」
+    /// 从发现页的引导卡跳到「我的 → 音源管理」
     static let trlaOpenScripts = Notification.Name("trla.openScripts")
     /// 从任何地方跳回「发现」页
     static let trlaOpenDiscover = Notification.Name("trla.openDiscover")
@@ -10,12 +10,16 @@ extension Notification.Name {
     static let trlaOpenTab = Notification.Name("trla.openTab")
     /// 从锁屏 / 灵动岛点封面回到 App 时，直接把播放页掀起来
     static let trlaOpenPlayer = Notification.Name("trla.openPlayer")
+    /// 首页顶部那颗搜索框：把全屏搜索页推上来
+    static let trlaOpenSearch = Notification.Name("trla.openSearch")
 }
 
 struct RootView: View {
     // 这里故意不观察 player：PlayerEngine 的 currentTime 每 0.25 秒变一次，
     // 一旦这里订阅了，整屏背景渐变 + 所有玻璃卡片每秒要重绘 4次，
     // 看起来就是「闪眼睛」。进度只让 MiniPlayerView / 播放页自己去订阅。
+    @EnvironmentObject private var library: LibraryStore
+
     @State private var tab: MainTab = .home
     /// 访问过的标签页留在视图树里：切回来不重新拉数据、滚动位置也还在。
     /// 没访问过的页面不实例化，首帧只渲染发现页。
@@ -23,17 +27,20 @@ struct RootView: View {
     @Namespace private var tabNamespace
     /// 冷启动从启动屏的底色淡入，避免"啪一下"出现内容
     @State private var appeared = false
+    /// 全屏搜索：搜索不是"一个地方"，是一个动作，所以它不该占 tab
+    @State private var showSearch = false
+    /// 音源脚本：唯一救急入口，从「我的」页和首页引导卡都能到
+    @State private var showScripts = false
 
+    /// 底栏三个去处。收藏/下载合进「我的」，设置收进「我的」右上角齿轮。
     enum MainTab: Int, CaseIterable {
-        case home, search, library, downloads, settings
+        case home, fm, mine
 
         var title: String {
             switch self {
             case .home: return "首页"
-            case .search: return "搜索"
-            case .library: return "收藏"
-            case .downloads: return "下载"
-            case .settings: return "设置"
+            case .fm: return "FM"
+            case .mine: return "我的"
             }
         }
 
@@ -41,10 +48,8 @@ struct RootView: View {
         func icon(selected: Bool) -> String {
             switch self {
             case .home: return selected ? "house.fill" : "house"
-            case .search: return "magnifyingglass"
-            case .library: return selected ? "heart.fill" : "heart"
-            case .downloads: return selected ? "arrow.down.circle.fill" : "arrow.down.circle"
-            case .settings: return selected ? "gearshape.fill" : "gearshape"
+            case .fm: return selected ? "radio.fill" : "radio"
+            case .mine: return selected ? "person.crop.circle.fill" : "person.crop.circle"
             }
         }
     }
@@ -57,7 +62,10 @@ struct RootView: View {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                MiniPlayerView()
+                // FM 页自己就是一张大播放卡，再叠一条迷你条就是同一个信息说两遍
+                if tab != .fm {
+                    MiniPlayerView()
+                }
 
                 tabBar
             }
@@ -66,13 +74,33 @@ struct RootView: View {
         .toastLayer()
         .onAppear {
             withAnimation(.easeOut(duration: 0.32)) { appeared = true }
+            // 推荐索引是后台慢活：表现在启动时就悄悄开始建，
+            // 等用户真进 FM 时同框候选已经躺在内存里了
+            FMSimilarity.shared.prepare()
+        }
+        .fullScreenCover(isPresented: $showSearch) {
+            SearchPageView(onClose: { showSearch = false })
+                .environmentObject(library)
+                .environmentObject(PlayerEngine.shared)
+        }
+        .sheet(isPresented: $showScripts) {
+            SourceScriptsView()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .trlaOpenSearch)) { _ in
+            showSearch = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .trlaOpenScripts)) { _ in
+            visited.insert(.mine)
             withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                tab = .settings
+                tab = .mine
+            }
+            // 等一格再掀 sheet：同一个 runloop 里既切页又弹 sheet，转场会打架
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                showScripts = true
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .trlaOpenDiscover)) { _ in
+            visited.insert(.home)
             withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
                 tab = .home
             }
@@ -117,17 +145,11 @@ struct RootView: View {
             if visited.contains(.home) {
                 DiscoverView().tabPage(tab == .home)
             }
-            if visited.contains(.search) {
-                SearchPageView().tabPage(tab == .search)
+            if visited.contains(.fm) {
+                FMView(isActive: tab == .fm).tabPage(tab == .fm)
             }
-            if visited.contains(.library) {
-                LikedView().tabPage(tab == .library)
-            }
-            if visited.contains(.downloads) {
-                DownloadsView().tabPage(tab == .downloads)
-            }
-            if visited.contains(.settings) {
-                SettingsPageView().tabPage(tab == .settings)
+            if visited.contains(.mine) {
+                LikedView().tabPage(tab == .mine)
             }
         }
     }
@@ -189,8 +211,11 @@ struct RootView: View {
             }
         }
         .padding(6)
+        // 只剩三个去处，整条撑满反而空旷；收窄到 380 居中，胶囊才像一枚印章
+        .frame(maxWidth: 380)
         // 底栏和上面的迷你条统一走真毛玻璃档，两块才像同一套材质
         .glassPanel(radius: 28)
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
     }

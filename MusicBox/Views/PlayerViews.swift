@@ -305,7 +305,9 @@ struct NowPlayingView: View {
                 .frame(maxHeight: .infinity)
                 .animation(.spring(response: 0.44, dampingFraction: 0.90), value: mode)
 
-                Spacer(minLength: 10)
+                Spacer(minLength: 4)
+
+                tasteRow
 
                 controlPanel
                 bottomBar
@@ -870,8 +872,9 @@ struct NowPlayingView: View {
                     // 本地文件不谈心质档位：它不经过音源，320K 只是偏好值不是实况，
                     // 两样一起塞就成了「320K / 本地文件 / 本地文件」三条挤在一行
                     HStack(spacing: 6) {
-                        if let via = player.resolvedVia, via.contains("本地") {
-                            metaChip(icon: "iphone", text: "本地文件")
+                        if let via = player.resolvedVia, via.hasPrefix("本地") {
+                            // 照实写「本地文件」还是「本地缓存」，别把边播边存的那份说成下载过的
+                            metaChip(icon: "iphone", text: via)
                         } else {
                             metaChip(icon: "waveform", text: qualityBadge(player.preferredQuality))
                             if let via = player.resolvedVia {
@@ -926,10 +929,6 @@ struct NowPlayingView: View {
                          isRefetching: lyricRefetching,
                          refetchMessage: lyricRefetchMessage,
                          onRefetch: { refetchLyric() },
-                         onSeek: { seconds in
-                             player.seek(to: seconds)
-                             if !player.isPlaying { player.resume() }
-                         },
                          onPoster: { text in
                              if let song { posterRequest = LyricPosterRequest(song: song, text: text) }
                          },
@@ -1153,6 +1152,55 @@ struct NowPlayingView: View {
             showRepeatMenu = false
             showThemeMenu = false
         }
+    }
+
+    // MARK: 口味反馈
+
+    /// 播放页的赞 / 不喜欢。位置就在元信息行和播控面板之间那片留白里。
+    ///
+    /// 这里故意不给圆底、不给文字：这一页底部已经排了五颗圆钮，再来两颗圆钮
+    /// 就成了「第三排按钮」，页面立刻碎掉。这两颗回答的是「这首歌合不合口味」，
+    /// 不是播放控制，弱一档才不会跟播控抢手。
+    private var tasteRow: some View {
+        // 两颗按 32 排：44 的热区挨着摆只剩 57 的空隙，一眼读成一组；
+        // 再宽就散了，像页面上掉下来的两个点
+        HStack(spacing: 32) {
+            tasteButton(line: "hand.thumbsdown",
+                        solid: "hand.thumbsdown.fill",
+                        active: song.map { FMStore.shared.isDisliked($0.id) } ?? false,
+                        tint: Trla.ink2) {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                player.fmDislikeCurrent()
+            }
+
+            tasteButton(line: "hand.thumbsup",
+                        solid: "hand.thumbsup.fill",
+                        active: song.map { FMStore.shared.isLiked($0.id) } ?? false,
+                        tint: Trla.accent) {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                player.fmLikeCurrent()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 12)
+        .opacity(song == nil ? 0 : 1)
+        .allowsHitTesting(song != nil)
+    }
+
+    private func tasteButton(line: String,
+                             solid: String,
+                             active: Bool,
+                             tint: Color,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: active ? solid : line)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(active ? tint : Trla.ink3.opacity(0.5))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableIcon(scale: 0.88, dim: 0.7))
+        .animation(.easeOut(duration: 0.16), value: active)
     }
 
     // MARK: 进度
@@ -1481,7 +1529,6 @@ private struct LyricScrollStage: View {
     let isRefetching: Bool
     let refetchMessage: String?
     let onRefetch: () -> Void
-    let onSeek: (Double) -> Void
     let onPoster: (String) -> Void
     /// 右滑回封面。歌词在 ScrollView 里，横向手势得自己接，外层那层的拖拽会被滚动吃掉
     let onSwipeBack: () -> Void
@@ -1489,9 +1536,6 @@ private struct LyricScrollStage: View {
     @ObservedObject private var progress = PlaybackProgress.shared
     @State private var userScrollHold = false
     @State private var holdWork: DispatchWorkItem?
-    /// 刚被点中的那一句，闪一下给回执，不用等进度追上来
-    @State private var tappedIndex: Int?
-    @State private var tapWork: DispatchWorkItem?
 
     private var currentIndex: Int? {
         LRCParser.index(at: progress.time - offset, in: lines)
@@ -1505,40 +1549,29 @@ private struct LyricScrollStage: View {
                 } else {
                     LazyVStack(spacing: 8) {
                         ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                            // 点歌词直接跳到那一句（LyricLine.time 是毫秒）
-                            Button {
-                                seek(to: line, at: index, proxy: proxy)
-                            } label: {
-                                Text(line.text)
-                                    .font(.system(size: index == currentIndex ? 20 : 15.5,
-                                                  weight: index == currentIndex ? .bold : .regular))
-                                    .foregroundStyle(index == currentIndex
-                                                     ? Trla.ink
-                                                     : Trla.w(0.38))
-                                    .multilineTextAlignment(.center)
-                                    .frame(maxWidth: .infinity)
-                                    // 行距 8 + 上下各 7 = 视觉上还是原来的 22，
-                                    // 但每一句的可点区域从一行字变成了两行高
-                                    .padding(.vertical, 7)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .fill(Trla.accent.opacity(tappedIndex == index ? 0.16 : 0))
-                                    )
-                                    .contentShape(Rectangle())
-                                    .animation(.easeInOut(duration: 0.24), value: currentIndex)
-                                    .animation(.easeOut(duration: 0.28), value: tappedIndex)
-                            }
-                            .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
-                            .id(index)
-                            .contextMenu {
-                                if hasSong, !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
-                                    Button {
-                                        onPoster(line.text)
-                                    } label: {
-                                        Label("生成歌词卡片", systemImage: "photo.on.rectangle.angled")
+                            // 只是显示，不再可点。点歌词跳进度那个入口一直不稳：
+                            // 点任意一行都可能把播放位置冲掉（横滑时还会误触），索性撤掉，
+                            // 想快进用进度条。
+                            Text(line.text)
+                                .font(.system(size: index == currentIndex ? 20 : 15.5,
+                                              weight: index == currentIndex ? .bold : .regular))
+                                .foregroundStyle(index == currentIndex
+                                                 ? Trla.ink
+                                                 : Trla.w(0.38))
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .animation(.easeInOut(duration: 0.24), value: currentIndex)
+                                .id(index)
+                                .contextMenu {
+                                    if hasSong, !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                                        Button {
+                                            onPoster(line.text)
+                                        } label: {
+                                            Label("生成歌词卡片", systemImage: "photo.on.rectangle.angled")
+                                        }
                                     }
                                 }
-                            }
                         }
                     }
                     .padding(.vertical, 150)
@@ -1584,30 +1617,6 @@ private struct LyricScrollStage: View {
             LinearGradient(colors: [.clear, .white, .white, .clear],
                            startPoint: .top, endPoint: .bottom)
         )
-    }
-
-    /// 点一句歌词：这一句闪一下 → 立刻滚到画面中间 → 时间跳到那句并接着播。
-    /// 顺序是刻意的：先让手指看到反应，再动进度，最后交给自动跟随接管
-    private func seek(to line: LyricLine, at index: Int, proxy: ScrollViewProxy) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-
-        tappedIndex = index
-        tapWork?.cancel()
-        let work = DispatchWorkItem {
-            withAnimation(.easeOut(duration: 0.30)) { tappedIndex = nil }
-        }
-        tapWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
-
-        // 手还在翻歌词时点的，先松掉「不自动跟随」那把锁，不然滚不到中间
-        userScrollHold = false
-        holdWork?.cancel()
-
-        withAnimation(.easeInOut(duration: 0.30)) {
-            proxy.scrollTo(index, anchor: .center)
-        }
-
-        onSeek(line.time / 1000 + offset)
     }
 
     private var emptyHint: some View {

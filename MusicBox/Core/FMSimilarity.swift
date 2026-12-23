@@ -1,0 +1,271 @@
+import Foundation
+
+/// 用「公开歌单的同框关系」算歌与歌的相似。
+///
+/// 原理很朴素：两首歌老是出现在同一批歌单里，它们就算一路货色。
+/// 在没有账号、没有平台推荐接口的前提下，这是唯一能拿到
+/// **跨歌手但同风格** 候选的办法，比「一直顺着同一个歌手搜」强一个档。
+///
+/// 索引只在本地：首次进 FM 时拉十几张歌单建一次，之后缓存 7 天。
+final class FMSimilarity {
+    static let shared = FMSimilarity()
+
+    struct Entry: Codable {
+        var id: String
+        var title: String
+        var artist: String
+        var album: String
+        var cover: String
+        var duration: Double
+    }
+
+    struct Snapshot: Codable {
+        var builtAt: Double
+        /// 歌单 id → 歌 key 列表（保留歌单里的顺序）
+        var playlists: [String: [String]]
+        /// 歌 key → 歌
+        var songs: [String: Entry]
+    }
+
+    private var snapshot: Snapshot?
+    private var building = false
+    private var waiting: [() -> Void] = []
+    private let ioQueue = DispatchQueue(label: "trla.fm.similarity")
+
+    /// 7 天过期：歌单会变，但没必要天天拉
+    private let ttl: TimeInterval = 7 * 24 * 3600
+
+    var isReady: Bool {
+        guard let snapshot else { return false }
+        return !snapshot.songs.isEmpty
+    }
+
+    var songCount: Int { snapshot?.songs.count ?? 0 }
+    var playlistCount: Int { snapshot?.playlists.count ?? 0 }
+
+    var ageInDays: Int {
+        guard let built = snapshot?.builtAt else { return -1 }
+        return Int((Date().timeIntervalSince1970 - built) / 86400)
+    }
+
+    private var cacheURL: URL {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return dir.appendingPathComponent("fm-similarity.json")
+    }
+
+    private init() {
+        loadCache()
+    }
+
+    // MARK: - 建索引
+
+    /// 索引可用就直接回调；过期或没有就后台重建，建完再回调。
+    /// 页面不该等它——先按歌手扩散跑着，索引好了下一轮自动用上。
+    func prepare(completion: (() -> Void)? = nil) {
+        if isReady, let built = snapshot?.builtAt,
+           Date().timeIntervalSince1970 - built < ttl {
+            completion?()
+            return
+        }
+        if let completion { waiting.append(completion) }
+        guard !building else { return }
+        building = true
+
+        Diagnostics.log("FM", "开始建相似度索引")
+        collectPlaylistIDs { [weak self] ids in
+            guard let self else { return }
+            guard !ids.isEmpty else {
+                self.finishBuild(nil)
+                return
+            }
+            self.fetchPlaylists(Array(ids.prefix(18)), at: 0, acc: [])
+        }
+    }
+
+    /// 先攒歌单 id：官方推荐 + 几个风格词各搜一点，尽量铺开风格
+    private func collectPlaylistIDs(_ done: @escaping ([String]) -> Void) {
+        var ordered: [String] = []
+        var seen = Set<String>()
+        let lock = NSLock()
+        let group = DispatchGroup()
+
+        func add(_ items: [MusicSearchService.PlaylistSummary]) {
+            lock.lock()
+            for item in items where seen.insert(item.id).inserted {
+                ordered.append(item.id)
+            }
+            lock.unlock()
+        }
+
+        group.enter()
+        MusicSearchService.shared.fetchRecommendPlaylists(limit: 10) { list, _ in
+            add(list ?? [])
+            group.leave()
+        }
+
+        for word in ["华语流行", "电子", "说唱", "轻音乐", "民谣", "R&B"] {
+            group.enter()
+            MusicSearchService.shared.searchPlaylists(keyword: word, limit: 3, offset: 0) { list, _, _ in
+                add(Array((list ?? []).prefix(2)))
+                group.leave()
+            }
+        }
+
+        group.notify(queue: .main) {
+            done(ordered)
+        }
+    }
+
+    /// 串行拉歌单，每次隔 0.35 秒：建索引是后台活，不该把接口打急
+    private func fetchPlaylists(_ ids: [String],
+                                at index: Int,
+                                acc: [MusicSearchService.PlaylistFetch]) {
+        guard index < ids.count else {
+            finishBuild(acc)
+            return
+        }
+        MusicSearchService.shared.fetchPlaylist(id: ids[index]) { [weak self] fetch, error in
+            guard let self else { return }
+            var next = acc
+            if let fetch, !fetch.songs.isEmpty {
+                next.append(fetch)
+            } else if let error {
+                Diagnostics.error("FM", "歌单 \(ids[index]) 拉取失败：\(error)")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                self.fetchPlaylists(ids, at: index + 1, acc: next)
+            }
+        }
+    }
+
+    private func finishBuild(_ fetches: [MusicSearchService.PlaylistFetch]?) {
+        building = false
+
+        guard let fetches, !fetches.isEmpty else {
+            Diagnostics.error("FM", "索引没建起来（歌单全没拉到），先把缓存留着")
+            flushWaiting()
+            return
+        }
+
+        var playlists: [String: [String]] = [:]
+        var songs: [String: Entry] = [:]
+
+        for (index, fetch) in fetches.enumerated() {
+            var keys: [String] = []
+            // 每张歌单最多取 120 首，控制索引体积
+            for song in fetch.songs.prefix(120) {
+                guard !song.title.isEmpty, !song.artist.isEmpty else { continue }
+                let key = Self.key(title: song.title, artist: song.artist)
+                keys.append(key)
+                if songs[key] == nil {
+                    songs[key] = Entry(id: song.id,
+                                       title: song.title,
+                                       artist: song.artist,
+                                       album: song.album,
+                                       cover: song.coverURL ?? "",
+                                       duration: song.duration)
+                }
+            }
+            if !keys.isEmpty {
+                playlists["p\(index)"] = keys
+            }
+        }
+
+        let snap = Snapshot(builtAt: Date().timeIntervalSince1970,
+                            playlists: playlists,
+                            songs: songs)
+        snapshot = snap
+        persist(snap)
+        Diagnostics.ok("FM", "索引就绪：\(playlists.count) 张歌单 / \(songs.count) 首")
+        flushWaiting()
+    }
+
+    private func flushWaiting() {
+        let callbacks = waiting
+        waiting.removeAll()
+        callbacks.forEach { $0() }
+    }
+
+    // MARK: - 查询
+
+    /// 跟这首「同框」的歌：跨歌手、同风格。
+    /// 找不到（这首不在索引里）就返回空，调用方自己退回歌手扩散。
+    func similar(to song: Song, limit: Int = 24) -> [Song] {
+        guard let snapshot else { return [] }
+        let key = Self.key(title: song.title, artist: song.artist)
+
+        var hits: [String: Int] = [:]
+        for (_, keys) in snapshot.playlists {
+            guard keys.contains(key) else { continue }
+            for other in keys where other != key {
+                hits[other, default: 0] += 1
+            }
+        }
+        guard !hits.isEmpty else { return [] }
+
+        let ranked = hits.sorted { $0.value > $1.value }.prefix(limit)
+        return ranked.compactMap { pair -> Song? in
+            guard let entry = snapshot.songs[pair.key] else { return nil }
+            guard !(entry.title == song.title && entry.artist == song.artist) else { return nil }
+            return Song(id: entry.id,
+                        title: entry.title,
+                        artist: entry.artist,
+                        album: entry.album,
+                        duration: entry.duration,
+                        coverURL: entry.cover.isEmpty ? nil : entry.cover,
+                        source: "网易云",
+                        sourceKey: "wy")
+        }
+    }
+
+    /// 冷启动没种子时，直接从索引池里捞一批（按歌手打散）
+    func pool(limit: Int = 60) -> [Song] {
+        guard let snapshot else { return [] }
+        var artistCount: [String: Int] = [:]
+        var picks: [Song] = []
+        for entry in snapshot.songs.values.shuffled() {
+            guard picks.count < limit else { break }
+            guard artistCount[entry.artist, default: 0] < 2 else { continue }
+            artistCount[entry.artist, default: 0] += 1
+            picks.append(Song(id: entry.id,
+                              title: entry.title,
+                              artist: entry.artist,
+                              album: entry.album,
+                              duration: entry.duration,
+                              coverURL: entry.cover.isEmpty ? nil : entry.cover,
+                              source: "网易云",
+                              sourceKey: "wy"))
+        }
+        return picks
+    }
+
+    // MARK: - 缓存
+
+    private func persist(_ snap: Snapshot) {
+        let url = cacheURL
+        ioQueue.async {
+            guard let data = try? JSONEncoder().encode(snap) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    private func loadCache() {
+        guard let data = try? Data(contentsOf: cacheURL),
+              let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return }
+        snapshot = snap
+        Diagnostics.log("FM", "索引缓存命中：\(snap.playlists.count) 张 / \(snap.songs.count) 首")
+    }
+
+    // MARK: - key
+
+    static func key(title: String, artist: String) -> String {
+        "\(normalize(title))|\(normalize(artist))"
+    }
+
+    private static func normalize(_ text: String) -> String {
+        text.lowercased()
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "　", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

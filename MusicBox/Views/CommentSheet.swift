@@ -321,6 +321,18 @@ struct CommentSheet: View {
             loading = true
             error = nil
             offset = 0
+
+            // 5 分钟内看过的首页直接摆出来，别每次开关面板都重新拉一遍
+            if let hit = CommentService.cachedFirstPage(songID: songID) {
+                hot = hit.0
+                latest = hit.1
+                total = hit.2
+                hasMore = hit.3
+                offset = hit.1.count
+                if hit.0.isEmpty { segment = 1 }
+                loading = false
+                return
+            }
         } else {
             guard !loadingMore, hasMore else { return }
             loadingMore = true

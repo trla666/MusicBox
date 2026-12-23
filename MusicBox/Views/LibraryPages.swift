@@ -111,6 +111,7 @@ struct LocalSongsView: View {
 
 struct LikedView: View {
     @EnvironmentObject private var library: LibraryStore
+    @ObservedObject private var sourceEngine = SourceEngine.shared
 
     @State private var showImport = false
     @State private var importText = ""
@@ -123,6 +124,10 @@ struct LikedView: View {
     @State private var openedSavedPlaylist: SavedPlaylist?
     /// 本地歌曲全列表（统计条第三格点进来）
     @State private var showLocalSongs = false
+    /// 齿轮：设置整块收进这里，谁天天去设置
+    @State private var showSettings = false
+    /// 下载页不再是 tab，从「我的」一行进来
+    @State private var showDownloads = false
 
     private var userPlaylists: [Playlist] {
         library.playlists.filter { $0.id != "liked" }
@@ -134,6 +139,8 @@ struct LikedView: View {
                 header
 
                 statsStrip
+
+                quickEntries
 
                 if let importMessage {
                     Text(importMessage)
@@ -291,6 +298,16 @@ struct LikedView: View {
                 }
             }
         }
+        .sheet(isPresented: $showSettings) {
+            SettingsPageView()
+                .environmentObject(library)
+                .environmentObject(PlayerEngine.shared)
+        }
+        .sheet(isPresented: $showDownloads) {
+            DownloadsView()
+                .environmentObject(library)
+                .environmentObject(PlayerEngine.shared)
+        }
         .sheet(item: $selectedPlaylist) { playlist in
             PlaylistDetailView(playlistID: playlist.id)
                 .environmentObject(library)
@@ -324,8 +341,8 @@ struct LikedView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("收藏")
+        HStack(spacing: 10) {
+            Text("我的")
                 .font(.system(size: 32, weight: .bold))
                 .foregroundStyle(Trla.ink)
 
@@ -348,9 +365,79 @@ struct LikedView: View {
                 }
                 .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
             }
+
+            // 设置收进这颗齿轮：最低频的一块，不该占一级入口
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(Trla.ink)
+                    .frame(width: 34, height: 34)
+                    .background(Trla.bg1, in: Circle())
+                    .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
+            }
+            .buttonStyle(PressableIcon())
         }
         .padding(.horizontal, 18)
         .padding(.top, 10)
+    }
+
+    /// 下载与音源管理：两件不该占 tab、也不能藏进设置第二层的事
+    private var quickEntries: some View {
+        VStack(spacing: 0) {
+            Button {
+                showDownloads = true
+            } label: {
+                quickEntryRow(icon: "arrow.down.circle",
+                              title: "已下载",
+                              detail: "\(library.downloadedSongs.count) 首")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            Rectangle()
+                .fill(Trla.w(0.06))
+                .frame(height: 0.8)
+                .padding(.leading, 52)
+
+            Button {
+                NotificationCenter.default.post(name: .trlaOpenScripts, object: nil)
+            } label: {
+                quickEntryRow(icon: "antenna.radiowaves.left.and.right",
+                              title: "音源管理",
+                              detail: sourceEngine.isLoaded ? "已就绪" : "未导入")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+        }
+        .liquidGlass(radius: 20)
+        .padding(.horizontal, 18)
+    }
+
+    private func quickEntryRow(icon: String, title: String, detail: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Trla.accent)
+                .frame(width: 22)
+
+            Text(title)
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(Trla.ink)
+
+            Spacer(minLength: 6)
+
+            Text(detail)
+                .font(.system(size: 12))
+                .foregroundStyle(Trla.ink3)
+                .monospacedDigit()
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Trla.ink4)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
     }
 
     /// 家底三格：收藏页顶部不该只有一个孤零零的大标题
@@ -1571,6 +1658,10 @@ struct SearchPageView: View {
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var sourceEngine = SourceEngine.shared
 
+    /// 作为全屏页被首页搜索框推开时传进来：右上角就有地方退出去
+    var onClose: (() -> Void)? = nil
+    @FocusState private var focused: Bool
+
     @State private var keyword = ""
     @State private var onlineResults: [Song] = []
     @State private var isSearching = false
@@ -1622,6 +1713,15 @@ struct SearchPageView: View {
         keyword.trimmingCharacters(in: .whitespaces)
     }
 
+    /// 从首页那颗搜索框推上来时直接把键盘抬起来。
+    /// 全屏转场要 0.4 秒，立刻设焦点会被系统丢掉，所以压半秒再设。
+    private func autoFocus() {
+        guard onClose != nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            focused = true
+        }
+    }
+
     private var localResults: [Song] {
         guard !trimmedKeyword.isEmpty else { return [] }
         return library.songs.filter {
@@ -1638,6 +1738,7 @@ struct SearchPageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             searchBar
+                .onAppear { autoFocus() }
 
             if showSuggestions {
                 suggestionList
@@ -1936,6 +2037,7 @@ struct SearchPageView: View {
                 .autocorrectionDisabled()
                 .foregroundStyle(Trla.ink)
                 .submitLabel(.search)
+                .focused($focused)
                 .onSubmit { runSearch(record: true) }
                 .onChange(of: keyword) { _, value in
                     scheduleSearch(value)
@@ -1956,6 +2058,16 @@ struct SearchPageView: View {
                         .foregroundStyle(Trla.w(0.3))
                 }
                 .buttonStyle(PressableIcon())
+            }
+
+            if let onClose {
+                Button("取消") {
+                    focused = false
+                    onClose()
+                }
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Trla.ink2)
+                .buttonStyle(PressableRow(scale: 0.96, dim: 0.8))
             }
         }
         .padding(.horizontal, 16)
@@ -2412,6 +2524,7 @@ struct SearchPageView: View {
 
 struct SettingsPageView: View {
     @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var sourceEngine = SourceEngine.shared
     @ObservedObject private var player = PlayerEngine.shared
     @State private var showScripts = false
@@ -2428,6 +2541,7 @@ struct SettingsPageView: View {
     @State private var showStats = false
     /// 设置页里几行"点不动"的入口：这两个是弹自己的页面，另外两个直接切标签页
     @State private var showLocalSongs = false
+    @State private var showDownloads = false
     @State private var showRecentPlay = false
     @State private var showStorageDetail = false
     @State private var showVersionInfo = false
@@ -2502,14 +2616,15 @@ struct SettingsPageView: View {
                     .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
-                        jump(to: .downloads)
+                        showDownloads = true
                     } label: {
                         row(icon: "arrow.down.circle", title: "已下载", detail: "\(library.downloadedSongs.count) 首")
                     }
                     .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
-                        jump(to: .library)
+                        // 「收藏」就是外面那张「我的」页本身，关掉设置就回到它
+                        dismiss()
                     } label: {
                         row(icon: "heart", title: "收藏", detail: "\(library.likedSongs.count) 首")
                     }
@@ -2812,6 +2927,11 @@ struct SettingsPageView: View {
         .sheet(isPresented: $showLocalSongs) {
             LocalSongsView()
                 .environmentObject(library)
+        }
+        .sheet(isPresented: $showDownloads) {
+            DownloadsView()
+                .environmentObject(library)
+                .environmentObject(player)
         }
         .sheet(isPresented: $showRecentPlay) {
             RecentPlaySheet()
