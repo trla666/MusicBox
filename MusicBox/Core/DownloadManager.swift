@@ -116,7 +116,7 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
         PlayerEngine.shared.resolveDownloadURL(for: song) { [weak self] url, error in
             guard let self else { return }
             guard let url, let realURL = URL(string: url) else {
-                self.update(song.id, phase: .failed(error ?? "音源没给地址"))
+                self.update(song.id, phase: .failed(PlayerEngine.friendlyFailure(error ?? "音源没给地址")))
                 DispatchQueue.main.async { self.pumpWaiting() }
                 return
             }

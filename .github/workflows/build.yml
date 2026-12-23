@@ -6,9 +6,11 @@ on:
   workflow_dispatch:
 
 # 连推几笔时只留最新的那一笔在跑：以前六次构建会排成一条长队，
-# 后面的改动得等前面五个白白跑完才轮得到，出一版要等半小时
+# 后面的改动得等前面五个白白跑完才轮得到，出一版要等半小时。
+# 组名带版本后缀：曾经有一笔 test job 卡在模拟器上（状态一直 in_progress，
+# cancel 也不生效），后面所有 run 都在排队等它。换组名就能立刻甩开这种僵尸 run。
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-b6
   cancel-in-progress: true
 
 jobs:
@@ -16,7 +18,7 @@ jobs:
   # 出包成不成不看它的结果，它挂了只是提醒「这段逻辑被改坏了」
   test:
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
@@ -37,30 +39,28 @@ jobs:
       - name: Run unit tests
         run: |
           set -o pipefail
-          DEST='platform=iOS Simulator,name=iPhone 16,OS=latest'
+          # 以前写死 name=iPhone 16，机器池里没这台就只能走「失败再重试」那条路，
+          # 而重试本身又要重新起一次模拟器 —— 一次能烧掉二三十分钟。
+          # 改成直接从本机 simctl 里挑第一台可用 iPhone 的 UDID，一次到位。
+          DEST_ID=$(xcrun simctl list devices available \
+            | grep -E "iPhone" \
+            | grep -Eo "[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}" \
+            | head -1)
+          if [ -z "$DEST_ID" ]; then
+            echo "::error::这台机器上没有可用的 iPhone 模拟器"
+            xcrun simctl list devices available | sed -n '1,40p'
+            exit 1
+          fi
+          echo "用模拟器 $DEST_ID"
           xcodebuild test \
             -project MusicBox.xcodeproj \
             -scheme MusicBox \
-            -destination "$DEST" \
+            -destination "platform=iOS Simulator,id=$DEST_ID" \
             -only-testing:MusicBoxTests \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            DEVELOPMENT_TEAM="" || {
-              echo "::warning::按 iPhone 16 跑失败，列出可用模拟器后重试一次"
-              xcrun simctl list devices available | sed -n '1,40p'
-              FIRST=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*(iPhone[^\(]*)\(.*/\1/' | xargs)
-              echo "改用：$FIRST"
-              xcodebuild test \
-                -project MusicBox.xcodeproj \
-                -scheme MusicBox \
-                -destination "platform=iOS Simulator,name=$FIRST" \
-                -only-testing:MusicBoxTests \
-                CODE_SIGNING_ALLOWED=NO \
-                CODE_SIGNING_REQUIRED=NO \
-                CODE_SIGN_IDENTITY="" \
-                DEVELOPMENT_TEAM=""
-            }
+            DEVELOPMENT_TEAM=""
 
   build:
     # arm64（macos-15）的机器池常年排长队，公开仓库用 Intel 版同一系统版本：

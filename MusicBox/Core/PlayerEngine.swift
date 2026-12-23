@@ -532,7 +532,7 @@ final class PlayerEngine: ObservableObject {
             self.isResolving = false
             guard let url, !url.isEmpty else {
                 let reason = error ?? "没拿到播放地址，换个源试试"
-                self.errorMessage = reason
+                self.errorMessage = Self.friendlyFailure(reason)
                 Diagnostics.error("播放", "三级全失败：\(reason)")
                 return
             }
@@ -614,6 +614,31 @@ final class PlayerEngine: ObservableObject {
                 self.resolveStep1(song, sourceKey: sourceKey, done: settle)
             }
         }
+    }
+
+    /// 把音源那一长串技术原因翻成一句人话。
+    /// 四级链全挂时原始错误是「给的是加密档… / 酷我签名URL已过期(CDN 410) / 无法获取歌曲ID」拼起来的，
+    /// 直接甩给用户只会让人以为 App 坏了，所以这里按最常见的几种收口。
+    static func friendlyFailure(_ raw: String) -> String {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return "这首没取到播放地址，换一首或换个平台试试" }
+        if text.contains("加密档") || text.contains(".mgg") || text.contains(".mflac") {
+            return "音源只给了 QQ 的加密格式（.mgg/.mflac），App 播不了。\n换一首，或去「音源管理」换个源再试"
+        }
+        if text.contains("410") || text.contains("已过期") || text.contains("签名") {
+            return "音源的地址过期了，重试一次一般就好"
+        }
+        if text.contains("无法获取歌曲ID") || text.contains("歌曲ID") {
+            return "这首在音源里没对上号（拿不到 ID），换首歌或换个平台搜"
+        }
+        if text.contains("14 秒") || text.contains("没在") {
+            return "音源脚本没响应，去「音源管理」点一下重载再试"
+        }
+        if text.contains("全部音源都失败") || text.contains("三级") {
+            return "几个源都没给出来，换一首或换个平台试试"
+        }
+        // 都不匹配就原样给，但别让一屏全是技术名词
+        return text.count > 120 ? String(text.prefix(120)) + "…" : text
     }
 
     /// 第 1 级：酷我 rid 直接换地址
