@@ -75,7 +75,7 @@ final class MusicSearchService {
         var note: String {
             switch self {
             case .netease: return "曲库全、带封面"
-            case .qq: return "搜得全、能听 FLAC"
+            case .qq: return "中文歌最全、能听无损"
             case .kg: return "能搜，播放换网易云"
             case .kuwo: return "取地址最稳、能直接播"
             }
