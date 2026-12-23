@@ -174,6 +174,11 @@ final class SourceEngine: ObservableObject {
 
     private func readScriptName(_ url: URL) -> String? {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return readScriptName(inText: text)
+    }
+
+    /// 直接从脚本文本里读 `@name`：网络导入时手上只有字符串，没有 URL 可传
+    private func readScriptName(inText text: String) -> String? {
         let pattern = "@name\\s+(.+)"
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let range = NSRange(location: 0, length: (text as NSString).length)
@@ -541,7 +546,7 @@ final class SourceEngine: ObservableObject {
                 }
 
                 // 同一个脚本（@name 相同）已经在库里，就覆盖那一份，不生成第二份
-                let incomingName = self.readScriptName(text) ?? ""
+                let incomingName = self.readScriptName(inText: text) ?? ""
                 if !incomingName.isEmpty,
                    let existing = self.scripts.first(where: { $0.name == incomingName }) {
                     fileName = existing.id
