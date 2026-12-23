@@ -846,7 +846,7 @@ final class PlayerEngine: ObservableObject {
             // 刚听过的也别再推：从队列里滑走的歌会重新命中，听感就是「漫游在原地打转」
             let recentPlayed = Set(LibraryStore.shared.historySongs.prefix(40).map { $0.id })
 
-            func pick(careAboutRecent: Bool) -> [Song] {
+            func pick(careAboutRecent: Bool, artistCap: Int = 2) -> [Song] {
                 var seenIDs = Set<String>()
                 var artistCount: [String: Int] = [:]
                 var picks: [Song] = []
@@ -857,7 +857,7 @@ final class PlayerEngine: ObservableObject {
                     guard !(song.title == seed.title && song.artist == seed.artist) else { continue }
                     if careAboutRecent, recentPlayed.contains(song.id) { continue }
                     let key = song.artist.isEmpty ? "未知歌手" : song.artist
-                    guard artistCount[key, default: 0] < 2 else { continue }
+                    guard artistCount[key, default: 0] < artistCap else { continue }
                     artistCount[key, default: 0] += 1
                     seenIDs.insert(song.id)
                     picks.append(song)
@@ -865,14 +865,24 @@ final class PlayerEngine: ObservableObject {
                 return picks
             }
 
-            // 先按「没听过」挑；挑不够就放宽，别为了去重把人晾在静音里
+            // 先按「没听过」挑；挑不够就放宽，别为了去重把人晾在静音里。
+            // 三档一档比一档松：最近听过的可以让 → 同一位歌手可以多来几首
             var picks = pick(careAboutRecent: true)
             if picks.isEmpty {
                 picks = pick(careAboutRecent: false)
             }
+            if picks.isEmpty {
+                picks = pick(careAboutRecent: false, artistCap: 6)
+            }
 
             guard !picks.isEmpty else {
                 Diagnostics.error("漫游", "多路种子都没找到新歌")
+                // 停也要说一句，不然看着就是「漫游突然没了」
+                self.radioMessage = "这一轮没找到新歌，点播放键再试一次"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                    guard let self, self.radioMessage != nil else { return }
+                    self.radioMessage = nil
+                }
                 self.pause()
                 return
             }
@@ -883,7 +893,7 @@ final class PlayerEngine: ObservableObject {
         }
     }
 
-    /// 漫游种子：当前歌手 + 队列里另一位歌手 + 歌名里的风格词
+    /// 漫游种子：当前歌手 + 队列里另一位歌手 + 专辑名 + 歌名里的风格词
     private func radioSeeds(for seed: Song) -> [String] {
         var seeds: [String] = []
         if !seed.artist.isEmpty { seeds.append(seed.artist) }
@@ -894,12 +904,19 @@ final class PlayerEngine: ObservableObject {
             seeds.append(other)
         }
 
+        // 同一张专辑里往往还有别的歌，这条种子最贴「顺着这首往下听」的直觉
+        if !seed.album.isEmpty,
+           seed.album != "未知专辑",
+           !seeds.contains(seed.album) {
+            seeds.append(seed.album)
+        }
+
         if let word = Self.styleKeyword(from: seed.title), !seeds.contains(word) {
             seeds.append(word)
         }
 
         if seeds.isEmpty, !seed.title.isEmpty { seeds.append(seed.title) }
-        return Array(seeds.prefix(3))
+        return Array(seeds.prefix(4))
     }
 
     /// 从歌名里剥一个能当搜索词的部分：「晴天 (Live版)」→「晴天」，「夜曲 - 伴奏」→「夜曲」
