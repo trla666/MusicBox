@@ -642,42 +642,109 @@ final class SourceEngine: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 14) {
             once(nil, "音源脚本没在 14 秒内返回结果")
         }
-        runAttempts(unique, index: 0, musicInfo: musicInfo, errors: [], completion: once)
+        runAttempts(demoteFailedPlatforms(unique), index: 0, musicInfo: musicInfo,
+                    errors: [], completion: once)
     }
 
-    /// 只测某一个脚本，用来在音源管理页验证这个源到底还活着没有
-    func testScript(_ script: SourceScript,
-                    completion: @escaping (String?, String?) -> Void) {
+    // MARK: 换源记忆
+
+    /// 每个平台连续失败了几次
+    private var platformFailStreak: [String: Int] = [:]
+    /// 连续挂到要被「冷却」的平台，到什么时候为止
+    private var platformDemotedUntil: [String: Date] = [:]
+
+    /// 某一家整体挂了的时候，别让每次播放都先去撞它一遍墙再等超时。
+    /// 连续失败两次就冷却 10 分钟：这段时间它排到最后，其它源先上
+    private func demoteFailedPlatforms(_ attempts: [(String, String)]) -> [(String, String)] {
+        let now = Date()
+        func cooling(_ platform: String) -> Bool {
+            guard let until = platformDemotedUntil[platform] else { return false }
+            return until > now
+        }
+        let healthy = attempts.filter { !cooling($0.0) }
+        let demoted = attempts.filter { cooling($0.0) }
+        return healthy + demoted
+    }
+
+    private func notePlatformFailure(_ platform: String) {
+        let streak = (platformFailStreak[platform] ?? 0) + 1
+        platformFailStreak[platform] = streak
+        if streak >= 2 {
+            platformDemotedUntil[platform] = Date().addingTimeInterval(10 * 60)
+            Diagnostics.error("换源", "\(platform) 连续 \(streak) 次失败，10 分钟内排到最后")
+        }
+    }
+
+    private func notePlatformSuccess(_ platform: String) {
+        if (platformFailStreak[platform] ?? 0) > 0 || platformDemotedUntil[platform] != nil {
+            Diagnostics.ok("换源", "\(platform) 又通了，恢复原优先级")
+        }
+        platformFailStreak[platform] = 0
+        platformDemotedUntil[platform] = nil
+    }
+
+    /// 单条检测：脚本装载 → 上报平台 → 真能取到地址，三步各打一个勾。
+    /// 样本优先用正在播的那一首（老板要的就是「拿我手上这首歌试一下」），
+    /// 手上没在播的才退回稻香，免得测出来「通」但自己那首歌其实取不到
+    func diagnose(_ script: SourceScript,
+                  sample: Song? = nil,
+                  completion: @escaping (SourceTestReport) -> Void) {
+        let sampleTitle = sample.map { "\($0.title) · \($0.artist)" } ?? "稻香 · 周杰伦"
+
         guard let sandbox = sandboxes[script.id] else {
-            completion(nil, "脚本没有加载成功")
+            completion(SourceTestReport.make(sample: sampleTitle,
+                                             sandboxLoaded: false,
+                                             capabilitySummary: "",
+                                             url: nil,
+                                             message: nil))
             return
         }
+
         let caps = capabilities.filter { $0.scriptID == script.id }
         guard let cap = caps.first else {
-            completion(nil, "这个脚本没有上报可用平台")
+            completion(SourceTestReport.make(sample: sampleTitle,
+                                             sandboxLoaded: true,
+                                             capabilitySummary: "",
+                                             url: nil,
+                                             message: nil))
             return
         }
+
+        let capSummary = caps
+            .map { "\($0.key) · \($0.qualities.joined(separator: "/"))" }
+            .joined(separator: "，")
         let grade = cap.qualities.first(where: { $0 == "320k" }) ?? cap.qualities.first ?? "128k"
-        let info: [String: Any] = [
-            "name": "稻香",
-            "singer": "周杰伦",
-            "albumName": "魔杰座",
+
+        // 样本歌的 songmid 只有平台跟它原本来源一致时才有意义；
+        // 跨平台就传空，让脚本按「歌名 + 歌手」自己去找
+        var info: [String: Any] = [
+            "name": sample?.title ?? "稻香",
+            "singer": sample?.artist ?? "周杰伦",
+            "albumName": sample?.album ?? "魔杰座",
             "songmid": "",
             "source": cap.key,
-            "interval": "3:43"
+            "interval": sourceInterval(sample?.duration)
         ]
-        Diagnostics.log("音源测试", "\(script.name) 平台=\(cap.key) 音质=\(grade)")
+        if let sample, sample.sourceKey == cap.key, let rid = sample.songmid, !rid.isEmpty {
+            info["songmid"] = rid
+        }
+
+        Diagnostics.log("音源检测", "\(script.name) 样本=\(sampleTitle) 平台=\(cap.key) 音质=\(grade)")
 
         var settled = false
         let once: (String?, String?) -> Void = { url, message in
             guard !settled else { return }
             settled = true
             if let url, !url.isEmpty {
-                Diagnostics.ok("音源测试", "\(script.name) → \(url.prefix(64))")
+                Diagnostics.ok("音源检测", "\(script.name) → 出地址 \(url.prefix(64))")
             } else {
-                Diagnostics.error("音源测试", "\(script.name) → \(message ?? "空")")
+                Diagnostics.error("音源检测", "\(script.name) → \(message ?? "空")")
             }
-            completion(url, message)
+            completion(SourceTestReport.make(sample: sampleTitle,
+                                             sandboxLoaded: true,
+                                             capabilitySummary: capSummary,
+                                             url: url,
+                                             message: message))
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
             once(nil, "12 秒没有返回")
@@ -686,6 +753,12 @@ final class SourceEngine: ObservableObject {
                                 musicInfo: info,
                                 quality: grade,
                                 completion: once)
+    }
+
+    private func sourceInterval(_ seconds: Double?) -> String {
+        guard let seconds, seconds > 0 else { return "3:43" }
+        let total = Int(seconds.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 
     private func runAttempts(_ attempts: [(String, String)],
@@ -716,6 +789,7 @@ final class SourceEngine: ObservableObject {
         }
 
         guard !list.isEmpty else {
+            notePlatformFailure(platform)
             runAttempts(attempts, index: index + 1, musicInfo: musicInfo,
                         errors: errors + ["\(platform) 没有可用脚本"],
                         hasWaited: hasWaited, completion: completion)
@@ -725,9 +799,11 @@ final class SourceEngine: ObservableObject {
         attempt(list, index: 0, source: platform, musicInfo: info, quality: grade, errors: []) { [weak self] url, message in
             guard let self else { return }
             if let url, !url.isEmpty {
+                self.notePlatformSuccess(platform)
                 self.lastMessage = nil
                 completion(url, nil)
             } else {
+                self.notePlatformFailure(platform)
                 self.runAttempts(attempts, index: index + 1, musicInfo: musicInfo,
                                  errors: errors + ["\(platform)/\(grade)：\(message ?? "失败")"],
                                  hasWaited: hasWaited, completion: completion)

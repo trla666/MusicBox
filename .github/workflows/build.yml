@@ -12,6 +12,56 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 逻辑回归：纯函数单测。跟出包并行跑，互不阻塞——
+  # 出包成不成不看它的结果，它挂了只是提醒「这段逻辑被改坏了」
+  test:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          LATEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          sudo xcode-select -s "$LATEST"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          DEST='platform=iOS Simulator,name=iPhone 16,OS=latest'
+          xcodebuild test \
+            -project MusicBox.xcodeproj \
+            -scheme MusicBox \
+            -destination "$DEST" \
+            -only-testing:MusicBoxTests \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" || {
+              echo "::warning::按 iPhone 16 跑失败，列出可用模拟器后重试一次"
+              xcrun simctl list devices available | sed -n '1,40p'
+              FIRST=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*(iPhone[^\(]*)\(.*/\1/' | xargs)
+              echo "改用：$FIRST"
+              xcodebuild test \
+                -project MusicBox.xcodeproj \
+                -scheme MusicBox \
+                -destination "platform=iOS Simulator,name=$FIRST" \
+                -only-testing:MusicBoxTests \
+                CODE_SIGNING_ALLOWED=NO \
+                CODE_SIGNING_REQUIRED=NO \
+                CODE_SIGN_IDENTITY="" \
+                DEVELOPMENT_TEAM=""
+            }
+
   build:
     # arm64（macos-15）的机器池常年排长队，公开仓库用 Intel 版同一系统版本：
     # Xcode 16 + iOS 18 SDK 一样有，只是排队短得多

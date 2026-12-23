@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// 自定义源管理：内置墨澜、在线导入、本地多选导入、按仓库在线更新
@@ -17,8 +18,8 @@ struct SourceScriptsView: View {
     @State private var updating: Set<String> = []
     /// 正在测的脚本
     @State private var testing: Set<String> = []
-    /// 测一首的结果：脚本 id → (能不能出地址, 说明)
-    @State private var testResults: [String: (ok: Bool, text: String)] = [:]
+    /// 单条检测的报告：脚本 id → 三步各自的结论
+    @State private var testReports: [String: SourceTestReport] = [:]
 
     @State private var bindingScript: SourceScript?
     @State private var bindDraft = ""
@@ -212,6 +213,12 @@ struct SourceScriptsView: View {
                             Text("URL")
                                 .foregroundStyle(Color.blue.opacity(0.95))
                         }
+                        if let report = testReports[script.id] {
+                            Text(report.ok ? "· 可用" : "· 不可用")
+                                .foregroundStyle(report.ok
+                                                 ? Color.green.opacity(0.95)
+                                                 : Color.orange.opacity(0.95))
+                        }
                     }
                     .font(.system(size: 11))
                     .foregroundStyle(Trla.ink3)
@@ -220,6 +227,30 @@ struct SourceScriptsView: View {
                 Spacer(minLength: 6)
 
                 HStack(spacing: 15) {
+                    // 一条源配一个闪电：点一下只测这一条能不能出地址。
+                    // 不用展开卡片，也不用整页跑一遍再猜是哪一环挂了
+                    Button {
+                        runTest(script)
+                    } label: {
+                        Group {
+                            if testing.contains(script.id) {
+                                ProgressView()
+                                    .scaleEffect(0.55)
+                                    .frame(width: 16, height: 16)
+                            } else {
+                                Image(systemName: boltSymbol(for: script.id))
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(boltTint(for: script.id))
+                                    .frame(width: 16, height: 16)
+                            }
+                        }
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableIcon())
+                    .disabled(testing.contains(script.id))
+                    .accessibilityLabel("检测 \(script.name)")
+
                     Button {
                         bindDraft = script.sourceURL ?? ""
                         bindingScript = script
@@ -301,34 +332,54 @@ struct SourceScriptsView: View {
 
                         Spacer(minLength: 0)
 
-                        Button {
-                            runTest(script)
-                        } label: {
+                        // 检测已经挪到卡片右上那枚闪电上了，这里只留结果说明
+                        if testing.contains(script.id) {
                             HStack(spacing: 6) {
-                                if testing.contains(script.id) {
-                                    ProgressView().scaleEffect(0.6)
-                                } else {
-                                    Image(systemName: "waveform.path.ecg")
-                                }
-                                Text(testing.contains(script.id) ? "测试中" : "测一首")
+                                ProgressView().scaleEffect(0.6)
+                                Text("检测中…")
+                            }
+                            .font(.system(size: 12))
+                            .foregroundStyle(Trla.ink3)
+                        } else if let report = testReports[script.id] {
+                            HStack(spacing: 5) {
+                                Image(systemName: report.ok ? "bolt.fill" : "bolt.slash.fill")
+                                Text(report.headline)
                             }
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Trla.ink)
+                            .foregroundStyle(report.ok ? Color.green : Color.orange)
                         }
-                        .buttonStyle(PressableIcon())
-                        .disabled(testing.contains(script.id))
                     }
 
-                    if let result = testResults[script.id] {
-                        HStack(alignment: .top, spacing: 6) {
-                            Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(result.ok ? Color.green : Color.orange)
-                            Text(result.text)
-                                .font(.system(size: 11))
-                                .foregroundStyle(Trla.ink2)
-                                .fixedSize(horizontal: false, vertical: true)
+                    // 三步一条一条打勾：挂在哪一环一眼就能看见，
+                    // 不用再从「取不到地址」往回猜是脚本没加载还是平台没上报
+                    if let report = testReports[script.id] {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("刚用《\(report.sample)》试的")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Trla.ink3)
+
+                            // 用下标而不是 enumerated()：元组的 keypath 在 SwiftUI 里不可用
+                            ForEach(report.steps.indices, id: \.self) { index in
+                                let step = report.steps[index]
+                                HStack(alignment: .top, spacing: 6) {
+                                    Image(systemName: step.passed
+                                          ? "checkmark.circle.fill"
+                                          : "xmark.circle.fill")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(step.passed ? Color.green : Color.orange)
+                                        .padding(.top, 1)
+                                    Text(step.name)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(Trla.ink2)
+                                    Text(step.detail)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Trla.ink3)
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
                         }
+                        .padding(.top, 2)
                     }
 
                     if let url = script.sourceURL, !url.isEmpty {
@@ -542,15 +593,32 @@ struct SourceScriptsView: View {
 
     private func runTest(_ script: SourceScript) {
         testing.insert(script.id)
-        testResults[script.id] = nil
-        engine.testScript(script) { url, message in
-            testing.remove(script.id)
-            if let url, !url.isEmpty {
-                testResults[script.id] = (true, "能出地址：" + String(url.prefix(56)))
-            } else {
-                testResults[script.id] = (false, message ?? "没有返回地址")
+        testReports[script.id] = nil
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+
+        // 手上正在播的那首就是最好的样本：它能不能过，比拿稻香试更说明问题
+        let sample = PlayerEngine.shared.currentSong
+
+        engine.diagnose(script, sample: sample) { report in
+            // 脚本在 JS 线程里回调，收尾统一甩回主线程再碰 @State
+            DispatchQueue.main.async {
+                testing.remove(script.id)
+                testReports[script.id] = report
+                UINotificationFeedbackGenerator()
+                    .notificationOccurred(report.ok ? .success : .warning)
+                showToast("\(script.name)：\(report.headline)")
             }
         }
+    }
+
+    private func boltSymbol(for id: String) -> String {
+        guard let report = testReports[id] else { return "bolt" }
+        return report.ok ? "bolt.fill" : "bolt.slash.fill"
+    }
+
+    private func boltTint(for id: String) -> Color {
+        guard let report = testReports[id] else { return Trla.ink2 }
+        return report.ok ? Color.green : Color.orange
     }
 
     private func showToast(_ text: String) {
