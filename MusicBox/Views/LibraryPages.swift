@@ -2260,7 +2260,8 @@ struct SettingsPageView: View {
                     Toggle(isOn: $showMiniLyric) {
                         row(icon: "text.bubble",
                             title: "迷你条显示歌词",
-                            detail: showMiniLyric ? "跟着歌词走" : "只显示歌手")
+                            detail: showMiniLyric ? "跟着歌词走" : "只显示歌手",
+                            chevron: false)
                     }
                     .tint(Trla.accent)
 
@@ -2761,7 +2762,8 @@ struct SettingsPageView: View {
         }
     }
 
-    private func row(icon: String, title: String, detail: String, tint: Color? = nil) -> some View {
+    private func row(icon: String, title: String, detail: String, tint: Color? = nil,
+                     chevron: Bool = true) -> some View {
         let color = tint ?? Self.iconTint(icon)
         return HStack(spacing: 12) {
             Image(systemName: icon)
@@ -2781,6 +2783,14 @@ struct SettingsPageView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Trla.ink3)
                 .lineLimit(1)
+
+            // 右侧这个小箭头是"这行能点"的通行标记：
+            // 设置页以前每行看着一样，哪行有反应全靠试
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Trla.w(0.24))
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)

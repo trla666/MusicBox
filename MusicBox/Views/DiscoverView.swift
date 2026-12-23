@@ -982,7 +982,8 @@ struct TagPickerSheet: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.98).ignoresSafeArea()
+            // 标签选择是常开的弹层，写死近黑在浅色模式下就是一整块黑屏
+            Trla.backdrop
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 22) {
