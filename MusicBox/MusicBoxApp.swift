@@ -18,6 +18,19 @@ struct MusicBoxApp: App {
         Diagnostics.log("启动", "App 初始化完成")
         // 网络封面缓存超上限就清一次。只在这里做一次，不设定时任务——省电，也不会听着歌被清。
         CacheStore.enforceLimitIfNeeded()
+
+        // 音源脚本要多数字段是「歌曲 ID」而不是歌名，跨平台时得先换一个出来。
+        // 装配在这里，SourceEngine 就不必依赖搜索服务
+        SourceEngine.shared.songIDResolver = { source, title, artist, done in
+            guard source == "wy" else {
+                // 其他平台的换 ID 走播放链路那套（跨源换网易云），检测这里先不硬凑
+                done(nil)
+                return
+            }
+            MusicSearchService.shared.findNeteaseID(title: title, artist: artist) { id, _ in
+                done(id)
+            }
+        }
     }
 
     var body: some Scene {

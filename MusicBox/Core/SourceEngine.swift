@@ -35,6 +35,14 @@ final class SourceEngine: ObservableObject {
     }
     @Published var lastMessage: String?
 
+    /// 按「平台 + 歌名 + 歌手」换一个该平台可用的歌曲 ID。
+    /// 聚合源脚本多数只认 ID、不认歌名，检测和跨平台取链前都得先把它换出来。
+    /// 由 App 启动时装配（这里不直接依赖搜索服务，免得 Core 之间互相咬住）
+    var songIDResolver: ((_ source: String,
+                          _ title: String,
+                          _ artist: String,
+                          _ completion: @escaping (String?) -> Void) -> Void)?
+
     private var sandboxes: [String: JSSandbox] = [:]
     private var disabledIDs: Set<String> = []
 
@@ -701,7 +709,7 @@ final class SourceEngine: ObservableObject {
         }
 
         let caps = capabilities.filter { $0.scriptID == script.id }
-        guard let cap = caps.first else {
+        guard !caps.isEmpty else {
             completion(SourceTestReport.make(sample: sampleTitle,
                                              sandboxLoaded: true,
                                              capabilitySummary: "",
@@ -713,28 +721,24 @@ final class SourceEngine: ObservableObject {
         let capSummary = caps
             .map { "\($0.key) · \($0.qualities.joined(separator: "/"))" }
             .joined(separator: "，")
-        let grade = cap.qualities.first(where: { $0 == "320k" }) ?? cap.qualities.first ?? "128k"
 
-        // 样本歌的 songmid 只有平台跟它原本来源一致时才有意义；
-        // 跨平台就传空，让脚本按「歌名 + 歌手」自己去找
-        var info: [String: Any] = [
-            "name": sample?.title ?? "稻香",
-            "singer": sample?.artist ?? "周杰伦",
-            "albumName": sample?.album ?? "魔杰座",
-            "songmid": "",
-            "source": cap.key,
-            "interval": sourceInterval(sample?.duration)
-        ]
-        if let sample, sample.sourceKey == cap.key, let rid = sample.songmid, !rid.isEmpty {
-            info["songmid"] = rid
+        // 候选平台排序：跟样本同源的那家先试 → 网易云 → 其余。
+        // 聚合源动不动上报七八个平台，以前只试第一个：碰巧那家挂了，
+        // 整条源就被判成「不可用」，可它另外几家明明还能出地址
+        var ordered = caps
+        if let key = sample?.sourceKey,
+           let idx = ordered.firstIndex(where: { $0.key == key }) {
+            ordered.insert(ordered.remove(at: idx), at: 0)
+        } else if let idx = ordered.firstIndex(where: { $0.key == "wy" }) {
+            ordered.insert(ordered.remove(at: idx), at: 0)
         }
+        let candidates = Array(ordered.prefix(3))
 
-        Diagnostics.log("音源检测", "\(script.name) 样本=\(sampleTitle) 平台=\(cap.key) 音质=\(grade)")
+        let run = DiagnosisRun()
 
-        var settled = false
-        let once: (String?, String?) -> Void = { url, message in
-            guard !settled else { return }
-            settled = true
+        let finish: (String?, String?) -> Void = { url, message in
+            guard !run.settled else { return }
+            run.settled = true
             if let url, !url.isEmpty {
                 Diagnostics.ok("音源检测", "\(script.name) → 出地址 \(url.prefix(64))")
             } else {
@@ -744,15 +748,103 @@ final class SourceEngine: ObservableObject {
                                              sandboxLoaded: true,
                                              capabilitySummary: capSummary,
                                              url: url,
-                                             message: message))
+                                             message: message,
+                                             trials: run.trials))
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
-            once(nil, "12 秒没有返回")
+
+        // 总闸：三个平台各给 9 秒，抓一起不超过 26 秒，别让人盯着转圈干等
+        DispatchQueue.main.asyncAfter(deadline: .now() + 26) {
+            finish(nil, run.trials.isEmpty ? "26 秒没有返回" : "有几个平台到点也没返回")
         }
-        sandbox.requestMusicURL(source: cap.key,
-                                musicInfo: info,
-                                quality: grade,
-                                completion: once)
+
+        var step: ((Int) -> Void)!
+        step = { index in
+            guard !run.settled else { return }
+            guard index < candidates.count else {
+                let tail = run.trials.compactMap { $0.message }.suffix(2).joined(separator: " / ")
+                finish(nil, tail.isEmpty ? "没有返回播放地址" : tail)
+                return
+            }
+
+            let cap = candidates[index]
+            let grade = cap.qualities.first(where: { $0 == "320k" }) ?? cap.qualities.first ?? "128k"
+
+            // 样本歌的 songmid 只有平台跟它原本来源一致时才有意义；
+            // 跨平台就传空，让脚本按「歌名 + 歌手」自己去找
+            var info: [String: Any] = [
+                "name": sample?.title ?? "稻香",
+                "singer": sample?.artist ?? "周杰伦",
+                "albumName": sample?.album ?? "魔杰座",
+                "songmid": "",
+                "source": cap.key,
+                "interval": sourceInterval(sample?.duration)
+            ]
+            if let sample, sample.sourceKey == cap.key, let rid = sample.songmid, !rid.isEmpty {
+                info["songmid"] = rid
+            }
+
+            Diagnostics.log("音源检测", "\(script.name) 试 \(cap.key) 样本=\(sampleTitle) 音质=\(grade)")
+
+            // 真正发请求那一步
+            var fire: (([String: Any], String) -> Void)!
+            fire = { payload, grade in
+                var platformSettled = false
+                let once: (String?, String?) -> Void = { url, message in
+                    guard !platformSettled, !run.settled else { return }
+                    platformSettled = true
+                    if let url, !url.isEmpty {
+                        run.trials.append(.init(platform: cap.key, ok: true, message: nil))
+                        finish(url, nil)
+                    } else {
+                        // 单家失败不算这条源失败，换下一家接着试
+                        run.trials.append(.init(platform: cap.key, ok: false, message: message))
+                        step(index + 1)
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 9) {
+                    once(nil, "9 秒没有返回")
+                }
+                sandbox.requestMusicURL(source: cap.key,
+                                        musicInfo: payload,
+                                        quality: grade,
+                                        completion: once)
+            }
+
+            // 聚合源（墨澜这类）只认「歌曲 ID」，给歌名它一秒就回「无法获取歌曲ID」；
+            // 跨平台检测时手里没有这一家的 ID，先用搜索接口换一个出来再请求，
+            // 否则整条源会被一个「缺 ID」判成不可用，可它其实好好的
+            let needsID = (info["songmid"] as? String ?? "").isEmpty
+            if needsID, let resolver = songIDResolver {
+                let title = info["name"] as? String ?? "稻香"
+                let singer = info["singer"] as? String ?? "周杰伦"
+                var idSettled = false
+                resolver(cap.key, title, singer) { id in
+                    guard !idSettled, !run.settled else { return }
+                    idSettled = true
+                    if let id, !id.isEmpty {
+                        info["songmid"] = id
+                        Diagnostics.log("音源检测", "\(script.name) 补到 \(cap.key) 的 id=\(id)")
+                    }
+                    fire(info, grade)
+                }
+                // 5 秒补不到 ID 就照原样再试一次，别把检测卡在这儿
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                    guard !idSettled else { return }
+                    idSettled = true
+                    fire(info, grade)
+                }
+                return
+            }
+
+            fire(info, grade)
+        }
+        step(0)
+    }
+
+    /// 一次检测里跨平台轮询的共享状态：闭包里要能看到「已经出结论了没有」
+    private final class DiagnosisRun {
+        var trials: [SourceTestReport.PlatformTrial] = []
+        var settled = false
     }
 
     private func sourceInterval(_ seconds: Double?) -> String {

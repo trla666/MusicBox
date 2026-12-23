@@ -213,15 +213,28 @@ struct SourceScriptsView: View {
                             Text("URL")
                                 .foregroundStyle(Color.blue.opacity(0.95))
                         }
-                        if let report = testReports[script.id] {
-                            Text(report.ok ? "· 可用" : "· 不可用")
-                                .foregroundStyle(report.ok
-                                                 ? Color.green.opacity(0.95)
-                                                 : Color.orange.opacity(0.95))
-                        }
                     }
                     .font(.system(size: 11))
                     .foregroundStyle(Trla.ink3)
+                    .lineLimit(1)
+
+                    // 检测结论单独占一行：塞在上一行末尾时，
+                    // 「已启用 URL · 不可用」会被挤得换行，看着像排版坏了
+                    if let report = testReports[script.id] {
+                        HStack(spacing: 4) {
+                            Image(systemName: report.ok ? "bolt.fill" : "bolt.slash.fill")
+                                .font(.system(size: 9))
+                            Text(report.ok
+                                 ? (report.hitPlatform.map { "检测通过 · \($0) 出了地址" } ?? "检测通过")
+                                 : "检测未通过 · \(report.summary)")
+                        }
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(report.ok
+                                         ? Color.green.opacity(0.95)
+                                         : Color.orange.opacity(0.95))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    }
                 }
 
                 Spacer(minLength: 6)
@@ -377,6 +390,29 @@ struct SourceScriptsView: View {
                                         .lineLimit(2)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
+                            }
+                            // 聚合源会把试过的平台逐个列出来：
+                            // 「wy 通、kw 挂」这种差别是真实的，不该被压成一句「可用」
+                            if report.trials.count > 1 {
+                                HStack(spacing: 5) {
+                                    Text("试过")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(Trla.ink4)
+                                    ForEach(report.trials.indices, id: \.self) { i in
+                                        let trial = report.trials[i]
+                                        Text(trial.platform)
+                                            .font(.system(size: 9.5, weight: .medium))
+                                            .foregroundStyle(trial.ok ? Color.green : Trla.ink4)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(
+                                                Capsule().fill(trial.ok
+                                                               ? Color.green.opacity(0.14)
+                                                               : Trla.w(0.07))
+                                            )
+                                    }
+                                }
+                                .padding(.top, 1)
                             }
                         }
                         .padding(.top, 2)

@@ -12,9 +12,25 @@ struct SourceTestReport {
         let detail: String
     }
 
+    /// 一条源支持的平台可能有好几个（聚合源常有七八个），
+    /// 逐个试一遍的记录。只要有一个能出地址，这条源就算可用
+    struct PlatformTrial {
+        let platform: String
+        let ok: Bool
+        let message: String?
+    }
+
     /// 这次拿哪首歌当样本。老板要求用「正在播的那首」，没在播才退回稻香
     var sample: String
     var steps: [Step]
+    /// 第三步里实际试过的平台，按尝试顺序
+    var trials: [PlatformTrial] = []
+
+    /// 哪个平台真的出了地址。聚合源里「哪个平台能用」比「整条源能不能用」更有信息量
+    var hitPlatform: String? { trials.first(where: { $0.ok })?.platform }
+
+    /// 试过但全挂的平台名，用来跟老板说清「不是没测，是都试了」
+    var failedPlatforms: [String] { trials.filter { !$0.ok }.map { $0.platform } }
 
     var ok: Bool { steps.allSatisfy { $0.passed } }
 
@@ -22,7 +38,10 @@ struct SourceTestReport {
 
     /// 一句话结论，直接挂在闪电和卡片标题上
     var headline: String {
-        if ok { return "可用" }
+        if ok {
+            if let hit = hitPlatform, trials.count > 1 { return "可用（\(hit) 出地址）" }
+            return "可用"
+        }
         guard let failed = failedStep else { return "不可用" }
         switch failed.name {
         case "加载脚本":
@@ -30,6 +49,7 @@ struct SourceTestReport {
         case "上报平台":
             return "不可用：脚本没上报平台"
         default:
+            if trials.count > 1 { return "不可用：\(trials.count) 个平台都试了" }
             return "不可用：取不到地址"
         }
     }
@@ -49,7 +69,8 @@ struct SourceTestReport {
                      sandboxLoaded: Bool,
                      capabilitySummary: String,
                      url: String?,
-                     message: String?) -> SourceTestReport {
+                     message: String?,
+                     trials: [PlatformTrial] = []) -> SourceTestReport {
         var steps: [SourceTestReport.Step] = []
 
         steps.append(Step(name: sandboxStep,
@@ -66,15 +87,29 @@ struct SourceTestReport {
             steps.append(Step(name: addressStep,
                               passed: false,
                               detail: "前两步没过，没往下试"))
-            return SourceTestReport(sample: sample, steps: steps)
+            return SourceTestReport(sample: sample, steps: steps, trials: trials)
         }
 
         let addressOK = (url?.isEmpty == false)
-        steps.append(Step(name: addressStep,
-                          passed: addressOK,
-                          detail: addressOK ? "能出播放地址" : Self.shortReason(message)))
+        let hit = trials.first(where: { $0.ok })?.platform
+        var detail: String
+        if addressOK {
+            // 聚合源说清是哪家出的地址：wy 通、kw 挂这种差别，老板是要看出来的
+            if let hit, trials.count > 1 {
+                detail = "能出播放地址（\(hit)）"
+            } else {
+                detail = "能出播放地址"
+            }
+        } else {
+            detail = Self.shortReason(message)
+            let tried = trials.map { $0.platform }
+            if tried.count > 1 {
+                detail += "（试过 \(tried.joined(separator: "/"))）"
+            }
+        }
+        steps.append(Step(name: addressStep, passed: addressOK, detail: detail))
 
-        return SourceTestReport(sample: sample, steps: steps)
+        return SourceTestReport(sample: sample, steps: steps, trials: trials)
     }
 
     /// 失败原因是给人看的一句话，不是给日志看的堆栈，长了就截掉
@@ -84,6 +119,15 @@ struct SourceTestReport {
             return "没有返回播放地址"
         }
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.count > 40 ? String(trimmed.prefix(40)) + "…" : trimmed
+        // 脚本的原话太像程序报错，翻成人话
+        let plain: String
+        if trimmed.contains("无法获取歌曲ID") {
+            plain = "脚本只认歌曲 ID，这首没换到该平台的 ID"
+        } else if trimmed.contains("所有后端均失败") {
+            plain = "这一家的几个后端都挂了"
+        } else {
+            plain = trimmed
+        }
+        return plain.count > 40 ? String(plain.prefix(40)) + "…" : plain
     }
 }
