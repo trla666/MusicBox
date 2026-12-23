@@ -138,7 +138,7 @@ struct SourceScriptsView: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(Trla.ink2)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
             }
 
             if engine.isLoaded {
@@ -440,7 +440,7 @@ struct SourceScriptsView: View {
                         .padding(.vertical, 12)
                         .background(Trla.w(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                     .disabled(isDownloading || linkDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     Button {
@@ -456,7 +456,7 @@ struct SourceScriptsView: View {
                         .padding(.vertical, 12)
                         .background(Trla.w(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                 }
 
                 if let importError {

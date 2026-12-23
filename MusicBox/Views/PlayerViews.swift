@@ -84,7 +84,7 @@ struct MiniPlayerView: View {
                                 .shadow(color: Trla.accent.opacity(0.42), radius: 10, y: 3)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
 
                         Button {
                             player.next()
@@ -104,7 +104,7 @@ struct MiniPlayerView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 6)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
             .contextMenu {
                 Button {
                     player.togglePlayPause()
@@ -279,7 +279,7 @@ struct NowPlayingView: View {
                             .overlay(Capsule().strokeBorder(Trla.accent.opacity(0.35), lineWidth: 0.6))
                             .foregroundStyle(Trla.accent)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                     }
                     .padding(.top, 8)
                 }
@@ -647,7 +647,7 @@ struct NowPlayingView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
             }
         }
         .padding(.vertical, 6)
@@ -1024,7 +1024,7 @@ struct NowPlayingView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
             }
         }
         .padding(.vertical, 8)
@@ -1217,7 +1217,7 @@ struct NowPlayingView: View {
                     downloadIcon
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
 
             Spacer(minLength: 0)
 
@@ -1321,7 +1321,7 @@ private struct PlaybackProgressArea: View {
                 }
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
     }
 
     static func timeText(_ seconds: Double) -> String {
@@ -1391,7 +1391,7 @@ private struct LyricScrollStage: View {
                                     .animation(.easeInOut(duration: 0.24), value: currentIndex)
                                     .animation(.easeOut(duration: 0.28), value: tappedIndex)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
                             .id(index)
                             .contextMenu {
                                 if hasSong, !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -1501,7 +1501,7 @@ private struct LyricScrollStage: View {
                     .padding(.vertical, 7)
                     .background(Capsule().stroke(Trla.accent.opacity(0.4), lineWidth: 0.8))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                 .disabled(isRefetching)
 
                 if let message = refetchMessage {

@@ -9,9 +9,19 @@ struct SongInfoSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
+    // 下载是在 DownloadManager 里排队跑的，跟着它刷新，
+    // 不然点了「下载」胶囊一点变化都没有，还以为没点上
+    @ObservedObject private var downloads = DownloadManager.shared
 
     @State private var copied = false
     @State private var showComments = false
+
+    /// 库里最新的那一份。传进来的 `song` 是点开面板那一刻的快照，
+    /// 下载完成的 localFile 写回歌库之后，快照不会变，
+    /// 直接用快照会让面板一直显示「下载」——明明已经下好了
+    private var liveSong: Song {
+        library.songs.first { $0.id == song.id } ?? song
+    }
 
     var body: some View {
         NavigationStack {
@@ -56,10 +66,11 @@ struct SongInfoSheet: View {
                 library.toggleLike(song.id)
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
-            actionChip(title: song.localFile == nil ? "下载" : "已下载",
-                       icon: song.localFile == nil ? "arrow.down.circle" : "checkmark.circle.fill",
-                       active: song.localFile != nil) {
-                if song.localFile == nil {
+            actionChip(title: downloadChip.title,
+                       icon: downloadChip.icon,
+                       active: downloadChip.active) {
+                // 已下载 / 正在下都不重复入队，只有没下过或上次失败才真的排一次
+                if liveSong.localFile == nil, downloads.phase(for: song.id)?.isActive != true {
                     DownloadManager.shared.enqueue(song)
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }
@@ -70,6 +81,27 @@ struct SongInfoSheet: View {
                 player.playNext(song)
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
+        }
+    }
+
+    /// 下载胶囊的三态：没下 / 正在下（带百分比）/ 下完了 / 上次失败可重来。
+    /// 只写「下载」两个字的话，点完之后界面一点变化都没有，看着像没点上
+    private var downloadChip: (title: String, icon: String, active: Bool) {
+        if liveSong.localFile != nil {
+            return ("已下载", "checkmark.circle.fill", true)
+        }
+        guard let phase = downloads.phase(for: song.id) else {
+            return ("下载", "arrow.down.circle", false)
+        }
+        switch phase {
+        case .waiting, .resolving:
+            return ("排队中", "hourglass", true)
+        case .downloading(let progress):
+            return ("下载中 \(Int(progress * 100))%", "arrow.down.circle", true)
+        case .finished:
+            return ("已下载", "checkmark.circle.fill", true)
+        case .failed:
+            return ("重试下载", "arrow.clockwise.circle", false)
         }
     }
 
@@ -254,7 +286,7 @@ struct SongInfoSheet: View {
             .padding(.vertical, 11)
             .background(Capsule().stroke(Trla.w(0.14), lineWidth: 0.8))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
         .padding(.top, 2)
     }
 

@@ -51,7 +51,7 @@ struct TrlaEmptyState: View {
                                 in: Capsule()
                             )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
 
                     if let secondaryTitle, let secondaryAction {
                         Button(action: secondaryAction) {
@@ -64,7 +64,7 @@ struct TrlaEmptyState: View {
                                     Capsule().strokeBorder(Trla.w(0.14), lineWidth: 0.8)
                                 )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                     }
                 }
                 .padding(.top, 5)

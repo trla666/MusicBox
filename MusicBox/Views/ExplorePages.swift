@@ -336,7 +336,7 @@ struct OnlinePlaylistView: View {
                     .padding(.vertical, 8)
                     .background(Trla.ink, in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 50)

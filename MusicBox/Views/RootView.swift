@@ -185,7 +185,7 @@ struct RootView: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
             }
         }
         .padding(6)

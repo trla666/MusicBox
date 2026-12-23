@@ -237,7 +237,7 @@ struct SourceHealthView: View {
                             in: Capsule()
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                     .disabled(checker.isRunning)
 
                     Button {
@@ -256,7 +256,7 @@ struct SourceHealthView: View {
                         .padding(.vertical, 11)
                         .background(Capsule().stroke(Trla.w(0.14), lineWidth: 0.8))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                     .disabled(checker.isRunning || checker.finishedAt == nil)
                 }
                 .padding(.horizontal, 16)
@@ -266,7 +266,7 @@ struct SourceHealthView: View {
                 Trla.backdrop
                     .ignoresSafeArea()
             )
-            .navigationTitle("音源可用性")
+            .navigationTitle("链路诊断")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -315,8 +315,8 @@ struct SourceHealthView: View {
     private var headline: String {
         if checker.isRunning { return "正在逐个检测…" }
         if checker.finishedAt == nil { return "还没检测" }
-        if checker.failCount == 0 { return "音源状态良好" }
-        if checker.okCount == 0 { return "所有音源都不通" }
+        if checker.failCount == 0 { return "链路都通着" }
+        if checker.okCount == 0 { return "全都不通，八成是源变了" }
         return "有 \(checker.failCount) 项不通"
     }
 

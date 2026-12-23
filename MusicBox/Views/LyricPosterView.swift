@@ -176,7 +176,7 @@ struct LyricPosterSheet: View {
                             .background(Color.white.opacity(0.08),
                                         in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
                     .disabled(image == nil)
 
                     Button {
@@ -193,7 +193,7 @@ struct LyricPosterSheet: View {
                                 in: RoundedRectangle(cornerRadius: 15, style: .continuous)
                             )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
                     .disabled(image == nil)
                 }
                 .padding(.horizontal, 24)

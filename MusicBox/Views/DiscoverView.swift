@@ -264,7 +264,8 @@ struct DiscoverView: View {
                         .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.8)
                 )
             }
-            .buttonStyle(.plain)
+            // 这张大卡 380pt 高，缩太多像在晃，轻微压一下给个回执就够
+            .buttonStyle(PressableRow(scale: 0.985, dim: 0.96))
             .padding(.horizontal, 18)
             .task(id: item.cover) { loadHeroCover(item.cover) }
             // 上下滚动时大卡轻微缩放淡出：首屏主角有呼吸感，不是一张死贴图
@@ -405,7 +406,7 @@ struct DiscoverView: View {
                     .background(Trla.w(0.07), in: Capsule())
                     .fixedSize()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
                 .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
             }
 
@@ -426,7 +427,7 @@ struct DiscoverView: View {
                             .font(.system(size: 13, weight: sort == option.key ? .semibold : .regular))
                             .foregroundStyle(sort == option.key ? Trla.ink : Trla.w(0.4))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                 }
             }
         }
@@ -467,7 +468,7 @@ struct DiscoverView: View {
                         .padding(.vertical, 8)
                         .background(Trla.ink, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 30)
@@ -524,7 +525,7 @@ struct DiscoverView: View {
                                         .frame(width: 118, alignment: .leading)
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                         }
                     }
                     .padding(.horizontal, 20)
@@ -600,7 +601,7 @@ struct DiscoverView: View {
                                 }
                                 .frame(width: 126, alignment: .leading)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                         }
                     }
                     .padding(.horizontal, 20)
@@ -698,7 +699,7 @@ struct DiscoverView: View {
                                 }
                                 .frame(width: 126, alignment: .leading)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                         }
                     }
                     .padding(.horizontal, 20)
@@ -766,7 +767,7 @@ struct DiscoverView: View {
                                             .frame(width: 118, alignment: .leading)
                                     }
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                             }
                         }
                         .padding(.horizontal, 18)
@@ -1039,7 +1040,7 @@ struct TagPickerSheet: View {
                     }
                 }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
     }
 
     private func group(_ title: String, tags: [String]) -> some View {
@@ -1069,7 +1070,7 @@ struct TagPickerSheet: View {
                                 }
                             }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
                 }
             }
         }

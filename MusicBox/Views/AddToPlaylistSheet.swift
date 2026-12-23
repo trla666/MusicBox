@@ -108,7 +108,7 @@ struct AddToPlaylistSheet: View {
                         in: Circle()
                     )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
             .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .opacity(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.4 : 1)
         }

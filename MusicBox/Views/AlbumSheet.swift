@@ -44,9 +44,23 @@ struct AlbumSheet: View {
                     Spacer()
                 } else if songs.isEmpty {
                     Spacer()
-                    TrlaEmptyState(icon: "text.magnifyingglass",
-                                   title: "没搜到这张专辑",
-                                   hint: message)
+                    // 弱网下这一下搜索常常一声不响就空了，
+                    // 空态里留个能再来的入口，别让人只能关掉面板重进
+                    if canRetry {
+                        TrlaEmptyState(icon: "text.magnifyingglass",
+                                       title: "没搜到这张专辑",
+                                       hint: message,
+                                       actionTitle: "再搜一次",
+                                       action: {
+                                           isLoading = true
+                                           message = nil
+                                           load()
+                                       })
+                    } else {
+                        TrlaEmptyState(icon: "text.magnifyingglass",
+                                       title: "没搜到这张专辑",
+                                       hint: message)
+                    }
                     Spacer()
                 } else {
                     ScrollView(showsIndicators: false) {
@@ -91,7 +105,7 @@ struct AlbumSheet: View {
                                     .background(Capsule().fill(Trla.w(0.12)))
                                     .foregroundStyle(Trla.ink)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                             }
                             .padding(.horizontal, 20)
                             .padding(.top, 4)
@@ -150,6 +164,12 @@ struct AlbumSheet: View {
         .padding(.horizontal, 20)
         .padding(.top, 18)
         .padding(.bottom, 12)
+    }
+
+    /// 有专辑名才值得再搜；「这首歌没有专辑信息」那种再点是空转，不给按钮
+    private var canRetry: Bool {
+        let target = album.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !target.isEmpty && target != "未知专辑"
     }
 
     private func load() {

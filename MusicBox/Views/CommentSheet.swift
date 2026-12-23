@@ -92,7 +92,7 @@ struct CommentSheet: View {
                             .padding(.vertical, 12)
                             .liquidGlass(radius: 16)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                         .padding(.top, 4)
                     }
                 }
@@ -150,7 +150,7 @@ struct CommentSheet: View {
                             }
                         }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
             }
             Spacer(minLength: 0)
         }
@@ -187,7 +187,7 @@ struct CommentSheet: View {
                     .padding(.vertical, 8)
                     .background(Capsule().fill(Trla.ink))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 40)

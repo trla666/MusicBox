@@ -80,7 +80,7 @@ struct LocalSongsView: View {
                     .padding(.vertical, 5)
                     .background(Trla.w(0.07), in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
         }
         .padding(.horizontal, 18)
         .padding(.top, 6)
@@ -140,6 +140,10 @@ struct LikedView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Color.orange.opacity(0.85))
                         .padding(.horizontal, 18)
+                        // 点一下也能自己收掉
+                        .onTapGesture {
+                            withAnimation(.easeOut(duration: 0.2)) { self.importMessage = nil }
+                        }
                 }
 
                 SectionHeader(text: "歌单")
@@ -188,7 +192,7 @@ struct LikedView: View {
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Trla.ink3)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                         .padding(.trailing, 18)
                     }
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -206,7 +210,7 @@ struct LikedView: View {
                                             .frame(width: 96, alignment: .leading)
                                     }
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                                 .contextMenu {
                                     Button {
                                         PlayerEngine.shared.play(song, queue: library.historySongs)
@@ -249,7 +253,7 @@ struct LikedView: View {
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(pending > 0 ? Trla.ink2 : Trla.ink3)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
                         .disabled(pending == 0)
                         .padding(.trailing, 18)
                     }
@@ -278,6 +282,15 @@ struct LikedView: View {
             }
             .animation(.easeOut(duration: 0.24), value: library.likedSongs.count)
         }
+        // 导入结果不留着一行橙字赖在页面上：8 秒自己收，点一下也能收
+        .onChange(of: importMessage) { _, newValue in
+            guard let newValue else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                if importMessage == newValue {
+                    withAnimation(.easeOut(duration: 0.25)) { importMessage = nil }
+                }
+            }
+        }
         .sheet(item: $selectedPlaylist) { playlist in
             PlaylistDetailView(playlistID: playlist.id)
                 .environmentObject(library)
@@ -297,8 +310,7 @@ struct LikedView: View {
         } message: {
             Text("粘贴 https://music.163.com/playlist?id=xxx 这样的链接")
         }
-        .alert("新建歌单", isPresented: $showNewPlaylist) {
-            TextField("歌单名", text: $newPlaylistName)
+        .alert("新建歌单", isPresented: $showNewPlaylist) {            TextField("歌单名", text: $newPlaylistName)
             Button("取消", role: .cancel) { newPlaylistName = "" }
             Button("创建") {
                 let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -334,7 +346,7 @@ struct LikedView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Trla.w(0.5))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
             }
         }
         .padding(.horizontal, 18)
@@ -383,7 +395,7 @@ struct LikedView: View {
             Button(action: action) {
                 statCellBody(value: value, label: label, icon: icon, tint: tint)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
         } else {
             statCellBody(value: value, label: label, icon: icon, tint: tint)
         }
@@ -439,7 +451,7 @@ struct LikedView: View {
                     .frame(width: 96, alignment: .leading)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
         .contextMenu {
             Button {
                 openedSavedPlaylist = item
@@ -572,7 +584,7 @@ struct LikedView: View {
                                   style: StrokeStyle(lineWidth: 0.9, dash: [4, 3]))
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
     }
 
     private func importPlaylist() {
@@ -832,7 +844,7 @@ struct PlaylistDetailView: View {
                     .padding(.vertical, 8)
                     .background(Capsule().stroke(Trla.w(0.16), lineWidth: 0.8))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
 
             Text("已选 \(selection.count)")
                 .font(.system(size: 12, weight: .medium))
@@ -970,7 +982,7 @@ struct PlaylistDetailView: View {
                                 in: Capsule()
                             )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
 
                     Button {
                         PlayerEngine.shared.isShuffle = true
@@ -1117,7 +1129,7 @@ struct DownloadsView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Trla.ink2)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
 
             Spacer(minLength: 0)
 
@@ -1201,7 +1213,7 @@ struct DownloadsView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Trla.accent)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                 .padding(.trailing, 10)
             }
 
@@ -1217,7 +1229,7 @@ struct DownloadsView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Trla.w(0.45))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
             }
 
             if !library.downloadedSongs.isEmpty {
@@ -1231,7 +1243,7 @@ struct DownloadsView: View {
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(selecting ? Trla.accent : Trla.ink2)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                 .padding(.leading, 12)
             }
         }
@@ -1431,7 +1443,7 @@ struct SearchPageView: View {
                                         .padding(.vertical, 5)
                                         .background(Capsule().stroke(Trla.w(0.16), lineWidth: 0.8))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
 
                                 Button {
                                     guard let first = onlineResults.first else { return }
@@ -1445,7 +1457,7 @@ struct SearchPageView: View {
                                         .padding(.vertical, 5)
                                         .background(Capsule().fill(Trla.ink))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                             }
                             .padding(.trailing, 18)
 
@@ -1536,7 +1548,7 @@ struct SearchPageView: View {
                             }
                         }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
             }
             Spacer()
             if kind == .playlists {
@@ -1587,7 +1599,7 @@ struct SearchPageView: View {
                             .padding(.vertical, 11)
                             .liquidGlass(radius: 16)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                         .disabled(isSearchingPlaylist)
                         .padding(.horizontal, 18)
                     }
@@ -1622,7 +1634,7 @@ struct SearchPageView: View {
                                 .padding(.vertical, 7)
                                 .background(Capsule().fill(Trla.ink))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
@@ -1750,7 +1762,7 @@ struct SearchPageView: View {
                                 }
                             }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
                 }
 
                 Text(platform.note)
@@ -1818,23 +1830,40 @@ struct SearchPageView: View {
                     .foregroundStyle(Trla.ink4)
             }
 
-            HStack(spacing: 8) {
-                ForEach(MusicSearchService.Platform.allCases.filter { $0 != platform }) { item in
-                    Button {
-                        platform = item
-                        onlineResults = []
-                        searchError = nil
-                        runSearch(record: true)
-                    } label: {
-                        Text(item.title)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Trla.ink)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 7)
-                            .background(Capsule().fill(Trla.w(0.08)))
-                            .overlay(Capsule().strokeBorder(Trla.w(0.14), lineWidth: 0.8))
+            VStack(spacing: 9) {
+                // 同一家再搜一次：网络抖一下就换平台，其实本地重搜常常就出来了
+                Button {
+                    searchError = nil
+                    runSearch()
+                } label: {
+                    Text("再搜一次")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Trla.ink)
+                        .padding(.horizontal, 17)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(Trla.accent.opacity(0.18)))
+                        .overlay(Capsule().strokeBorder(Trla.accent.opacity(0.35), lineWidth: 0.8))
+                }
+                .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
+
+                HStack(spacing: 8) {
+                    ForEach(MusicSearchService.Platform.allCases.filter { $0 != platform }) { item in
+                        Button {
+                            platform = item
+                            onlineResults = []
+                            searchError = nil
+                            runSearch(record: true)
+                        } label: {
+                            Text(item.title)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Trla.ink)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(Trla.w(0.08)))
+                                .overlay(Capsule().strokeBorder(Trla.w(0.14), lineWidth: 0.8))
+                        }
+                        .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -1867,7 +1896,7 @@ struct SearchPageView: View {
             .liquidGlass(radius: 18)
             .padding(.horizontal, 18)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
         .disabled(isLoadingMore)
     }
 
@@ -1896,7 +1925,7 @@ struct SearchPageView: View {
                         }
                         .font(.system(size: 11))
                         .foregroundStyle(Trla.ink3)
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                     }
 
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -2370,8 +2399,11 @@ struct SettingsPageView: View {
                     Button {
                         showHealth = true
                     } label: {
+                        // 这条查的是「搜索 → 解析 → 出地址」整条链路，
+                        // 和音源页每条源后面那个闪电（单条源能不能出声）是两件事，
+                        // 名字得分开，不然会以为是同一个东西
                         row(icon: "waveform.path.ecg",
-                            title: "音源可用性检测",
+                            title: "链路诊断",
                             detail: healthSummary)
                     }
                     .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))

@@ -440,7 +440,14 @@ struct CoverArt: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .task(id: cacheKey) { await load() }
+        // 换歌时先把上一张清掉：cacheKey 一变这张图要重新加载，
+        // 不清的话新封面到之前会一直挂着上一首的图（没封面的歌尤其明显，
+        // 看着就像封面错版）
+        .task(id: cacheKey) {
+            local = nil
+            remote = nil
+            await load()
+        }
     }
 
     /// 大图独档：播放页要高清，列表要省内存，别互相污染

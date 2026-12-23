@@ -42,9 +42,23 @@ struct ArtistSheet: View {
                     Spacer()
                 } else if songs.isEmpty {
                     Spacer()
-                    TrlaEmptyState(icon: "text.magnifyingglass",
-                                   title: "没搜到这位歌手的歌",
-                                   hint: message)
+                    // 搜索一声不响空了，留个再来一次的入口，别让人只能关掉面板重进。
+                    // 「这首歌没有歌手信息」那种再点是空转，就不给按钮
+                    if canRetry {
+                        TrlaEmptyState(icon: "text.magnifyingglass",
+                                       title: "没搜到这位歌手的歌",
+                                       hint: message,
+                                       actionTitle: "再搜一次",
+                                       action: {
+                                           isLoading = true
+                                           message = nil
+                                           load()
+                                       })
+                    } else {
+                        TrlaEmptyState(icon: "text.magnifyingglass",
+                                       title: "没搜到这位歌手的歌",
+                                       hint: message)
+                    }
                     Spacer()
                 } else {
                     ScrollView(showsIndicators: false) {
@@ -80,7 +94,7 @@ struct ArtistSheet: View {
                                     .background(Capsule().fill(Trla.w(0.12)))
                                     .foregroundStyle(Trla.ink)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressableRow(scale: 0.96, dim: 0.9))
                             }
                             .padding(.horizontal, 20)
                             .padding(.top, 4)
@@ -138,6 +152,11 @@ struct ArtistSheet: View {
         .padding(.horizontal, 20)
         .padding(.top, 18)
         .padding(.bottom, 12)
+    }
+
+    /// 有歌手名才值得再搜；「这首歌没有歌手信息」再点是空转
+    private var canRetry: Bool {
+        !artist.isEmpty && artist != "未知歌手"
     }
 
     private func load() {
