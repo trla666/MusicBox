@@ -158,6 +158,18 @@ final class PlayerEngine: ObservableObject {
     private var pendingSeek: Double = 0
     private var pendingSongID: String?
 
+    // MARK: 无声自愈
+    // 「播着播着没声了，进度条还在走」是真机上最常见的一类故障：
+    // AVPlayer 的 rate 还是 1、时间轴照样推进，但缓冲早空了（CDN 签名过期、断流），
+    // 或者音频会话被系统回收，耳朵里就是死的。光看 isPlaying 完全发现不了，
+    // 所以这里用 timeControlStatus 当体征，超时就自己救一次。
+    private var stallSeconds: Double = 0
+    private var healAttempts = 0
+    private var lastHealAt = Date.distantPast
+    /// 自愈 / 重连后要给这首歌续上的秒数（跟 pendingSeek 分开，避免和冷启动续播打架）
+    private var healResumeTime: Double = 0
+    private var healResumeSongID: String?
+
     private var stateURL: URL {
         AppPaths.documentsDir.appendingPathComponent("player-state.json")
     }
@@ -248,9 +260,26 @@ final class PlayerEngine: ObservableObject {
                     Diagnostics.log("中断", "耳机已拔出，暂停")
                 }
             case .newDeviceAvailable:
+                // 插上耳机 / 连上蓝牙后会话可能还是失效状态，重新激活一次
+                try? AVAudioSession.sharedInstance().setActive(true)
                 Diagnostics.log("中断", "接入了新的音频设备")
             default:
                 break
+            }
+        }
+
+        // 系统把音频服务整个回收重建（后台待久了、内存吃紧时会发生）：
+        // 此时所有音频对象都失效，表现就是「还在走时间、但一点声都没有」。
+        nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
+                       object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            Diagnostics.error("播放", "音频服务被系统重置，重建会话")
+            self.configureAudioSession()
+            self.stallSeconds = 0
+            self.healAttempts = 0
+            self.lastHealAt = .distantPast
+            if self.isPlaying || self.player.currentItem != nil {
+                self.healSilentPlayback()
             }
         }
     }
@@ -280,6 +309,9 @@ final class PlayerEngine: ObservableObject {
                 self.progressTick = 0
                 if self.isPlaying { self.saveStateNow() }
             }
+
+            // 体检：每 0.25 秒看一次「到底还在不在出声」
+            self.checkPlaybackHealth(time)
         }
 
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)
@@ -307,6 +339,90 @@ final class PlayerEngine: ObservableObject {
                 self?.saveStateNow()
             }
             .store(in: &cancellables)
+    }
+
+    // MARK: - 无声自愈
+
+    /// 每 0.25 秒体检一次：「声称在播」和「实际在出声」是不是同一回事。
+    /// 只判断不改状态，真出问题交给 healSilentPlayback。
+    private func checkPlaybackHealth(_ time: CMTime) {
+        guard isPlaying, let item = player.currentItem else {
+            stallSeconds = 0
+            return
+        }
+
+        let end = CMTimeGetSeconds(item.duration)
+        let now = CMTimeGetSeconds(time)
+
+        // ① 停在末尾却没触发结束回调（在线歌时长不准时很常见）→ 手动收尾，
+        //   否则就是「时间卡在最后、下一首永远不来」。
+        if end.isFinite, end > 1, now >= end - 0.6,
+           player.timeControlStatus == .paused,
+           Date().timeIntervalSince(lastHealAt) > 1 {
+            Diagnostics.log("播放", "停在末尾未回调，手动结束 @\(Int(now))/\(Int(end))s")
+            handleItemEnded()
+            return
+        }
+
+        // ② 等数据 / 缓冲空 / item 出错：时间轴可能还在走，耳朵里却是空的
+        let starvation = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            || (item.isPlaybackBufferEmpty && !item.isPlaybackLikelyToKeepUp)
+            || item.status == .failed
+
+        if starvation {
+            stallSeconds += 0.25
+            if stallSeconds >= 5 { healSilentPlayback() }
+        } else {
+            // 恢复了就往回退，别让偶发的一两帧慢缓冲攒成误判
+            stallSeconds = max(0, stallSeconds - 0.5)
+            // 连续健康 45 秒，之前的自愈记录可以作废了
+            if healAttempts > 0, Date().timeIntervalSince(lastHealAt) > 45 { healAttempts = 0 }
+        }
+    }
+
+    /// 真机上「播着没声、进度还在走」九成是两件事：
+    /// 1) 地址是带签名的临时链，过期后 CDN 只给前面一段数据；
+    /// 2) 音频会话被系统回收（后台待久了、别的 App 抢过）。
+    /// 处理：先重激活会话，再重走链路拿新地址、从断点续上；
+    /// 同一首连着两次都救不回来就明说断了，让用户点一下重试，而不是继续假播。
+    private func healSilentPlayback() {
+        guard let song = currentSong else { return }
+        guard Date().timeIntervalSince(lastHealAt) > 6 else { return }
+        lastHealAt = Date()
+        stallSeconds = 0
+
+        let at = max(0, CMTimeGetSeconds(player.currentTime()))
+        Diagnostics.error("播放", "体检判定无声 第\(healAttempts + 1)次 @\(Int(at))s 源=\(song.sourceKey ?? "-")")
+
+        // 会话先救一次：不花网络，成功概率不低
+        do {
+            try AVAudioSession.sharedInstance().setActive(true, options: [])
+        } catch {
+            Diagnostics.error("播放", "会话激活失败 \(error.localizedDescription)")
+        }
+
+        guard healAttempts < 2 else {
+            healAttempts = 0
+            pause()
+            errorMessage = "这首歌断流了，点一下重试"
+            return
+        }
+        healAttempts += 1
+
+        // 关键：必须先把这首歌缓存的直链抹掉。
+        // 否则 play() 会认为「已经有地址」，直接拿那条过期链再放一遍，
+        // 一次网络都不发，等于白救。队列里那份也要一起清。
+        var fresh = song
+        fresh.remoteURL = nil
+        var songs = queue
+        if let idx = songs.firstIndex(where: { $0.id == song.id }) {
+            songs[idx].remoteURL = nil
+        }
+
+        healResumeSongID = song.id
+        healResumeTime = at
+        player.replaceCurrentItem(with: nil)
+        play(fresh, queue: songs.isEmpty ? nil : songs)
     }
 
     private func setupRemoteCommands() {
@@ -491,6 +607,11 @@ final class PlayerEngine: ObservableObject {
     /// 播放指定歌曲；传入 songs 时会把它设为当前播放队列
     /// 没有直链的在线歌会先向音源脚本要地址，拿到再播
     func play(_ song: Song, queue songs: [Song]? = nil) {
+        // 换了别的歌，上一首攒的自愈记录不该带过来
+        if currentSong?.id != song.id {
+            healAttempts = 0
+            stallSeconds = 0
+        }
         if let songs, !songs.isEmpty {
             self.queue = songs
         }
@@ -760,7 +881,7 @@ final class PlayerEngine: ObservableObject {
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
                          forHTTPHeaderField: "User-Agent")
 
-        URLSession.shared.dataTask(with: request) { _, response, error in
+        Net.session.dataTask(with: request) { _, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let ok = error == nil && (code == 200 || code == 206)
             if ok {
@@ -782,6 +903,9 @@ final class PlayerEngine: ObservableObject {
         }
 
         let item = AVPlayerItem(url: url)
+        // 只向前缓冲 15 秒：音乐不需要像视频那样屯一大段，
+        // 缓少了内存占用、少了后台持续拉流，弱网下也更快起播。
+        item.preferredForwardBufferDuration = 15
         player.replaceCurrentItem(with: item)
         setTime(0)
         duration = song.duration
@@ -798,6 +922,16 @@ final class PlayerEngine: ObservableObject {
             pendingSeek = 0
             pendingSongID = nil
         }
+
+        // 断流自愈后回到断开的位置，别让用户从头再听一遍
+        if let hid = healResumeSongID, hid == song.id, healResumeTime > 1 {
+            let resume = healResumeTime
+            player.seek(to: CMTime(seconds: resume, preferredTimescale: 600))
+            setTime(resume)
+            Diagnostics.log("播放", "断流自愈，接回 \(Int(resume)) 秒")
+        }
+        healResumeSongID = nil
+        healResumeTime = 0
 
         LibraryStore.shared.recordPlay(song)
         refreshNowPlaying()
@@ -850,6 +984,23 @@ final class PlayerEngine: ObservableObject {
         } else {
             resume()
         }
+    }
+
+    /// 列表行、卡片、详情页「播放」按钮的统一入口。
+    ///
+    /// 点同一首 = 暂停 / 继续（这就是以前「再点不能停」的根因：所有行只调 `play`，
+    /// 第二次点其实是把同一首重新解析、从头再播一遍，听感就是停不下来）。
+    /// 点别的歌 = 正常换歌；解析中再点忽略，避免重复起解析；
+    /// 上次失败（没有播放项）再点则重试。
+    func togglePlay(_ song: Song, queue songs: [Song]? = nil) {
+        if currentSong?.id == song.id {
+            if player.currentItem != nil {
+                if isPlaying { pause() } else { resume() }
+                return
+            }
+            if isResolving { return }
+        }
+        play(song, queue: songs)
     }
 
     func resume() {

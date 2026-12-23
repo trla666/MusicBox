@@ -7,6 +7,7 @@ import UIKit
 struct DiagnosticsView: View {
 
     @ObservedObject private var tester = SelfTest.shared
+    @ObservedObject private var startup = StartupCheck.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var health: Diagnostics.Health?
@@ -36,6 +37,8 @@ struct DiagnosticsView: View {
                     header
 
                     statusCard
+
+                    startupBlock
 
                     problemSection
 
@@ -123,6 +126,68 @@ struct DiagnosticsView: View {
                 .stroke(tint.opacity(item.ok ? 0.16 : 0.22), lineWidth: 0.8)
         )
         .padding(.horizontal, 18)
+    }
+
+    // MARK: - 启动自检
+
+    /// 启动时静默跑的那一遍，结果摊在这儿。
+    /// 它不联网、不耗流量，查的是「本地环境有没有坏」——坏了就不用猜为什么播不出来。
+    private var startupBlock: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 6) {
+                Text("启动自检")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Trla.w(0.5))
+                Spacer(minLength: 0)
+                if let at = startup.ranAt {
+                    Text(at.formatted(date: .omitted, time: .shortened))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Trla.w(0.3))
+                }
+            }
+            .padding(.horizontal, 20)
+
+            VStack(spacing: 0) {
+                if !startup.finished {
+                    HStack(spacing: 9) {
+                        ProgressView().scaleEffect(0.7)
+                        Text("正在查本地环境…")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Trla.w(0.5))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 13)
+                } else {
+                    ForEach(Array(startup.items.enumerated()), id: \.element.id) { index, item in
+                        HStack(alignment: .top, spacing: 9) {
+                            Image(systemName: item.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(item.ok ? Trla.w(0.32) : Color.orange)
+                                .padding(.top, 1)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(Trla.w(0.86))
+                                Text(item.detail)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Trla.w(0.46))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 9)
+
+                        if index < startup.items.count - 1 {
+                            Divider().overlay(Trla.w(0.06))
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+            .background(Trla.w(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 18)
+        }
     }
 
     // MARK: - 问题标签

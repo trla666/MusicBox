@@ -199,7 +199,7 @@ struct LikedView: View {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(Array(library.historySongs.prefix(12))) { song in
                                 Button {
-                                    PlayerEngine.shared.play(song, queue: library.historySongs)
+                                    PlayerEngine.shared.togglePlay(song, queue: library.historySongs)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 6) {
                                         CoverView(song: song, size: 96, corner: 14)
@@ -213,7 +213,7 @@ struct LikedView: View {
                                 .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                                 .contextMenu {
                                     Button {
-                                        PlayerEngine.shared.play(song, queue: library.historySongs)
+                                        PlayerEngine.shared.togglePlay(song, queue: library.historySongs)
                                     } label: { Label("播放", systemImage: "play.fill") }
                                     Button {
                                         PlayerEngine.shared.insertNext(song)
@@ -266,7 +266,7 @@ struct LikedView: View {
                     LazyVStack(spacing: 4) {
                         ForEach(library.likedSongs) { song in
                             Button {
-                                PlayerEngine.shared.play(song, queue: library.likedSongs)
+                                PlayerEngine.shared.togglePlay(song, queue: library.likedSongs)
                             } label: {
                                 SongRowView(song: song, followPlayer: true)
                             }
@@ -705,7 +705,7 @@ struct PlaylistDetailView: View {
                                 if isSelecting {
                                     toggleSelect(song.id)
                                 } else {
-                                    PlayerEngine.shared.play(song, queue: songs)
+                                    PlayerEngine.shared.togglePlay(song, queue: songs)
                                 }
                             } label: {
                                 SongRowView(song: song,
@@ -1088,7 +1088,7 @@ struct DownloadsView: View {
                                     if selecting {
                                         toggle(song.id)
                                     } else {
-                                        PlayerEngine.shared.play(song, queue: library.downloadedSongs)
+                                        PlayerEngine.shared.togglePlay(song, queue: library.downloadedSongs)
                                     }
                                 } label: {
                                     SongRowView(song: song,
@@ -1835,7 +1835,7 @@ struct SearchPageView: View {
         LazyVStack(spacing: 4) {
             ForEach(songs) { song in
                 Button {
-                    PlayerEngine.shared.play(song, queue: mergedQueue)
+                    PlayerEngine.shared.togglePlay(song, queue: mergedQueue)
                 } label: {
                     SongRowView(song: song, followPlayer: true)
                 }
@@ -2220,6 +2220,8 @@ struct SettingsPageView: View {
     @State private var showStorageDetail = false
     @State private var showVersionInfo = false
     @State private var showPrivacy = false
+    @State private var showDisclaimer = false
+    @ObservedObject private var startup = StartupCheck.shared
     @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
     @AppStorage("trla.miniLyric") private var showMiniLyric = true
     @AppStorage(TrlaAppearance.defaultsKey) private var appearanceRaw = TrlaAppearance.dark.rawValue
@@ -2501,7 +2503,7 @@ struct SettingsPageView: View {
                     } label: {
                         row(icon: "stethoscope",
                             title: "自检与日志",
-                            detail: SelfTest.shared.isRunning ? "检测中…" : "播不了就点这里")
+                            detail: SelfTest.shared.isRunning ? "检测中…" : startup.shortLine)
                     }
                     .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                     Button {
@@ -2534,6 +2536,15 @@ struct SettingsPageView: View {
                         showPrivacy = true
                     } label: {
                         row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
+                    }
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+                    Button {
+                        showDisclaimer = true
+                    } label: {
+                        row(icon: "text.badge.checkmark",
+                            title: "免责声明",
+                            detail: "学习研究用途 · 下载后 24 小时内卸载")
                     }
                     .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                 }
@@ -2631,6 +2642,9 @@ struct SettingsPageView: View {
             没有账号系统，也就没有上传：歌单、收藏、播放记录只写在这台手机的沙盒里。
             搜索和取流是直接连音源，不经过任何中转服务器；日志只留在本机，方便你自己复制出来报问题。
             """)
+        }
+        .sheet(isPresented: $showDisclaimer) {
+            NavigationStack { DisclaimerView() }
         }
     }
 

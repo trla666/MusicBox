@@ -217,7 +217,7 @@ final class KuwoService {
         if let referer {
             request.setValue(referer, forHTTPHeaderField: "Referer")
         }
-        URLSession.shared.dataTask(with: request) { data, _, error in
+        Net.session.dataTask(with: request) { data, _, error in
             DispatchQueue.main.async {
                 if let error {
                     let ns = error as NSError

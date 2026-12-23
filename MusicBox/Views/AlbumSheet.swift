@@ -113,7 +113,7 @@ struct AlbumSheet: View {
                             LazyVStack(spacing: 4) {
                                 ForEach(songs) { song in
                                     Button {
-                                        player.play(song, queue: songs)
+                                        player.togglePlay(song, queue: songs)
                                         dismiss()
                                     } label: {
                                         SongRowView(song: song,

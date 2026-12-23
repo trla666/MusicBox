@@ -376,7 +376,7 @@ final class SourceEngine: ObservableObject {
         var request = URLRequest(url: url)
         request.timeoutInterval = 25
         request.setValue("Trla/1.0", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: request) { data, _, error in
+        Net.session.dataTask(with: request) { data, _, error in
             DispatchQueue.main.async {
                 if let error {
                     completion(nil, "下载失败：\(error.localizedDescription)")
@@ -408,7 +408,7 @@ final class SourceEngine: ObservableObject {
         request.timeoutInterval = 25
         request.setValue("Trla/1.0", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        Net.session.dataTask(with: request) { data, response, error in
             DispatchQueue.main.async {
                 if let error {
                     completion(nil, "查仓库失败：\(error.localizedDescription)")
@@ -531,7 +531,7 @@ final class SourceEngine: ObservableObject {
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
                          forHTTPHeaderField: "User-Agent")
 
-        URLSession.shared.dataTask(with: request) { [weak self] data, _, error in
+        Net.session.dataTask(with: request) { [weak self] data, _, error in
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let error {

@@ -355,7 +355,7 @@ struct OnlinePlaylistView: View {
         LazyVStack(spacing: 2) {
             ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                 Button {
-                    PlayerEngine.shared.play(song, queue: songs)
+                    PlayerEngine.shared.togglePlay(song, queue: songs)
                 } label: {
                     HStack(spacing: 10) {
                         Text("\(index + 1)")

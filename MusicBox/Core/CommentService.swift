@@ -56,7 +56,7 @@ enum CommentService {
 
         Diagnostics.log("评论", "请求 \(songID) offset=\(offset)")
 
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        Net.session.dataTask(with: request) { data, response, error in
             func done(_ total: Int, _ hot: [SongComment], _ latest: [SongComment], _ hasMore: Bool, _ err: String?) {
                 DispatchQueue.main.async { completion(total, hot, latest, hasMore, err) }
             }

@@ -648,7 +648,7 @@ struct DiscoverView: View {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(guessSongs) { song in
                             Button {
-                                PlayerEngine.shared.play(song, queue: guessSongs)
+                                PlayerEngine.shared.togglePlay(song, queue: guessSongs)
                             } label: {
                                 VStack(alignment: .leading, spacing: 8) {
                                     CoverArt(song: song, size: 126, corner: 18)
@@ -754,7 +754,7 @@ struct DiscoverView: View {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(newSongs) { song in
                             Button {
-                                PlayerEngine.shared.play(song, queue: newSongs)
+                                PlayerEngine.shared.togglePlay(song, queue: newSongs)
                             } label: {
                                 VStack(alignment: .leading, spacing: 8) {
                                     CoverArt(song: song, size: 126, corner: 18)
@@ -949,7 +949,7 @@ struct DiscoverView: View {
     // MARK: - 行为
 
     private func playSong(_ song: Song) {
-        PlayerEngine.shared.play(song, queue: library.songs)
+        PlayerEngine.shared.togglePlay(song, queue: library.songs)
     }
 
     private func handleImport(_ urls: [URL]) {
@@ -1222,7 +1222,7 @@ struct RecentPlaySheet: View {
                         LazyVStack(spacing: 4) {
                             ForEach(library.historySongs) { song in
                                 Button {
-                                    player.play(song, queue: library.historySongs)
+                                    player.togglePlay(song, queue: library.historySongs)
                                 } label: {
                                     SongRowView(song: song,
                                                 isCurrent: player.currentSong?.id == song.id,
@@ -1442,9 +1442,9 @@ struct SongRowView: View {
     /// 点"播放"时不要破坏当前队列：歌本来在队列里就原地播，否则单曲开一个新队列
     private func playNow() {
         if PlayerEngine.shared.queue.contains(where: { $0.id == song.id }) {
-            PlayerEngine.shared.play(song)
+            PlayerEngine.shared.togglePlay(song)
         } else {
-            PlayerEngine.shared.play(song, queue: [song])
+            PlayerEngine.shared.togglePlay(song, queue: [song])
         }
     }
 

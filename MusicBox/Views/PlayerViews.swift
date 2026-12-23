@@ -1567,7 +1567,7 @@ struct QueueSheet: View {
         let isCurrent = song.id == player.currentSong?.id
 
         Button {
-            player.play(song, queue: player.queue)
+            player.togglePlay(song, queue: player.queue)
         } label: {
             HStack(spacing: 11) {
                 CoverArt(song: song, size: 42, corner: 10)

@@ -27,7 +27,7 @@ final class KugouService {
 
         Diagnostics.log("酷狗", "搜索 \(keyword)")
 
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        Net.session.dataTask(with: request) { data, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
 
             guard let data, error == nil else {

@@ -19,6 +19,9 @@ struct MusicBoxApp: App {
         // 网络封面缓存超上限就清一次。只在这里做一次，不设定时任务——省电，也不会听着歌被清。
         CacheStore.enforceLimitIfNeeded()
 
+        // 静默自检：1.5 秒后跑，只查本地环境，不弹窗，结果进诊断页
+        StartupCheck.shared.scheduleQuiet()
+
         // 音源脚本要多数字段是「歌曲 ID」而不是歌名，跨平台时得先换一个出来。
         // 装配在这里，SourceEngine 就不必依赖搜索服务
         SourceEngine.shared.songIDResolver = { source, title, artist, done in

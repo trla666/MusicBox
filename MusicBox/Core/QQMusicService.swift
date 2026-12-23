@@ -80,7 +80,7 @@ final class QQMusicService {
 
         Diagnostics.log("QQ音乐", "搜索 \(keyword) 第\(page)页")
 
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        Net.session.dataTask(with: request) { data, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
 
             guard let data, error == nil else {
@@ -166,7 +166,7 @@ final class QQMusicService {
         request.timeoutInterval = 12
         request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
 
-        URLSession.shared.dataTask(with: request) { data, _, error in
+        Net.session.dataTask(with: request) { data, _, error in
             guard let data,
                   error == nil,
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -248,7 +248,7 @@ final class QQMusicService {
         request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
         request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
 
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        Net.session.dataTask(with: request) { data, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
 
             guard let data, error == nil else {
@@ -311,7 +311,7 @@ final class QQMusicService {
         request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
         request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
 
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        Net.session.dataTask(with: request) { data, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
 
             guard let data, error == nil else {
@@ -374,7 +374,7 @@ final class QQMusicService {
         request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
         request.setValue("uin=0", forHTTPHeaderField: "Cookie")
 
-        URLSession.shared.dataTask(with: request) { data, _, error in
+        Net.session.dataTask(with: request) { data, _, error in
             guard let data, error == nil else {
                 let reason = error?.localizedDescription ?? "网络错误"
                 DispatchQueue.main.async { completion(nil, nil, "QQ 歌单请求失败：\(reason)") }
@@ -443,7 +443,7 @@ final class QQMusicService {
         request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
         request.setValue("uin=0", forHTTPHeaderField: "Cookie")
 
-        URLSession.shared.dataTask(with: request) { data, _, error in
+        Net.session.dataTask(with: request) { data, _, error in
             guard let data, error == nil else {
                 let reason = error?.localizedDescription ?? "网络错误"
                 DispatchQueue.main.async { completion(nil, "QQ 歌单广场请求失败：\(reason)") }
@@ -506,7 +506,7 @@ final class QQMusicService {
         request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
         request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
 
-        URLSession.shared.dataTask(with: request) { data, _, error in
+        Net.session.dataTask(with: request) { data, _, error in
             guard let data, error == nil else {
                 let reason = error?.localizedDescription ?? "网络错误"
                 DispatchQueue.main.async { completion(nil, "QQ 榜单请求失败：\(reason)") }
@@ -557,7 +557,7 @@ final class QQMusicService {
         request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
         request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
 
-        URLSession.shared.dataTask(with: request) { data, _, error in
+        Net.session.dataTask(with: request) { data, _, error in
             guard let data, error == nil else {
                 let reason = error?.localizedDescription ?? "网络错误"
                 DispatchQueue.main.async { completion(nil, "QQ 榜单请求失败：\(reason)") }
@@ -608,7 +608,7 @@ final class QQMusicService {
         request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
         request.setValue("https://y.qq.com/portal/player.html", forHTTPHeaderField: "Referer")
 
-        URLSession.shared.dataTask(with: request) { data, _, error in
+        Net.session.dataTask(with: request) { data, _, error in
             guard let data, error == nil else {
                 DispatchQueue.main.async { completion(nil) }
                 return

@@ -1,4 +1,4 @@
-# 应急推送：当 git 传输通道卡死时，改用 GitHub Git Data API 提交
+﻿# 应急推送：当 git 传输通道卡死时，改用 GitHub Git Data API 提交
 # 用法: pwsh -File tools\push-via-api.ps1 -Message "提交信息"
 
 param(
@@ -43,13 +43,13 @@ function Invoke-GHApi {
 }
 
 # 1. 取远端当前提交
-$refRaw = & $gh api "repos/$Repo/git/ref/heads/$Branch" 2>&1 | Out-String
-$refObj = $refRaw | ConvertFrom-Json
-$baseSha = $refObj.object.sha
+# 用 --jq 直接取字段，不把整段 JSON 拿回来再解析：
+# gh 偶尔会往 stderr 打升级提示，2>&1 混进来就会把 ConvertFrom-Json 打崩。
+$baseSha = (& $gh api "repos/$Repo/git/ref/heads/$Branch" --jq ".object.sha" | Out-String).Trim()
+if (-not $baseSha -or $baseSha.Length -lt 7) { throw "取不到远端 HEAD（$Branch）：$baseSha" }
 
-$commitRaw = & $gh api "repos/$Repo/git/commits/$baseSha" 2>&1 | Out-String
-$baseCommit = $commitRaw | ConvertFrom-Json
-$baseTree = $baseCommit.tree.sha
+$baseTree = (& $gh api "repos/$Repo/git/commits/$baseSha" --jq ".tree.sha" | Out-String).Trim()
+if (-not $baseTree) { throw "取不到远端 tree：$baseSha" }
 
 Write-Output "远端基准: $($baseSha.Substring(0,7))  tree: $($baseTree.Substring(0,7))"
 

@@ -627,6 +627,8 @@ struct OceanVisualizer: View {
     var energy: Double = 0.5
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 退到后台就停：已经在放歌的时候，后台还在 20fps 重绘这一屏只会白耗电
+    @Environment(\.scenePhase) private var scenePhase
 
     /// 色斑是缓慢漂移，20fps 肉眼看不出差别，GPU 省一半；
     /// 系统开了「减弱动态效果」就降到 4fps，观感趋近静止。
@@ -634,8 +636,12 @@ struct OceanVisualizer: View {
         reduceMotion ? 1.0 / 4.0 : 1.0 / 20.0
     }
 
+    private var active: Bool {
+        isAnimating && scenePhase == .active
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: interval, paused: !isAnimating)) { context in
+        TimelineView(.animation(minimumInterval: interval, paused: !active)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
                 draw(in: &ctx, size: size, time: t)

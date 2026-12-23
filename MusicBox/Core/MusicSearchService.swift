@@ -659,7 +659,7 @@ final class MusicSearchService {
             request.setValue("os=ios; appver=8.10.90;", forHTTPHeaderField: "Cookie")
         }
 
-        URLSession.shared.dataTask(with: request) { data, _, error in
+        Net.session.dataTask(with: request) { data, _, error in
             DispatchQueue.main.async {
                 if let error {
                     let ns = error as NSError
@@ -748,7 +748,7 @@ final class MusicSearchService {
             "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
             forHTTPHeaderField: "User-Agent"
         )
-        URLSession.shared.dataTask(with: request) { _, response, _ in
+        Net.session.dataTask(with: request) { _, response, _ in
             let landed = response?.url?.absoluteString ?? ""
             let id = LikedView.extractPlaylistID(from: landed)
             DispatchQueue.main.async { completion(id) }
