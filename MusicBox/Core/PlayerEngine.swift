@@ -616,8 +616,17 @@ final class PlayerEngine: ObservableObject {
         }
     }
 
-    /// 把音源那一长串技术原因翻成一句人话。
-    /// 四级链全挂时原始错误是「给的是加密档… / 酷我签名URL已过期(CDN 410) / 无法获取歌曲ID」拼起来的，
+    /// 漫游该去哪个平台找他同口味的歌 —— 跟着当前这首歌走
+    private var radioSearchPlatform: MusicSearchService.Platform {
+        switch currentSong?.sourceKey {
+        case "tx": return .qq
+        case "kw": return .kuwo
+        case "kg": return .kg
+        default: return .netease
+        }
+    }
+
+    /// 把音源那一长串技术原因翻成一句人话。    /// 四级链全挂时原始错误是「给的是加密档… / 酷我签名URL已过期(CDN 410) / 无法获取歌曲ID」拼起来的，
     /// 直接甩给用户只会让人以为 App 坏了，所以这里按最常见的几种收口。
     static func friendlyFailure(_ raw: String) -> String {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -924,12 +933,19 @@ final class PlayerEngine: ObservableObject {
         var collected: [Song] = []
         let group = DispatchGroup()
 
+        // 漫游跟着当前这首歌的平台走：听 QQ 就继续在 QQ 里找他同风格的歌。
+        // 以前死写网易云，听两首 QQ 就被拽回网易云，界面看不出来，耳朵能听出来。
+        let radioPlatform = radioSearchPlatform
+        if radioPlatform != .netease {
+            Diagnostics.log("漫游", "跟着当前平台走：\(radioPlatform.title)")
+        }
+
         for keyword in seeds {
             group.enter()
             MusicSearchService.shared.search(keyword: keyword,
                                             limit: 20,
                                             offset: 0,
-                                            platform: .netease) { results, error in
+                                            platform: radioPlatform) { results, error in
                 lock.lock()
                 collected.append(contentsOf: results ?? [])
                 lock.unlock()
