@@ -16,7 +16,7 @@ struct DiscoverView: View {
     @State private var category = "全部"
     @State private var sort = "hot"                 // hot / new
     @State private var sourceName = "网易云音乐"
-    @State private var sourcePlatform: MusicSearchService.Platform? = .netease
+    @State private var sourcePlatform: MusicSearchService.Platform? = SearchPageView.storedPlatform()
     @State private var isLoadingSquare = false
     @State private var squareError: String?
     @State private var isLoadingMoreSquare = false
@@ -35,6 +35,16 @@ struct DiscoverView: View {
     @State private var showHistory = false
     @State private var openedPlaylist: MusicSearchService.PlaylistSummary?
 
+    /// 平台 → 菜单里显示的名字（跟 sourceOptions 里的写法必须一致）
+    static func displayName(for platform: MusicSearchService.Platform) -> String {
+        switch platform {
+        case .netease: return "网易云音乐"
+        case .qq: return "QQ音乐"
+        case .kg: return "酷狗音乐"
+        case .kuwo: return "酷我音乐"
+        }
+    }
+
     /// 音源菜单：能用的给点，不能用的灰掉并写清原因，不假装
     struct SourceOption: Identifiable {
         let name: String
@@ -44,8 +54,7 @@ struct DiscoverView: View {
         var isUsable: Bool { platform != nil }
     }
 
-    private let sourceOptions: [SourceOption] = [
-        .init(name: "网易云音乐", platform: .netease, hint: "曲库全、带封面"),
+    private let sourceOptions: [SourceOption] = [        .init(name: "网易云音乐", platform: .netease, hint: "曲库全、带封面"),
         .init(name: "QQ音乐", platform: .qq, hint: "搜得全、能听 FLAC"),
         .init(name: "酷狗音乐", platform: .kg, hint: "能搜，播放自动换网易云"),
         .init(name: "酷我音乐", platform: .kuwo, hint: "取地址最稳"),
@@ -72,6 +81,8 @@ struct DiscoverView: View {
         .task {
             guard !hasLoaded else { return }
             hasLoaded = true
+            // 平台是记住的，名字得跟着对上，不然 QQ 的记忆会让广场的 guard 空转
+            sourceName = DiscoverView.displayName(for: sourcePlatform ?? .netease)
             loadSquare()
             loadNewSongs()
             loadRecommend()
@@ -882,6 +893,7 @@ struct DiscoverView: View {
         guard let platform = option.platform, platform != sourcePlatform else { return }
         sourcePlatform = platform
         sourceName = option.name
+        SearchPageView.rememberPlatform(platform)
         category = "全部"
         square = []
         squareError = nil

@@ -634,11 +634,16 @@ final class SourceEngine: ObservableObject {
         var attempts: [(String, String)] = [(source, topGrade)]
         if autoSwitchSource {
             attempts.append(("kw", grade("kw")))
+            // tx 的 flac 档要的是「F000<mid>_1.flac」，酷我没有这版就空。
+            // 这一档专门留给 bundled 源：它的 320k 走酷我 CDN 出明文 m4a（实测 8 首全 206），
+            // 不试这一档就会白绕到 128k，首播白白多等好几秒。
+            if source == "tx" { attempts.append(("tx", "320k")) }
             attempts.append((source, "128k"))
             for key in ["kw", "tx", "kg"] where key != source {
                 attempts.append((key, grade(key)))
             }
         } else {
+            if source == "tx" { attempts.append(("tx", "320k")) }
             attempts.append((source, "128k"))
         }
 

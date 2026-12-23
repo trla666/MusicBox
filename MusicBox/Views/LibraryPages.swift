@@ -1363,8 +1363,8 @@ struct SearchPageView: View {
     @State private var onlineResults: [Song] = []
     @State private var isSearching = false
     @State private var searchError: String?
-    /// 当前选中的在线平台
-    @State private var platform: MusicSearchService.Platform = .netease
+    /// 当前选中的在线平台（记住上次用的：把 QQ 当主力的人不该每次进来都被换回网易云）
+    @State private var platform: MusicSearchService.Platform = SearchPageView.storedPlatform()
     /// 最近搜索词（只存本机）
     @State private var searchHistory: [String] = UserDefaults.standard.stringArray(forKey: "trla.searchHistory") ?? []
     @State private var searchWork: DispatchWorkItem?
@@ -1385,8 +1385,19 @@ struct SearchPageView: View {
     @State private var isSearchingPlaylist = false
     @State private var openedPlaylist: MusicSearchService.PlaylistSummary?
 
-    enum SearchKind: CaseIterable {
-        case songs, playlists
+    /// 上次用的搜索平台（首次进来是网易云）
+    private static let platformKey = "trla.searchPlatform"
+
+    static func storedPlatform() -> MusicSearchService.Platform {
+        let raw = UserDefaults.standard.string(forKey: platformKey) ?? ""
+        return MusicSearchService.Platform(rawValue: raw) ?? .netease
+    }
+
+    static func rememberPlatform(_ platform: MusicSearchService.Platform) {
+        UserDefaults.standard.set(platform.rawValue, forKey: platformKey)
+    }
+
+    enum SearchKind: CaseIterable {        case songs, playlists
         var title: String {
             switch self {
             case .songs: return "歌曲"
@@ -1658,6 +1669,15 @@ struct SearchPageView: View {
     /// 搜歌单：只走网易云，按页取（type=1000）
     private func runPlaylistSearch() {
         guard !trimmedKeyword.isEmpty else { return }
+        // QQ 没开放歌单搜索（client_search_cp / search_for_qq_cp 都是 500，
+        // musicu 桌面协议的 songlist 恒为空），别默默拿网易云的歌单糊弄人
+        if platform == .qq {
+            isSearchingPlaylist = false
+            playlistResults = []
+            playlistTotal = 0
+            searchError = "QQ 没开放歌单搜索。\n去发现页的「QQ 歌单广场」挑，或者把歌单链接贴到「收藏 → 导入歌单」"
+            return
+        }
         isSearchingPlaylist = true
         searchError = nil
         MusicSearchService.shared.searchPlaylists(keyword: trimmedKeyword,
@@ -1742,7 +1762,9 @@ struct SearchPageView: View {
                     Button {
                         guard item != platform else { return }
                         platform = item
+                        Self.rememberPlatform(item)
                         onlineResults = []
+                        playlistResults = []
                         searchError = nil
                         if !trimmedKeyword.isEmpty {
                             runSearch()
@@ -1859,7 +1881,9 @@ struct SearchPageView: View {
                     ForEach(MusicSearchService.Platform.allCases.filter { $0 != platform }) { item in
                         Button {
                             platform = item
+                            Self.rememberPlatform(item)
                             onlineResults = []
+                            playlistResults = []
                             searchError = nil
                             runSearch(record: true)
                         } label: {
@@ -2050,6 +2074,7 @@ struct SearchPageView: View {
     /// 某个平台失败后的自动兜底：换网易云搜同一词，并说明为什么换
     private func fallbackToNetease(reason: String?) {
         platform = .netease
+        Self.rememberPlatform(.netease)
         isSearching = true
         MusicSearchService.shared.search(keyword: trimmedKeyword, platform: .netease) { songs, secondMessage in
             isSearching = false
