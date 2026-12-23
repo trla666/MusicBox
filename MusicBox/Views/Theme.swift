@@ -703,14 +703,14 @@ struct SeekBar: View {
             let value = dragging ? draft : min(max(progress, 0), 1)
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.white.opacity(0.14))
+                    .fill(Trla.w(0.14))
                     .frame(height: height)
                 Capsule()
                     .fill(LinearGradient(colors: [Trla.accent, Trla.accent2],
                                          startPoint: .leading, endPoint: .trailing))
                     .frame(width: max(width * value, 0), height: height)
                 Circle()
-                    .fill(Color.white)
+                    .fill(Trla.ink)
                     .frame(width: dragging ? 13 : 9, height: dragging ? 13 : 9)
                     .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
                     .offset(x: max(width * value - (dragging ? 6.5 : 4.5), 0))
@@ -718,6 +718,8 @@ struct SeekBar: View {
             }
             .frame(height: 20)
             .contentShape(Rectangle())
+            // 0.25 秒一次的 tick 本来是一格一格跳，补一条线性动画把它连成连续的
+            .animation(dragging ? nil : .linear(duration: 0.26), value: progress)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
@@ -752,7 +754,8 @@ struct SectionHeader: View {
 
             Text(text)
                 .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(.white)
+                // 原来写死 .white：浅色模式下全站的区块标题白字压白底，等于隐形
+                .foregroundStyle(Trla.ink)
                 .lineLimit(1)
         }
         .padding(.horizontal, 18)
@@ -859,7 +862,8 @@ struct PressableRow: ButtonStyle {
 struct CircleIconButton: View {
     var icon: String
     var size: CGFloat = 42
-    var tint: Color = Color.white.opacity(0.85)
+    /// 以前默认写死白 0.85：哪天把它用在浅色页面上，图标会直接隐形
+    var tint: Color = Trla.ink
     var filled: Bool = false
     /// 压在会动的背景上时传 true：底色换成不透明，否则圆钮会跟着背景一起明暗
     var opaque: Bool = false
@@ -869,17 +873,17 @@ struct CircleIconButton: View {
         Button(action: action) {
             ZStack {
                 if filled {
-                    Circle().fill(Color.white)
+                    Circle().fill(Trla.ink)
                 } else if opaque {
                     Circle().fill(Trla.bg1)
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+                        .overlay(Circle().strokeBorder(Trla.w(0.14), lineWidth: 0.8))
                 } else {
-                    Circle().fill(Color.white.opacity(0.08))
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8))
+                    Circle().fill(Trla.w(0.08))
+                        .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
                 }
                 Image(systemName: icon)
                     .font(.system(size: size * 0.38, weight: .semibold))
-                    .foregroundStyle(filled ? Color.black : tint)
+                    .foregroundStyle(filled ? Trla.bg0 : tint)
             }
             .frame(width: size, height: size)
         }

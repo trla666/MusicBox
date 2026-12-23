@@ -27,6 +27,8 @@ struct MiniPlayerView: View {
                                            startPoint: .leading, endPoint: .trailing)
                                 .frame(width: geo.size.width * ratio)
                         }
+                        // 跟进度条一样补线性动画，不然每 0.25 秒跳一小格
+                        .animation(.linear(duration: 0.26), value: progress.time)
                     }
                     .frame(height: 2.5)
                     .clipShape(Capsule())
