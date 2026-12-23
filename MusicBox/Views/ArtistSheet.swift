@@ -133,7 +133,7 @@ struct ArtistSheet: View {
                     .font(.system(size: 24))
                     .foregroundStyle(Trla.w(0.28))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon())
         }
         .padding(.horizontal, 20)
         .padding(.top, 18)

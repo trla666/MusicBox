@@ -172,7 +172,7 @@ struct OnlinePlaylistView: View {
                     .background(Trla.bg1, in: Circle())
                     .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon())
 
             Spacer()
 

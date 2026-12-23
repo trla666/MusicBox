@@ -230,7 +230,7 @@ struct SongInfoSheet: View {
             .padding(.vertical, 12)
             .liquidGlass(radius: 16)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableIcon())
     }
 
     // MARK: 复制诊断

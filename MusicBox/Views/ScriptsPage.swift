@@ -228,7 +228,7 @@ struct SourceScriptsView: View {
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(linked ? Color.blue.opacity(0.95) : Trla.ink3)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIcon())
 
                     if linked {
                         Button {
@@ -245,7 +245,7 @@ struct SourceScriptsView: View {
                             }
                             .frame(width: 16, height: 16)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableIcon())
                         .disabled(updating.contains(script.id))
                     }
 
@@ -256,7 +256,7 @@ struct SourceScriptsView: View {
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(Color.red.opacity(0.75))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIcon())
                 }
             }
             .padding(.horizontal, 16)
@@ -315,7 +315,7 @@ struct SourceScriptsView: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Trla.ink)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableIcon())
                         .disabled(testing.contains(script.id))
                     }
 

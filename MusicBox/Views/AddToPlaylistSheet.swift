@@ -150,7 +150,7 @@ struct AddToPlaylistSheet: View {
             .background(Trla.w(0.05),
                         in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableIcon())
     }
 
     // MARK: - 动作

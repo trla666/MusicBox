@@ -95,7 +95,7 @@ struct MiniPlayerView: View {
                                 .frame(width: 30, height: 34)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableIcon())
                     }
                     .padding(.horizontal, 11)
                     .padding(.vertical, 8)
@@ -616,7 +616,7 @@ struct NowPlayingView: View {
                 }
                 .frame(width: 38, height: 38)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon())
         }
         .padding(.horizontal, 18)
         .padding(.top, 8)
@@ -772,7 +772,7 @@ struct NowPlayingView: View {
                         }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon())
                 .disabled(song == nil)
 
                 if let album = song?.album, !album.isEmpty, album != "未知专辑" {
@@ -788,7 +788,7 @@ struct NowPlayingView: View {
                         }
                         .foregroundStyle(Trla.ink4)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIcon())
                 }
 
                 if song != nil {
@@ -1126,7 +1126,7 @@ struct NowPlayingView: View {
                     .foregroundStyle(Trla.ink)
                     .frame(width: 56, height: 56)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon())
 
             Spacer(minLength: 0)
 
@@ -1146,7 +1146,7 @@ struct NowPlayingView: View {
                         .offset(x: player.isPlaying ? 0 : 1.5)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon())
 
             Spacer(minLength: 0)
 
@@ -1159,7 +1159,7 @@ struct NowPlayingView: View {
                     .foregroundStyle(Trla.ink)
                     .frame(width: 56, height: 56)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon())
 
             Spacer(minLength: 0)
         }
@@ -1203,7 +1203,7 @@ struct NowPlayingView: View {
                         .foregroundStyle(isLiked ? Trla.accent : Trla.ink3)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon())
 
             Spacer(minLength: 0)
 
@@ -1231,7 +1231,7 @@ struct NowPlayingView: View {
                         .foregroundStyle(Trla.ink3)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon())
         }
         .padding(.horizontal, 40)
         .padding(.top, 8)

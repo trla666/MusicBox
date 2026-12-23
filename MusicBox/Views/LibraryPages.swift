@@ -238,7 +238,7 @@ struct LikedView: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(Trla.ink2)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableIcon())
                         .padding(.trailing, 12)
 
                         Button {
@@ -526,7 +526,7 @@ struct LikedView: View {
             .padding(12)
             .liquidGlass(radius: 18)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableIcon())
     }
 
     /// 空歌单不是问题，给用户一条能立刻走的路，而不是一屏空白
@@ -863,7 +863,7 @@ struct PlaylistDetailView: View {
                     .foregroundStyle(selection.isEmpty ? Trla.ink4 : Trla.ink2)
                     .frame(width: 36, height: 34)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon())
             .disabled(selection.isEmpty)
 
             if !isLikedList {
@@ -875,7 +875,7 @@ struct PlaylistDetailView: View {
                         .foregroundStyle(selection.isEmpty ? Trla.ink4 : Trla.accent)
                         .frame(width: 36, height: 34)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon())
                 .disabled(selection.isEmpty)
             }
         }
@@ -983,7 +983,7 @@ struct PlaylistDetailView: View {
                             .padding(.vertical, 7)
                             .background(Capsule().stroke(Trla.w(0.16), lineWidth: 0.8))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIcon())
                 }
                 .padding(.top, 2)
             }
@@ -1265,7 +1265,7 @@ struct DownloadsView: View {
                         .font(.system(size: 18))
                         .foregroundStyle(Trla.accent)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon())
             }
 
             Button {
@@ -1275,7 +1275,7 @@ struct DownloadsView: View {
                     .font(.system(size: 16))
                     .foregroundStyle(Trla.w(0.22))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon())
         }
         .padding(12)
         .liquidGlass(radius: 18)
@@ -1702,7 +1702,7 @@ struct SearchPageView: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(Trla.w(0.3))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon())
             }
         }
         .padding(.horizontal, 16)
@@ -2089,7 +2089,7 @@ struct SearchPageView: View {
                     .padding(.vertical, 10.5)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon())
 
                 if index < suggestions.count - 1 {
                     Rectangle()

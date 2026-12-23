@@ -857,6 +857,24 @@ struct PressableRow: ButtonStyle {
     }
 }
 
+// MARK: - 图标按钮的回执
+
+/// 纯图标按钮（关闭 / 返回 / 播放控制那类）的按下回执。
+/// `.plain` 会把系统自带的按下效果吃掉，点下去纹丝不动，看着就像按钮坏了；
+/// 这里比整行按钮压得明显一些：缩一点、暗一档，手指立刻知道点到了
+struct PressableIcon: ButtonStyle {
+    var scale: CGFloat = 0.90
+    var dim: Double = 0.72
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .opacity(configuration.isPressed ? dim : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72),
+                       value: configuration.isPressed)
+    }
+}
+
 // MARK: - 圆形图标按钮
 
 struct CircleIconButton: View {

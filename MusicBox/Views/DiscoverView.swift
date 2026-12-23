@@ -141,7 +141,7 @@ struct DiscoverView: View {
             .padding(12)
             .liquidGlass(radius: 18)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableIcon())
         .padding(.horizontal, 18)
     }
 
@@ -165,7 +165,7 @@ struct DiscoverView: View {
                         .background(Trla.bg1, in: Circle())
                         .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon())
 
                 // 导入本地歌曲
                 Button {
@@ -178,7 +178,7 @@ struct DiscoverView: View {
                         .background(Trla.bg1, in: Circle())
                         .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon())
             }
 
             Text("一天一换，先从今天这张听起")
@@ -569,7 +569,7 @@ struct DiscoverView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Trla.ink3)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIcon())
                     .padding(.trailing, 20)
                 }
 
@@ -675,7 +675,7 @@ struct DiscoverView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Trla.ink3)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIcon())
                     .padding(.trailing, 20)
                 }
 
@@ -734,7 +734,7 @@ struct DiscoverView: View {
                         .frame(width: 28, height: 28)
                         .background(Trla.w(0.07), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIcon())
 
                 Text("\(library.songs.count) 首")
                     .font(.system(size: 12))
@@ -937,7 +937,7 @@ struct PlaylistRowCard: View {
                     .background(Trla.w(0.08), in: Circle())
                     .overlay(Circle().strokeBorder(Trla.w(0.12), lineWidth: 0.7))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIcon())
             .padding(12)
         }
     }
@@ -999,7 +999,7 @@ struct TagPickerSheet: View {
                                 .font(.system(size: 24))
                                 .foregroundStyle(Trla.w(0.28))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableIcon())
                     }
 
                     HStack(spacing: 10) {
@@ -1100,7 +1100,7 @@ struct RecentPlaySheet: View {
                             .font(.system(size: 24))
                             .foregroundStyle(Trla.w(0.28))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIcon())
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 18)
