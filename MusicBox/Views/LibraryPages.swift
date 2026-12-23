@@ -2221,6 +2221,7 @@ struct SettingsPageView: View {
     @State private var showVersionInfo = false
     @State private var showPrivacy = false
     @State private var showDisclaimer = false
+    @State private var showPlayCacheInfo = false
     @ObservedObject private var startup = StartupCheck.shared
     @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
     @AppStorage("trla.miniLyric") private var showMiniLyric = true
@@ -2469,6 +2470,15 @@ struct SettingsPageView: View {
                     }
                     .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
+                    Button {
+                        showPlayCacheInfo = true
+                    } label: {
+                        row(icon: "play.rectangle.on.rectangle",
+                            title: "播放缓存",
+                            detail: "\(CacheStore.human(CacheStore.playCacheBytes)) · 听过就存")
+                    }
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
                     cacheLimitSlider
 
                     Button {
@@ -2622,12 +2632,27 @@ struct SettingsPageView: View {
             已下载音频  \(CacheStore.human(CacheStore.musicBytes))
             本地封面      \(CacheStore.human(CacheStore.localCoverBytes))
             网络封面缓存  \(CacheStore.human(CacheStore.coverCacheBytes))（上限 \(CacheStore.capLabel)）
+            播放缓存      \(CacheStore.human(CacheStore.playCacheBytes))
 
             下载的歌和本地封面不会被清，只有网络抓来的封面图会删。
             """)
         }
-        .alert("Trla \(appVersion)（构建 \(appBuild)）", isPresented: $showVersionInfo) {
-            Button("好", role: .cancel) {}
+        .alert("播放缓存", isPresented: $showPlayCacheInfo) {
+            Button("清空播放缓存", role: .destructive) {
+                PlayCache.shared.clear()
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                storageMessage = "播放缓存已清空"
+            }
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("""
+            现在占 \(CacheStore.human(CacheStore.playCacheBytes))，共 \(PlayCache.shared.count) 首。
+
+            线上听过的歌会自动存一份在这儿，下次再听直接从本地放——省流量，也快。
+            超过 1 GB 会按「最久没听」自动淘汰。清空不影响已下载的歌。
+            """)
+        }
+        .alert("Trla \(appVersion)（构建 \(appBuild)）", isPresented: $showVersionInfo) {            Button("好", role: .cancel) {}
         } message: {
             Text("""
             自签安装版 · 无需登录

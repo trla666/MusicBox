@@ -88,6 +88,9 @@ enum CacheStore {
     /// 已下载音频
     static var musicBytes: Int { directorySize(AppPaths.musicDir) }
 
+    /// 边播边存占的空间。和「已下载」分开算：它不是用户要的文件，随时能清。
+    static var playCacheBytes: Int { PlayCache.shared.bytes }
+
     /// 三块加起来
     static var totalBytes: Int { musicBytes + localCoverBytes + coverCacheBytes }
 

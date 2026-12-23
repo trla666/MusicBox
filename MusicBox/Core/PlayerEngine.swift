@@ -419,6 +419,10 @@ final class PlayerEngine: ObservableObject {
             songs[idx].remoteURL = nil
         }
 
+        // 边播边存下来的那份也一并删掉：真机上「播着没声」有一半是本地文件本身坏了
+        // （下到一半断电、CDN 给了个残缺文件），留着只会让自愈拿到同一个坏文件。
+        PlayCache.shared.remove(songID: song.id)
+
         healResumeSongID = song.id
         healResumeTime = at
         player.replaceCurrentItem(with: nil)
@@ -935,6 +939,17 @@ final class PlayerEngine: ObservableObject {
 
         LibraryStore.shared.recordPlay(song)
         refreshNowPlaying()
+
+        // 边播边存：命中缓存就记一次访问时间（淘汰按最久没听），
+        // 没命中就把这条流存下来，下次直接本地秒开。
+        // 已下载的歌不走这里——它本来就有本地文件，不该再存一份。
+        if song.localFile == nil {
+            if PlayCache.shared.cachedFile(songID: song.id) != nil {
+                PlayCache.shared.touch(songID: song.id)
+            } else if let remote = song.remoteURL {
+                PlayCache.shared.store(songID: song.id, remoteURL: remote)
+            }
+        }
     }
 
     /// 解析出直链后把队列里的占位替换掉，避免下次播放重复解析

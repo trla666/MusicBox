@@ -74,6 +74,8 @@ struct Song: Identifiable, Codable, Hashable {
             let url = musicDir.appendingPathComponent(localFile)
             if FileManager.default.fileExists(atPath: url.path) { return url }
         }
+        // 边播边存命中的：同一首听过就用本地文件，秒开也省流量
+        if let cached = PlayCache.shared.cachedFile(songID: id) { return cached }
         if let remoteURL, let url = URL(string: remoteURL) { return url }
         return nil
     }
