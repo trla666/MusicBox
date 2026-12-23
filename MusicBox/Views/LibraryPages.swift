@@ -1914,7 +1914,17 @@ struct SearchPageView: View {
                                         .padding(.vertical, 8)
                                         .liquidGlass(radius: 15)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressableRow(scale: 0.95, dim: 0.9))
+                                // 只想删掉某一条的时候不用整片清空
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        searchHistory.removeAll { $0 == word }
+                                        UserDefaults.standard.set(searchHistory, forKey: "trla.searchHistory")
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    } label: {
+                                        Label("从历史里删掉", systemImage: "trash")
+                                    }
+                                }
                             }
                         }
                         .padding(.vertical, 4)
@@ -1946,7 +1956,7 @@ struct SearchPageView: View {
                                             .padding(.vertical, 8)
                                             .liquidGlass(radius: 15)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(PressableRow(scale: 0.95, dim: 0.9))
                                 }
                                 Spacer(minLength: 0)
                             }
