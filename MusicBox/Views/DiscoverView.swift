@@ -332,7 +332,7 @@ struct DiscoverView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 SectionHeader(text: "歌单广场")
                 Spacer()
-                Text("\(category) · \(sort == "hot" ? "最多人听" : "最新上架")")
+                Text(sort == "hot" ? "\(category) · 最多人听" : "全站推荐 · 每天换一批")
                     .font(.system(size: 10.5))
                     .foregroundStyle(Trla.w(0.3))
             }
@@ -385,24 +385,29 @@ struct DiscoverView: View {
 
     private var filterBar: some View {
         HStack(spacing: 8) {
-            Button {
-                showTags = true
-            } label: {
-                HStack(spacing: 5) {
-                    Text(category)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(Trla.ink3)
+            // 推荐池是全站的，不分类：切到「推荐」时把这个胶囊收起来，
+            // 否则用户点了「华语」发现列表没变，会以为坏了
+            if sort == "hot" {
+                Button {
+                    showTags = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(category)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Trla.ink3)
+                    }
+                    .foregroundStyle(Trla.ink)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(Trla.w(0.07), in: Capsule())
+                    .fixedSize()
                 }
-                .foregroundStyle(Trla.ink)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .background(Trla.w(0.07), in: Capsule())
-                .fixedSize()
+                .buttonStyle(.plain)
+                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
             }
-            .buttonStyle(.plain)
 
             sourceMenu
 
@@ -412,7 +417,9 @@ struct DiscoverView: View {
                 ForEach(SortOption.all) { option in
                     Button {
                         guard sort != option.key else { return }
-                        sort = option.key
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            sort = option.key
+                        }
                         loadSquare()
                     } label: {
                         Text(option.label)
@@ -868,7 +875,9 @@ struct SortOption: Identifiable {
 
     static let all: [SortOption] = [
         SortOption(key: "hot", label: "最热"),
-        SortOption(key: "new", label: "最新")
+        // 以前叫「最新」：网易云那边这一档的接口已经关了（回 200 但列表为空），
+        // 改成吃每天的推荐池，名字也跟着改成「推荐」，不挂一个点开是空的名头
+        SortOption(key: "new", label: "推荐")
     ]
 }
 

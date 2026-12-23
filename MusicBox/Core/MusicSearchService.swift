@@ -487,6 +487,21 @@ final class MusicSearchService {
                              order: String = "hot",
                              limit: Int = 24,
                              completion: @escaping ([PlaylistSummary]?, String?) -> Void) {
+        // 网易云把「最新」这一档关了：order=new 照样回 code 200，但 playlists 是空数组
+        // （实测 2026-12：hot 回 24 条 81KB，new 回 0 条 65B）。
+        // 所以「最新」改吃每天的推荐池，至少点了有真东西；推荐也空就退回最热，
+        // 不让整块广场变成一片空白。
+        if order == "new" {
+            fetchRecommendPlaylists(limit: limit) { list, error in
+                if let list, !list.isEmpty {
+                    completion(list, nil)
+                } else {
+                    self.fetchPlaylistSquare(cat: cat, order: "hot", limit: limit, completion: completion)
+                }
+            }
+            return
+        }
+
         let encodedCat = cat.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? cat
         requestJSON(channel: .netease,
                     path: "/api/playlist/list?cat=\(encodedCat)&order=\(order)&limit=\(limit)",
