@@ -1,8 +1,11 @@
 import Foundation
 
 /// QQ 音乐搜索（公开 web 接口，无需登录）。
-/// 实测 2026-12-22：`client_search_cp` 正常返回，含 songmid / 歌手 / 专辑封面字段。
-/// 播放地址需要 vkey（未登录会被拒），所以这里只负责「搜」，播放交给酷我按歌名换链。
+/// 实测 2026-12-23：
+/// - `c.y.qq.com/soso/fcgi-bin/client_search_cp` 已被收紧，稳定 HTTP 500
+/// - `u.y.qq.com/cgi-bin/musicu.fcg` 用 GET + `data=` 走 `DoSearchForQQMusicDesktop`
+///   正常返回，一页 20 条，带 mid / 歌手 / 专辑 / 时长 —— 这才是主接口
+/// - `smartbox_new.fcg` 只回 4 条，留作最后兜底
 final class QQMusicService {
 
     static let shared = QQMusicService()
@@ -13,6 +16,204 @@ final class QQMusicService {
                 limit: Int = 30,
                 page: Int = 1,
                 completion: @escaping ([Song]?, String?) -> Void) {
+        musicuSearch(keyword: keyword, limit: limit, page: page) { [weak self] songs, error in
+            guard let self else { return }
+            if let songs, !songs.isEmpty {
+                completion(songs, nil)
+                return
+            }
+
+            // 官方搜索空了（多半是被风控，实测同一 IP 连打十几次就会 code=2001）：
+            // 先走公共中转，它照样是 QQ 曲库、一页 20 条还带封面，比旧接口和联想接口都全
+            self.vkeysSearch(keyword: keyword, limit: limit, page: page) { alt, _ in
+                if let alt, !alt.isEmpty {
+                    Diagnostics.ok("QQ音乐", "中转搜索拿回 \(alt.count) 首")
+                    completion(alt, nil)
+                    return
+                }
+                if let error, error.contains(Self.throttleMark) {
+                    completion(nil, error)
+                    return
+                }
+                Diagnostics.error("QQ音乐", "musicu 搜索无结果（\(error ?? "-")），退回旧接口")
+                self.legacySearch(keyword: keyword, limit: limit, page: page, completion: completion)
+            }
+        }
+    }
+
+    /// 被限流的标记串，上层据此决定"别换接口重试，直接说人话"
+    static let throttleMark = "QQ搜索限流"
+
+    // MARK: - 主接口：musicu.fcg
+
+    private func musicuSearch(keyword: String,
+                              limit: Int,
+                              page: Int,
+                              completion: @escaping ([Song]?, String?) -> Void) {
+        let payload: [String: Any] = [
+            "comm": ["ct": 19, "cv": 1859, "uin": "0"] as [String: Any],
+            "req_1": [
+                "method": "DoSearchForQQMusicDesktop",
+                "module": "music.search.SearchCgiService",
+                "param": [
+                    "num_per_page": max(min(limit, 60), 1),
+                    "page_num": max(page, 1),
+                    "query": keyword,
+                    "search_type": 0
+                ] as [String: Any]
+            ] as [String: Any]
+        ]
+
+        guard let payloadData = try? JSONSerialization.data(withJSONObject: payload),
+              let payloadJSON = String(data: payloadData, encoding: .utf8),
+              let encoded = payloadJSON.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let url = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg?data=\(encoded)") else {
+            completion(nil, "搜索参数编码失败")
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        request.setValue("uin=0", forHTTPHeaderField: "Cookie")
+
+        Diagnostics.log("QQ音乐", "搜索 \(keyword) 第\(page)页")
+
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+
+            guard let data, error == nil else {
+                let reason = error?.localizedDescription ?? "HTTP \(code)"
+                DispatchQueue.main.async { completion(nil, "QQ 音乐请求失败：\(reason)") }
+                return
+            }
+
+            var songs: [Song] = []
+            var blocked = false
+
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let box = root["req_1"] as? [String: Any] {
+
+                // code=2001 / meta.is_filter<0 都是「这次被挡了」，不是真的没这首歌：
+                // 实测同一台机连打十几次就会出现，隔一阵自己恢复
+                let reqCode = (box["code"] as? NSNumber)?.intValue ?? 0
+                let boxData = box["data"] as? [String: Any]
+                let meta = boxData?["meta"] as? [String: Any]
+                let filter = (meta?["is_filter"] as? NSNumber)?.intValue ?? 0
+                let body = boxData?["body"] as? [String: Any]
+                let list = (body?["song"] as? [String: Any])?["list"] as? [[String: Any]] ?? []
+
+                if reqCode == 2001 || filter < 0 {
+                    blocked = list.isEmpty
+                }
+
+                for item in list {
+                    guard let mid = item["mid"] as? String, !mid.isEmpty else { continue }
+                    let name = (item["name"] as? String) ?? (item["title"] as? String) ?? ""
+                    guard !name.isEmpty else { continue }
+
+                    let singers = (item["singer"] as? [[String: Any]] ?? [])
+                        .compactMap { $0["name"] as? String }
+                    let album = item["album"] as? [String: Any] ?? [:]
+                    let albumMid = (album["mid"] as? String) ?? ""
+                    let cover = albumMid.isEmpty
+                        ? nil
+                        : "https://y.qq.com/music/photo_new/T002R300x300M000\(albumMid).jpg"
+                    let duration = Double((item["interval"] as? NSNumber)?.intValue ?? 0)
+
+                    songs.append(Song(id: "tx_\(mid)",
+                                      title: name,
+                                      artist: singers.isEmpty ? "未知歌手" : singers.joined(separator: " / "),
+                                      album: (album["name"] as? String) ?? "",
+                                      duration: duration,
+                                      coverURL: cover,
+                                      source: "QQ音乐",
+                                      sourceKey: "tx",
+                                      songmid: mid))
+                }
+            }
+
+            Diagnostics.log("QQ音乐", "musicu 拿回 \(songs.count) 首")
+            if songs.isEmpty && blocked {
+                Diagnostics.error("QQ音乐", "搜索被限流 code/meta 有挡")
+                DispatchQueue.main.async {
+                    completion(nil, "\(Self.throttleMark)：接口暂时要登录校验，等几分钟再搜，或先切网易云")
+                }
+                return
+            }
+            DispatchQueue.main.async { completion(songs.isEmpty ? nil : songs, nil) }
+        }.resume()
+    }
+
+    // MARK: - 备用搜索：公共中转（官方接口被风控时用）
+
+    /// 实测 2026-12-23：`api.vkeys.cn/v2/music/tencent` 走的是 QQ 官方曲库，
+    /// 一页 20 条、分页有效、带 800x800 封面和「3分43秒」时长，未登录可用。
+    /// 只拿来搜，播放地址还是交给音源脚本（它给的是明文）。
+    private func vkeysSearch(keyword: String,
+                             limit: Int,
+                             page: Int,
+                             completion: @escaping ([Song]?, String?) -> Void) {
+        let num = max(min(limit, 20), 1)
+        guard let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://api.vkeys.cn/v2/music/tencent?word=\(encoded)&page=\(max(page, 1))&num=\(num)") else {
+            completion(nil, "关键词无法编码")
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
+
+        URLSession.shared.dataTask(with: request) { data, _, error in
+            guard let data,
+                  error == nil,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let list = root["data"] as? [[String: Any]] else {
+                DispatchQueue.main.async { completion(nil, "QQ 搜索中转没响应") }
+                return
+            }
+
+            var songs: [Song] = []
+            for item in list {
+                guard let mid = item["mid"] as? String, !mid.isEmpty,
+                      let name = item["song"] as? String, !name.isEmpty else { continue }
+                songs.append(Song(id: "tx_\(mid)",
+                                  title: name,
+                                  artist: (item["singer"] as? String) ?? "未知歌手",
+                                  album: (item["album"] as? String) ?? "",
+                                  duration: Self.seconds(fromIntervalText: item["interval"] as? String),
+                                  coverURL: item["cover"] as? String,
+                                  source: "QQ音乐",
+                                  sourceKey: "tx",
+                                  songmid: mid))
+            }
+            DispatchQueue.main.async { completion(songs.isEmpty ? nil : songs, nil) }
+        }.resume()
+    }
+
+    /// 中转给的是「3分43秒」这种中文时长，换算成秒
+    private static func seconds(fromIntervalText text: String?) -> Double {
+        guard let text, !text.isEmpty else { return 0 }
+        var minutes = 0.0
+        var seconds = 0.0
+        if let unit = text.range(of: "分") {
+            minutes = Double(text[text.startIndex..<unit.lowerBound]) ?? 0
+        }
+        if let unit = text.range(of: "秒") {
+            let head = text.range(of: "分")?.upperBound ?? text.startIndex
+            seconds = Double(text[head..<unit.lowerBound]) ?? 0
+        }
+        return minutes * 60 + seconds
+    }
+
+    // MARK: - 旧接口 + 兜底
+
+    private func legacySearch(keyword: String,
+                              limit: Int,
+                              page: Int,
+                              completion: @escaping ([Song]?, String?) -> Void) {
         guard let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=\(max(page, 1))&n=\(limit)&w=\(encoded)&format=json&aggr=1&cr=1") else {
             completion(nil, "关键词无法编码")
@@ -24,15 +225,12 @@ final class QQMusicService {
         request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
         request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
 
-        Diagnostics.log("QQ音乐", "搜索 \(keyword)")
-
         URLSession.shared.dataTask(with: request) { data, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
 
             guard let data, error == nil else {
-                let reason = error?.localizedDescription ?? "HTTP \(code)"
-                Diagnostics.error("QQ音乐", "请求失败 \(reason)")
-                DispatchQueue.main.async { completion(nil, "QQ 音乐请求失败：\(reason)") }
+                Diagnostics.error("QQ音乐", "旧接口失败 \(error?.localizedDescription ?? "HTTP \(code)")")
+                DispatchQueue.main.async { self.smartboxSearch(keyword: keyword, completion: completion) }
                 return
             }
 
@@ -43,8 +241,8 @@ final class QQMusicService {
                let list = songBox["list"] as? [[String: Any]] {
 
                 for item in list {
-                    guard let mid = item["songmid"] as? String, !mid.isEmpty,
-                          let name = item["songname"] as? String, !name.isEmpty else { continue }
+                    guard let mid = item["songmid"] as? String ?? item["mid"] as? String, !mid.isEmpty,
+                          let name = item["songname"] as? String ?? item["name"] as? String, !name.isEmpty else { continue }
 
                     let singers = (item["singer"] as? [[String: Any]] ?? [])
                         .compactMap { $0["name"] as? String }
@@ -66,18 +264,12 @@ final class QQMusicService {
                 }
             }
 
-            if songs.isEmpty {
-                Diagnostics.error("QQ音乐", "主接口无结果 HTTP \(code)，转精简搜索")
-                // 2026-12-22 实测：client_search_cp 已被 QQ 收紧，稳定返回 HTTP 500，
-                // 这里兜底到 search 建议接口，虽然只回 4~6 条，但至少能用。
-                self.smartboxSearch(keyword: keyword, completion: completion)
-                return
-            }
-
-            Diagnostics.ok("QQ音乐", "\(songs.count) 首")
-
             DispatchQueue.main.async {
-                completion(songs, nil)
+                if songs.isEmpty {
+                    self.smartboxSearch(keyword: keyword, completion: completion)
+                } else {
+                    completion(songs, nil)
+                }
             }
         }.resume()
     }
@@ -136,6 +328,154 @@ final class QQMusicService {
                     completion(songs, "QQ 完整搜索被收紧，本地只拿到 \(songs.count) 条精简结果")
                 }
             }
+        }.resume()
+    }
+
+    // MARK: - 榜单
+
+    /// QQ 音乐榜单 id 前缀。歌单广场在 QQ 平台下展示的就是这些榜，
+    /// 点进去用同一个在线歌单页取歌，所以 id 用 `tx-top-<榜单id>` 标记来源。
+    static let toplistPrefix = "tx-top-"
+
+    /// 榜单列表（巅峰榜热歌/新歌/飙升、说唱榜、国乐榜…实测 25 个）
+    func fetchToplists(completion: @escaping ([MusicSearchService.PlaylistSummary]?, String?) -> Void) {
+        guard let url = URL(string: "https://c.y.qq.com/v8/fcg-bin/fcg_myqq_toplist.fcg?format=json&g_tk=5381") else {
+            completion(nil, "榜单地址无效")
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+
+        URLSession.shared.dataTask(with: request) { data, _, error in
+            guard let data, error == nil else {
+                let reason = error?.localizedDescription ?? "网络错误"
+                DispatchQueue.main.async { completion(nil, "QQ 榜单请求失败：\(reason)") }
+                return
+            }
+
+            var result: [MusicSearchService.PlaylistSummary] = []
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let dataBox = root["data"] as? [String: Any],
+               let list = dataBox["topList"] as? [[String: Any]] {
+                for item in list {
+                    let rawID = (item["id"] as? NSNumber)?.stringValue ?? (item["id"] as? String) ?? ""
+                    guard !rawID.isEmpty else { continue }
+                    let title = (item["topTitle"] as? String) ?? ""
+                    guard !title.isEmpty else { continue }
+                    // picUrl 已经是完整地址；老接口字段名也可能叫 pic
+                    let cover = (item["picUrl"] as? String) ?? (item["pic"] as? String) ?? ""
+                    let listen = (item["listenCount"] as? NSNumber)?.intValue ?? 0
+                    result.append(MusicSearchService.PlaylistSummary(
+                        id: Self.toplistPrefix + rawID,
+                        name: title,
+                        cover: cover,
+                        playCount: listen,
+                        trackCount: 0
+                    ))
+                }
+            }
+
+            Diagnostics.log("QQ音乐", "榜单 \(result.count) 个")
+            DispatchQueue.main.async { completion(result.isEmpty ? nil : result, nil) }
+        }.resume()
+    }
+
+    /// 榜单里的歌，songBegin 用于翻页
+    func fetchToplist(topicID: String,
+                      songBegin: Int = 0,
+                      count: Int = 100,
+                      completion: @escaping ([Song]?, String?) -> Void) {
+        guard !topicID.isEmpty,
+              let url = URL(string: "https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?topid=\(topicID)&format=json&page=detail&type=top&song_begin=\(max(songBegin, 0))&song_num=\(max(min(count, 200), 1))&g_tk=5381") else {
+            completion(nil, "榜单地址无效")
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+
+        URLSession.shared.dataTask(with: request) { data, _, error in
+            guard let data, error == nil else {
+                let reason = error?.localizedDescription ?? "网络错误"
+                DispatchQueue.main.async { completion(nil, "QQ 榜单请求失败：\(reason)") }
+                return
+            }
+
+            var songs: [Song] = []
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let list = root["songlist"] as? [[String: Any]] {
+                for entry in list {
+                    guard let item = entry["data"] as? [String: Any],
+                          let mid = item["songmid"] as? String, !mid.isEmpty,
+                          let name = item["songname"] as? String, !name.isEmpty else { continue }
+                    let singers = (item["singer"] as? [[String: Any]] ?? [])
+                        .compactMap { $0["name"] as? String }
+                    let albumMid = (item["albummid"] as? String) ?? ""
+                    songs.append(Song(id: "tx_\(mid)",
+                                      title: name,
+                                      artist: singers.isEmpty ? "未知歌手" : singers.joined(separator: " / "),
+                                      album: (item["albumname"] as? String) ?? "",
+                                      duration: Double((item["interval"] as? NSNumber)?.intValue ?? 0),
+                                      coverURL: albumMid.isEmpty ? nil : "https://y.qq.com/music/photo_new/T002R300x300M000\(albumMid).jpg",
+                                      source: "QQ音乐",
+                                      sourceKey: "tx",
+                                      songmid: mid))
+                }
+            }
+
+            Diagnostics.log("QQ音乐", "榜单 \(topicID) 取回 \(songs.count) 首")
+            DispatchQueue.main.async { completion(songs.isEmpty ? nil : songs, nil) }
+        }.resume()
+    }
+
+    // MARK: - 歌词
+
+    /// QQ 音乐歌词。以前 tx 的歌是拿 QQ 的 songmid 去问网易云的歌词接口，
+    /// 十首有九首查不到 —— 这也是「QQ 音乐听着像盗版」的一半原因。
+    /// 这个接口要带 y.qq.com 的 Referer，不带就回空 lyric。
+    func fetchLyric(songmid: String, completion: @escaping (String?) -> Void) {
+        guard !songmid.isEmpty,
+              let url = URL(string: "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=\(songmid)&format=json&nobase64=1&g_tk=5381") else {
+            completion(nil)
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://y.qq.com/portal/player.html", forHTTPHeaderField: "Referer")
+
+        URLSession.shared.dataTask(with: request) { data, _, error in
+            guard let data, error == nil else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+
+            // 这个接口有时回 JSONP（callback(...)），先剥壳
+            var text = String(data: data, encoding: .utf8) ?? ""
+            if let start = text.firstIndex(of: "("), let end = text.lastIndex(of: ")"), start < end {
+                let inner = String(text[text.index(after: start)..<end])
+                // 剥出来的确实是 JSON 才用（含 lyric 键），否则保留原文
+                if inner.contains("\"lyric\"") { text = inner }
+            }
+
+            var lyric: String?
+            if let root = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+               let value = root["lyric"] as? String, !value.isEmpty {
+                lyric = value
+            }
+
+            if let lyric {
+                Diagnostics.ok("QQ音乐", "歌词 \(lyric.count) 字")
+            } else {
+                Diagnostics.error("QQ音乐", "没有歌词 mid=\(songmid)")
+            }
+            DispatchQueue.main.async { completion(lyric) }
         }.resume()
     }
 }

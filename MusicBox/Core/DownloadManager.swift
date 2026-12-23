@@ -296,6 +296,15 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
               (song.lyric ?? "").isEmpty,
               let songmid = song.songmid, !songmid.isEmpty else { return }
 
+        // 歌词得回各家的接口取：拿 QQ 的 songmid 去问网易云，十首九首是空的
+        if song.sourceKey == "tx" {
+            QQMusicService.shared.fetchLyric(songmid: songmid) { text in
+                guard let text, !text.isEmpty else { return }
+                LibraryStore.shared.updateLyric(songID: songID, lyric: text)
+            }
+            return
+        }
+
         MusicSearchService.shared.fetchLyric(songID: songmid) { text in
             guard let text, !text.isEmpty else { return }
             LibraryStore.shared.updateLyric(songID: songID, lyric: text)

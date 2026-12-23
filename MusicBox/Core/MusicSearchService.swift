@@ -75,14 +75,16 @@ final class MusicSearchService {
         var note: String {
             switch self {
             case .netease: return "曲库全、带封面"
-            case .qq: return "搜得全，播放换酷我"
+            case .qq: return "搜得全、能听 FLAC"
             case .kg: return "能搜，播放换网易云"
             case .kuwo: return "取地址最稳、能直接播"
             }
         }
 
         /// 这个平台在发现页能不能出歌单广场
-        var hasPlaylistSquare: Bool { self == .netease }
+        /// QQ 没有公开的歌单广场，但有官方榜单（热歌 / 新歌 / 飙升 …），
+        /// 一样是「一张张封面 + 点进去整单播放」，所以这里算能用。
+        var hasPlaylistSquare: Bool { self == .netease || self == .qq }
     }
 
     /// completion(结果, 错误说明)
@@ -104,20 +106,28 @@ final class MusicSearchService {
             return
         }
 
-        let page = offset / max(limit, 1) + 1
+        // 酷我 / QQ / 酷狗的公开接口都是按页取，实际一页固定 20 条。
+        // offset 必须按 20 换算页码：offset=20、limit=30 若算成 offset/limit+1
+        // 会落回第 1 页，翻页拿到的全是重复结果（去重后一条不新增，像卡死）
+        let perPage = 20
+        let page = offset / perPage + 1
 
         if platform == .kuwo {
-            KuwoService.shared.search(keyword: trimmed, limit: limit, page: page, completion: completion)
+            KuwoService.shared.search(keyword: trimmed, limit: perPage, page: page, completion: completion)
             return
         }
 
         if platform == .qq {
-            QQMusicService.shared.search(keyword: trimmed, limit: limit, page: page, completion: completion)
+            QQMusicService.shared.search(keyword: trimmed, limit: perPage, page: page) { songs, error in
+                // 内部限制标记不外泄给 UI，换成能直接念给人听的句子
+                let clean = error?.replacingOccurrences(of: QQMusicService.throttleMark + "：", with: "")
+                completion(songs, clean)
+            }
             return
         }
 
         if platform == .kg {
-            KugouService.shared.search(keyword: trimmed, limit: limit, page: page, completion: completion)
+            KugouService.shared.search(keyword: trimmed, limit: perPage, page: page, completion: completion)
             return
         }
 

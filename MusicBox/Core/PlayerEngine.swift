@@ -544,8 +544,67 @@ final class PlayerEngine: ObservableObject {
             self.loadLyricIfNeeded(resolved)
         }
 
-        // 走三级链路，每一级都先验证地址真能取到数据
-        resolveStep1(song, sourceKey: sourceKey, done: finish)
+        // 走四级链路，每一级都先验证地址真能取到数据
+        resolveStep0(song, sourceKey: sourceKey, done: finish)
+    }
+
+    /// 第 0 级：先问原平台自己。
+    /// tx / kg / mg / qs 这些源以前一律去酷我、网易云「借」一首同名的再播，
+    /// 经常借到翻唱、Live 或者 48k 的码率 —— 这就是 QQ 音乐「听着像盗版」的原因。
+    /// 现在先让原平台的音源脚本直出，拿不到（或者只给 .mgg/.mflac 加密档）再降级。
+    private func resolveStep0(_ song: Song,
+                              sourceKey: String,
+                              done: @escaping (String?, String?) -> Void) {
+        guard sourceKey != "kw", sourceKey != "wy",
+              let mid = song.songmid, !mid.isEmpty,
+              !SourceEngine.shared.capabilities(for: sourceKey).isEmpty else {
+            resolveStep1(song, sourceKey: sourceKey, done: done)
+            return
+        }
+
+        Diagnostics.log("第0级", "\(sourceKey) 原源直出 mid=\(mid)")
+
+        var settled = false
+        // 只认第一个结果：原源、并行的酷我、兜底的酷我链路三方抢，谁先到用谁
+        func settle(_ url: String?, _ error: String?) {
+            guard !settled else { return }
+            settled = true
+            done(url, error)
+        }
+
+        // 原源脚本内部要轮询好几个后端，实测首解 0.6~6 秒；慢过 4.5 秒说明今天这条路不顺，
+        // 别让用户盯着转圈 —— 同时让酷我按歌名去抢，原源的更准，它先到就还是它赢
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in
+            guard let self, !settled else { return }
+            Diagnostics.log("第0级", "4.5 秒没出声，酷我并行开抢")
+            self.resolveStep2(song, sourceKey: sourceKey) { url, error in
+                if let url, !url.isEmpty {
+                    if self.resolvedVia == nil { self.resolvedVia = "酷我（抢在脚本前面）" }
+                    settle(url, nil)
+                } else {
+                    Diagnostics.log("第0级", "酷我并行也没成（\(error ?? "-")），继续等原源")
+                }
+            }
+        }
+
+        // 总兜底：9 秒还一点动静都没有，直接交给酷我链路（原源回来了也不会再覆盖）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 9) { [weak self] in
+            guard let self, !settled else { return }
+            Diagnostics.log("第0级", "原源 9 秒无回应，走酷我链路")
+            self.resolveStep1(song, sourceKey: sourceKey, done: settle)
+        }
+
+        resolveStep3(song, sourceKey: sourceKey) { [weak self] url, error in
+            guard let self else { return }
+            if let url, !url.isEmpty {
+                if !settled { self.resolvedVia = "原源 \(sourceKey) 直出" }
+                settle(url, nil)
+            } else {
+                guard !settled else { return }
+                Diagnostics.log("第0级", "\(sourceKey) 直出失败（\(error ?? "-")），转酷我")
+                self.resolveStep1(song, sourceKey: sourceKey, done: settle)
+            }
+        }
     }
 
     /// 第 1 级：酷我 rid 直接换地址
@@ -713,9 +772,19 @@ final class PlayerEngine: ObservableObject {
     private func loadLyricIfNeeded(_ song: Song) {
         guard (song.lyric ?? "").isEmpty, let songmid = song.songmid, !songmid.isEmpty else { return }
 
-        // 酷我来源走酷我歌词，其它走网易云
+        // 各平台走自己的歌词：酷我用 rid，QQ 用 songmid，其余走网易云
         if song.sourceKey == "kw" {
             KuwoService.shared.fetchLyric(rid: songmid) { [weak self] text in
+                guard let self, let text, !text.isEmpty else { return }
+                guard self.currentSong?.id == song.id else { return }
+                self.currentSong?.lyric = text
+                LibraryStore.shared.updateLyric(songID: song.id, lyric: text)
+            }
+            return
+        }
+
+        if song.sourceKey == "tx" {
+            QQMusicService.shared.fetchLyric(songmid: songmid) { [weak self] text in
                 guard let self, let text, !text.isEmpty else { return }
                 guard self.currentSong?.id == song.id else { return }
                 self.currentSong?.lyric = text

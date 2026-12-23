@@ -105,6 +105,10 @@ struct OnlinePlaylistView: View {
     @State private var isLoading = true
     @State private var errorText: String?
     @State private var toast: String?
+    /// QQ 榜单的 topic id（形如 26）。有值说明这页是榜单，可以继续往下翻
+    @State private var topicID: String?
+    @State private var isLoadingMore = false
+    @State private var reachedEnd = false
     /// 进页时整体轻轻上浮淡入，别从一张死图上硬切
     @State private var appeared = false
 
@@ -205,6 +209,11 @@ struct OnlinePlaylistView: View {
 
     private var headerSubtitle: String {
         if songs.isEmpty { return "加载中…" }
+        if topicID != nil {
+            return downloadedCount > 0
+                ? "榜单 · 已载 \(songs.count) 首 · 本地 \(downloadedCount) 首"
+                : "榜单 · 已载 \(songs.count) 首"
+        }
         if downloadedCount > 0 { return "\(songs.count) 首 · 已下载 \(downloadedCount) 首" }
         return "\(songs.count) 首"
     }
@@ -359,13 +368,68 @@ struct OnlinePlaylistView: View {
                 }
                 .buttonStyle(PressableRow())
             }
+
+            if topicID != nil { moreRow }
         }
         .padding(.horizontal, 12)
+    }
+
+    /// 榜单有 300 首，一次只拉 60，滚到底再续
+    @ViewBuilder
+    private var moreRow: some View {
+        if reachedEnd {
+            Text(songs.count > 0 ? "到底了 · 共 \(songs.count) 首" : "")
+                .font(.system(size: 11.5))
+                .foregroundStyle(Trla.w(0.3))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 18)
+        } else {
+            Button {
+                loadMore()
+            } label: {
+                HStack(spacing: 6) {
+                    if isLoadingMore {
+                        ProgressView().tint(Trla.ink).scaleEffect(0.75)
+                    } else {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    Text(isLoadingMore ? "正在取…" : "再加载 60 首")
+                        .font(.system(size: 12.5, weight: .medium))
+                }
+                .foregroundStyle(Trla.ink)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 11)
+                .background(Trla.w(0.06), in: Capsule())
+                .overlay(Capsule().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
+                .padding(.vertical, 10)
+            }
+            .buttonStyle(PressableRow(scale: 0.98, dim: 0.9))
+            .disabled(isLoadingMore)
+        }
     }
 
     // MARK: - 行为
 
     private func load() {
+        // QQ 榜单：id 形如 tx-top-26，走榜单接口；其它还是网易云歌单
+        if playlistID.hasPrefix(QQMusicService.toplistPrefix) {
+            let tid = String(playlistID.dropFirst(QQMusicService.toplistPrefix.count))
+            topicID = tid
+            reachedEnd = false
+            QQMusicService.shared.fetchToplist(topicID: tid, songBegin: 0, count: 60) { result, error in
+                isLoading = false
+                if let result, !result.isEmpty {
+                    songs = result
+                    errorText = nil
+                    reachedEnd = result.count < 60
+                } else {
+                    errorText = error ?? "这个榜单没取到歌曲"
+                }
+            }
+            return
+        }
+
         MusicSearchService.shared.fetchPlaylist(id: playlistID) { result, error in
             isLoading = false
             if let result {
@@ -374,6 +438,24 @@ struct OnlinePlaylistView: View {
             } else {
                 errorText = error ?? "歌单获取失败"
             }
+        }
+    }
+
+    /// 榜单续页：接着当前首数往后取 60 首，去重后追加
+    private func loadMore() {
+        guard let topicID, !isLoadingMore, !reachedEnd else { return }
+        isLoadingMore = true
+        QQMusicService.shared.fetchToplist(topicID: topicID,
+                                           songBegin: songs.count,
+                                           count: 60) { list, _ in
+            isLoadingMore = false
+            guard let list, !list.isEmpty else {
+                reachedEnd = true
+                return
+            }
+            let existing = Set(songs.map { $0.id })
+            songs += list.filter { !existing.contains($0.id) }
+            if list.count < 60 { reachedEnd = true }
         }
     }
 

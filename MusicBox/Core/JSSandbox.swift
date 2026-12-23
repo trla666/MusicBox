@@ -215,6 +215,31 @@ final class JSSandbox {
         }
     }
 
+    // MARK: - 加密档识别
+
+    /// QQ 音乐（以及少数几个平台）会返回自家加密音频格式：
+    /// `.mgg` / `.mflac` 是 QMC 加密，AVPlayer 拿到的是一堆噪声；
+    /// `.qmc*` / `.bkc*` 同理。这些地址一律视为「没拿到可播地址」，
+    /// 让上层换脚本或换平台，而不是硬着头皮播。
+    private static let encryptedAudioExtensions: Set<String> = [
+        "mgg", "mgg0", "mgg1", "mggl",
+        "mflac", "mflac0", "mflac1",
+        "qmcflac", "qmc0", "qmc2", "qmc3", "qmcogg", "qmcra",
+        "bkcmp3", "bkcflac",
+        "tkm"
+    ]
+
+    static func encryptedAudioExtension(of url: String) -> String? {
+        guard let question = url.firstIndex(of: "?") else {
+            let path = url
+            let ext = (path as NSString).pathExtension.lowercased()
+            return encryptedAudioExtensions.contains(ext) ? ext : nil
+        }
+        let path = String(url[url.startIndex..<question])
+        let ext = (path as NSString).pathExtension.lowercased()
+        return encryptedAudioExtensions.contains(ext) ? ext : nil
+    }
+
     // MARK: - 调用 musicUrl
 
     /// completion(播放地址, 错误说明)
@@ -252,9 +277,17 @@ final class JSSandbox {
             let url = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if url.isEmpty {
                 completion(nil, "脚本返回空地址")
-            } else {
-                completion(url, nil)
+                return
             }
+            // QQ 音乐等平台会回加密档（.mgg / .mflac），播放器解不了。
+            // 当成「这一家没给出可播地址」往上抛，让上层继续试下一个脚本，
+            // 而不是把加密地址丢给 AVPlayer 播出一个空音轨。
+            if let ext = Self.encryptedAudioExtension(of: url) {
+                Diagnostics.error("音源脚本", "\(source) 返回加密档 .\(ext)，跳过：\(url.prefix(60))")
+                completion(nil, "给的是加密档（.\(ext)），播放器解不了")
+                return
+            }
+            completion(url, nil)
         }
 
         let onRejected: @convention(block) (String) -> Void = { message in

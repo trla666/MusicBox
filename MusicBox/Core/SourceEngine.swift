@@ -71,7 +71,8 @@ final class SourceEngine: ObservableObject {
     /// 墨澜是官方开源聚合源（github.com/baiji6/molanyinyueyuan，MIT），
     /// 仓库有新版时这里换上新的 js 即可，用户侧不用手动导入。
     private static let bundledScripts: [(resource: String, fileName: String)] = [
-        ("molan-source", "molan-source.js")
+        ("molan-source", "molan-source.js"),
+        ("bundled-source", "bundled-source.js")
     ]
 
     /// 内置脚本默认绑定的来源仓库（用于「更新」：去仓库里挑版本号最大的 .js）
@@ -82,7 +83,9 @@ final class SourceEngine: ObservableObject {
     /// 已经下线的内置脚本：升级时从沙盒里清掉，免得留一个跑不动的源占位
     private static let retiredScriptNames = ["feichangdao.js"]
 
-    private static let bundledInstalledKey = "trla.bundledScripts.v3"
+    /// 内置脚本装过一次的标记。v4：豆包定制聚合源改为随 App 内置
+    /// （QQ 音乐要靠它出明文地址，墨澜那边只给 QMC 加密档）
+    private static let bundledInstalledKey = "trla.bundledScripts.v4"
 
     /// 从脚本头部读 @version，读不到就认作 nil（不参与「谁更新」的比较）
     static func version(ofScriptAt url: URL) -> String? {
@@ -620,15 +623,21 @@ final class SourceEngine: ObservableObject {
                          musicInfo: [String: Any],
                          quality: String = "320k",
                          completion: @escaping (String?, String?) -> Void) {
-        let topGrade = quality == "flac" ? "flac" : "320k"
+        // QQ 音乐的明文后端只有两档：flac 给的是真 FLAC（2000kbps），
+        // 而「320k」那档反而回 48kbps 的 m4a。所以 tx 一律按 flac 要。
+        func grade(_ platform: String) -> String {
+            if platform == "tx" { return "flac" }
+            return quality == "flac" ? "flac" : "320k"
+        }
+
+        let topGrade = grade(source)
         var attempts: [(String, String)] = [(source, topGrade)]
         if autoSwitchSource {
-            attempts.append(("kw", topGrade))
+            attempts.append(("kw", grade("kw")))
             attempts.append((source, "128k"))
             for key in ["kw", "tx", "kg"] where key != source {
-                attempts.append((key, "128k"))
+                attempts.append((key, grade(key)))
             }
-            if source != "tx" { attempts.append(("tx", topGrade)) }
         } else {
             attempts.append((source, "128k"))
         }
@@ -777,7 +786,7 @@ final class SourceEngine: ObservableObject {
                 "albumName": sample?.album ?? "魔杰座",
                 "songmid": "",
                 "source": cap.key,
-                "interval": sourceInterval(sample?.duration)
+                "interval": self.sourceInterval(sample?.duration)
             ]
             if let sample, sample.sourceKey == cap.key, let rid = sample.songmid, !rid.isEmpty {
                 info["songmid"] = rid
@@ -814,7 +823,7 @@ final class SourceEngine: ObservableObject {
             // 跨平台检测时手里没有这一家的 ID，先用搜索接口换一个出来再请求，
             // 否则整条源会被一个「缺 ID」判成不可用，可它其实好好的
             let needsID = (info["songmid"] as? String ?? "").isEmpty
-            if needsID, let resolver = songIDResolver {
+            if needsID, let resolver = self.songIDResolver {
                 let title = info["name"] as? String ?? "稻香"
                 let singer = info["singer"] as? String ?? "周杰伦"
                 var idSettled = false
@@ -907,18 +916,44 @@ final class SourceEngine: ObservableObject {
         var seen = Set<String>()
         var ids = capabilities(for: source).map { $0.scriptID }
         ids = ids.filter { seen.insert($0).inserted }
+        let order = preferredIDs(for: source)
+        func rank(_ id: String) -> Int {
+            // 撞过加密档（.mgg/.mflac）的脚本往后放：它这一家仍然可能
+            // 对别的平台有用，但在这个平台上它给不出能播的地址
+            let cipherHits = encryptedScriptHits["\(id)|\(source)"] ?? 0
+            let base = order.firstIndex(of: id) ?? order.count
+            return cipherHits * 10 + base
+        }
         ids.sort { a, b in
-            let ap = preferredIDs.contains(a)
-            let bp = preferredIDs.contains(b)
-            if ap != bp { return ap }
+            let ra = rank(a)
+            let rb = rank(b)
+            if ra != rb { return ra < rb }
             return a < b
         }
         return ids.compactMap { sandboxes[$0] }
     }
 
-    /// 实测可用率高的脚本，优先尝试
-    private var preferredIDs: Set<String> {
-        ["molan-source.js"]
+    /// 某平台先试哪个脚本。
+    /// 实测（2026-12-23）：QQ 音乐在墨澜那边只给 QMC 加密档（.mgg/.mflac，播不了），
+    /// 而内置的豆包定制源走酷我 CDN 能直接给明文 FLAC / m4a，所以 tx 先把内置源排前面。
+    private func preferredIDs(for source: String) -> [String] {
+        if source == "tx" {
+            return ["bundled-source.js", "molan-source.js"]
+        }
+        return ["molan-source.js", "bundled-source.js"]
+    }
+
+    /// 「这个脚本在这个平台上给的是加密档」的命中次数
+    private var encryptedScriptHits: [String: Int] = [:]
+
+    private func noteEncryptedHit(scriptID: String?, source: String) {
+        guard let scriptID, !scriptID.isEmpty else { return }
+        let key = "\(scriptID)|\(source)"
+        let hits = (encryptedScriptHits[key] ?? 0) + 1
+        encryptedScriptHits[key] = hits
+        if hits == 1 {
+            Diagnostics.error("音源脚本", "\(scriptID) 在 \(source) 上给的是加密档，之后排到最后")
+        }
     }
 
     private func attempt(_ list: [JSSandbox],
@@ -941,14 +976,23 @@ final class SourceEngine: ObservableObject {
                 self.lastMessage = nil
                 completion(url, nil)
             } else {
+                let text = message ?? "未知错误"
+                if text.contains("加密档") {
+                    self.noteEncryptedHit(scriptID: self.scriptID(for: list[index]), source: source)
+                }
                 self.attempt(list,
                              index: index + 1,
                              source: source,
                              musicInfo: musicInfo,
                              quality: quality,
-                             errors: errors + [message ?? "未知错误"],
+                             errors: errors + [text],
                              completion: completion)
             }
         }
+    }
+
+    /// 反查某个沙盒是哪个脚本文件（沙盒本身不记文件名，排序表才对得上）
+    private func scriptID(for sandbox: JSSandbox) -> String? {
+        sandboxes.first { $0.value === sandbox }?.key
     }
 }
