@@ -257,6 +257,7 @@ struct LikedView: View {
 
                 if library.likedSongs.isEmpty {
                     emptyState
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 } else {
                     LazyVStack(spacing: 4) {
                         ForEach(library.likedSongs) { song in
@@ -269,10 +270,13 @@ struct LikedView: View {
                         }
                     }
                     .padding(.horizontal, 10)
+                    // 取消收藏、清空、导入之后列表不要整块跳一下
+                    .transition(.opacity)
                 }
 
                 Color.clear.frame(height: 8)
             }
+            .animation(.easeOut(duration: 0.24), value: library.likedSongs.count)
         }
         .sheet(item: $selectedPlaylist) { playlist in
             PlaylistDetailView(playlistID: playlist.id)
@@ -623,6 +627,8 @@ struct PlaylistDetailView: View {
     @State private var toast: String?
     @State private var isSelecting = false
     @State private var selection: Set<String> = []
+    /// 进页时整体轻轻上浮淡入，跟在线歌单页一个节奏，不再硬切进来
+    @State private var entered = false
 
     private var playlist: Playlist? {
         library.playlists.first(where: { $0.id == playlistID })
@@ -650,6 +656,7 @@ struct PlaylistDetailView: View {
 
                     if songs.isEmpty {
                         emptyState
+                            .transition(.opacity)
                     } else {
                         ForEach(songs) { song in
                             Button {
@@ -671,15 +678,20 @@ struct PlaylistDetailView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 12)
+                .animation(.easeOut(duration: 0.24), value: songs.count)
+                .opacity(entered ? 1 : 0)
+                .offset(y: entered ? 0 : 12)
             }
             .background(
-                LinearGradient(colors: [Color(red: 0.05, green: 0.05, blue: 0.08),
-                                        Color(red: 0.10, green: 0.09, blue: 0.14)],
-                               startPoint: .top, endPoint: .bottom)
+                Trla.backdrop
                     .ignoresSafeArea()
             )
             .navigationTitle(playlist?.name ?? "歌单")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                guard !entered else { return }
+                withAnimation(.easeOut(duration: 0.30)) { entered = true }
+            }
             .safeAreaInset(edge: .bottom) {
                 if isSelecting {
                     selectionBar
@@ -689,7 +701,7 @@ struct PlaylistDetailView: View {
                 if let toast {
                     Text(toast)
                         .font(.system(size: 12))
-                        .foregroundStyle(Trla.ink)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())

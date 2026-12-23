@@ -26,9 +26,7 @@ struct SongInfoSheet: View {
                 .padding(.vertical, 14)
             }
             .background(
-                LinearGradient(colors: [Color(red: 0.05, green: 0.05, blue: 0.08),
-                                        Color(red: 0.10, green: 0.09, blue: 0.14)],
-                               startPoint: .top, endPoint: .bottom)
+                Trla.backdrop
                     .ignoresSafeArea()
             )
             .navigationTitle("歌曲信息")

@@ -28,7 +28,7 @@ struct DiagnosticsView: View {
 
     var body: some View {
         ZStack {
-            Color(red: 0.045, green: 0.05, blue: 0.07).ignoresSafeArea()
+            Trla.backdrop
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -393,7 +393,7 @@ struct LogTextView: View {
                     .padding(16)
             }
         }
-        .background(Color(red: 0.045, green: 0.05, blue: 0.07).ignoresSafeArea())
+        .background(Trla.backdrop)
         .navigationTitle("原始日志")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜关键词，如「播放」「取链」")
