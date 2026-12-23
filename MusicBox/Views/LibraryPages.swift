@@ -578,11 +578,32 @@ struct LikedView: View {
     private func importPlaylist() {
         let text = importText
         importText = ""
-        guard let id = Self.extractPlaylistID(from: text) else {
-            importMessage = "链接里没找到歌单 id"
+
+        if let id = Self.extractPlaylistID(from: text) {
+            startImport(id: id)
             return
         }
 
+        // 不带 id 的链接多半是 App 里「分享」出来的短链（163cn.tv 那类），
+        // 跟一次跳转就能拿到真正的歌单 id，不用老板自己去网页版翻长链
+        if let link = MusicSearchService.firstLink(in: text) {
+            isImporting = true
+            importMessage = "正在解析分享短链…"
+            MusicSearchService.shared.resolvePlaylistID(fromShortLink: link) { resolved in
+                guard let resolved else {
+                    isImporting = false
+                    importMessage = "这条短链没解析出歌单，换成 https://music.163.com/playlist?id=数字 再试一次"
+                    return
+                }
+                startImport(id: resolved)
+            }
+            return
+        }
+
+        importMessage = "链接里没找到歌单 id"
+    }
+
+    private func startImport(id: String) {
         isImporting = true
         importMessage = nil
 

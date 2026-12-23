@@ -697,6 +697,41 @@ final class MusicSearchService {
                     songmid: String(songID))
     }
 
+    // MARK: - 网易云短链
+
+    /// 从一段分享文案里挑出第一个 http(s) 链接。
+    /// 老板常常把 App 的整段分享文字直接粘进来，里面除了链接还有一堆中文，
+    /// 所以这里只认 ASCII 的链接本体，碰到中文就截断。
+    static func firstLink(in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: "https?://[A-Za-z0-9\\.\\-_\\?=&/%#:~\\+]+") else {
+            return nil
+        }
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        guard let match = regex.firstMatch(in: text, range: range) else { return nil }
+        return (text as NSString).substring(with: match.range)
+    }
+
+    /// 网易云分享出来的短链（163cn.tv 那类）本身不带歌单 id，
+    /// 得跟一次跳转，从落地地址 /playlist?id=xxx 里把 id 抠回来
+    func resolvePlaylistID(fromShortLink link: String, completion: @escaping (String?) -> Void) {
+        guard let url = URL(string: link) else {
+            completion(nil)
+            return
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        request.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+            forHTTPHeaderField: "User-Agent"
+        )
+        URLSession.shared.dataTask(with: request) { _, response, _ in
+            let landed = response?.url?.absoluteString ?? ""
+            let id = LikedView.extractPlaylistID(from: landed)
+            DispatchQueue.main.async { completion(id) }
+        }.resume()
+    }
+
     private static func intValue(_ value: Any?) -> Int? {
         if let number = value as? NSNumber { return number.intValue }
         if let int = value as? Int { return int }
