@@ -135,6 +135,10 @@ struct MiniPlayerView: View {
             .fullScreenCover(isPresented: $showFullPlayer) {
                 NowPlayingView()
             }
+            // 从锁屏 / 灵动岛点封面回到 Trla：不等用户再点迷你条，直接把播放页掀起来
+            .onReceive(NotificationCenter.default.publisher(for: .trlaOpenPlayer)) { _ in
+                showFullPlayer = true
+            }
         }
     }
 
@@ -1558,6 +1562,8 @@ struct QueueSheet: View {
                     Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
                         .font(.system(size: 13))
                         .foregroundStyle(Trla.accent)
+                        // 只在真的在播时起伏，暂停就停住，别让静止页面还在动
+                        .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
                 }
             }
             .padding(.horizontal, 10)

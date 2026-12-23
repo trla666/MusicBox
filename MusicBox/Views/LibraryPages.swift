@@ -1055,13 +1055,8 @@ struct DownloadsView: View {
                                                 followPlayer: !selecting)
                                 }
                                 .buttonStyle(PressableRow())
-                                .contextMenu {
-                                    Button(role: .destructive) {
-                                        deleteOne(song)
-                                    } label: {
-                                        Label("删除下载", systemImage: "trash")
-                                    }
-                                }
+                                // 行的长按菜单由 SongRowView 自带（含"删除歌曲"），
+                                // 这里再挂一层会把自带的那套顶掉，删掉这层
                             }
                         }
                         .padding(.horizontal, 10)
@@ -1151,13 +1146,6 @@ struct DownloadsView: View {
         } else {
             selection.insert(id)
         }
-    }
-
-    private func deleteOne(_ song: Song) {
-        let ids: Set<String> = [song.id]
-        library.deleteDownloads(ids)
-        downloads.forget(ids)
-        showToast("已删除《\(song.title)》")
     }
 
     private func deleteSelected() {
@@ -2132,6 +2120,12 @@ struct SettingsPageView: View {
     @State private var dataMessage: String?
     @State private var showChangelog = false
     @State private var showStats = false
+    /// 设置页里几行"点不动"的入口：这两个是弹自己的页面，另外两个直接切标签页
+    @State private var showLocalSongs = false
+    @State private var showRecentPlay = false
+    @State private var showStorageDetail = false
+    @State private var showVersionInfo = false
+    @State private var showPrivacy = false
     @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
     @AppStorage("trla.miniLyric") private var showMiniLyric = true
     @AppStorage(TrlaAppearance.defaultsKey) private var appearanceRaw = TrlaAppearance.dark.rawValue
@@ -2187,10 +2181,34 @@ struct SettingsPageView: View {
                 }
 
                 group(title: "歌库") {
-                    row(icon: "music.note.list", title: "本地歌曲", detail: "\(library.songs.count) 首")
-                    row(icon: "arrow.down.circle", title: "已下载", detail: "\(library.downloadedSongs.count) 首")
-                    row(icon: "heart", title: "收藏", detail: "\(library.likedSongs.count) 首")
-                    row(icon: "clock.arrow.circlepath", title: "最近播放", detail: "\(library.historySongs.count) 首")
+                    Button {
+                        showLocalSongs = true
+                    } label: {
+                        row(icon: "music.note.list", title: "本地歌曲", detail: "\(library.songs.count) 首")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        jump(to: .downloads)
+                    } label: {
+                        row(icon: "arrow.down.circle", title: "已下载", detail: "\(library.downloadedSongs.count) 首")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        jump(to: .library)
+                    } label: {
+                        row(icon: "heart", title: "收藏", detail: "\(library.likedSongs.count) 首")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        showRecentPlay = true
+                    } label: {
+                        row(icon: "clock.arrow.circlepath", title: "最近播放", detail: "\(library.historySongs.count) 首")
+                    }
+                    .buttonStyle(.plain)
+
                     Button {
                         showStats = true
                     } label: {
@@ -2246,11 +2264,25 @@ struct SettingsPageView: View {
                     }
                     .tint(Trla.accent)
 
-                    // 播完的行为已经并进播放页循环按钮的四档菜单（顺序/列表循环/单曲循环/漫游续歌）。
-                    // 这里不再放开关，否则两处都能改同一件事，用户改哪个都不知道。
-                    row(icon: "repeat",
-                        title: "播完怎么播",
-                        detail: "在播放页循环按钮里选")
+                    // 和播放页循环按钮共用同一个状态：在哪改都改的是同一件事，
+                    // 这样设置页这一行不再是"点了没反应"的死行
+                    Menu {
+                        ForEach(PlayerEngine.RepeatMode.allCases) { mode in
+                            Button {
+                                player.repeatMode = mode
+                                UISelectionFeedbackGenerator().selectionChanged()
+                            } label: {
+                                Label(player.repeatMode == mode
+                                        ? "✓ \(mode.title) · \(mode.hint)"
+                                        : "\(mode.title) · \(mode.hint)",
+                                      systemImage: mode.icon)
+                            }
+                        }
+                    } label: {
+                        row(icon: "repeat",
+                            title: "播完怎么播",
+                            detail: player.repeatMode.title)
+                    }
 
                     Menu {
                         Button("关闭") { player.startSleepTimer(minutes: 0) }
@@ -2275,11 +2307,16 @@ struct SettingsPageView: View {
                 }
 
                 group(title: "音源") {
-                    row(icon: "antenna.radiowaves.left.and.right",
-                        title: "在线音源",
-                        detail: sourceEngine.isLoaded
-                            ? "\(sourceEngine.availableSources.count) 个平台可用"
-                            : "未加载")
+                    Button {
+                        showScripts = true
+                    } label: {
+                        row(icon: "antenna.radiowaves.left.and.right",
+                            title: "在线音源",
+                            detail: sourceEngine.isLoaded
+                                ? "\(sourceEngine.availableSources.count) 个平台可用 · 点开管理"
+                                : "未加载")
+                    }
+                    .buttonStyle(.plain)
                     Button {
                         showScripts = true
                     } label: {
@@ -2309,11 +2346,28 @@ struct SettingsPageView: View {
                 }
 
                 group(title: "存储") {
-                    row(icon: "internaldrive", title: "已下载音频", detail: CacheStore.human(CacheStore.musicBytes))
-                    row(icon: "photo", title: "本地封面", detail: CacheStore.human(CacheStore.localCoverBytes))
-                    row(icon: "square.stack.3d.down.right",
-                        title: "网络封面缓存",
-                        detail: "\(CacheStore.human(CacheStore.coverCacheBytes)) / \(CacheStore.capLabel)")
+                    Button {
+                        jump(to: .downloads)
+                    } label: {
+                        row(icon: "internaldrive", title: "已下载音频", detail: CacheStore.human(CacheStore.musicBytes))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        showStorageDetail = true
+                    } label: {
+                        row(icon: "photo", title: "本地封面", detail: CacheStore.human(CacheStore.localCoverBytes))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        showStorageDetail = true
+                    } label: {
+                        row(icon: "square.stack.3d.down.right",
+                            title: "网络封面缓存",
+                            detail: "\(CacheStore.human(CacheStore.coverCacheBytes)) / \(CacheStore.capLabel)")
+                    }
+                    .buttonStyle(.plain)
 
                     cacheLimitSlider
 
@@ -2371,8 +2425,19 @@ struct SettingsPageView: View {
                             detail: "这一版改了什么")
                     }
                     .buttonStyle(.plain)
-                    row(icon: "info.circle", title: "版本", detail: appVersion)
-                    row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
+                    Button {
+                        showVersionInfo = true
+                    } label: {
+                        row(icon: "info.circle", title: "版本", detail: appVersion)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        showPrivacy = true
+                    } label: {
+                        row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 Color.clear.frame(height: 8)
@@ -2398,6 +2463,15 @@ struct SettingsPageView: View {
         .sheet(isPresented: $showStats) {
             ListeningStatsView()
                 .environmentObject(library)
+        }
+        .sheet(isPresented: $showLocalSongs) {
+            LocalSongsView()
+                .environmentObject(library)
+        }
+        .sheet(isPresented: $showRecentPlay) {
+            RecentPlaySheet()
+                .environmentObject(library)
+                .environmentObject(player)
         }
         .sheet(isPresented: Binding(get: { backupURL != nil },
                                     set: { if !$0 { backupURL = nil } })) {
@@ -2427,10 +2501,55 @@ struct SettingsPageView: View {
         } message: {
             Text("留空恢复自动：优先网易云直连，不通再走内置 wow-origin。")
         }
+        .alert("存储明细", isPresented: $showStorageDetail) {
+            Button("清空网络缓存", role: .destructive) {
+                CacheStore.clearCoverCache()
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                storageMessage = "网络缓存已清空"
+            }
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("""
+            已下载音频  \(CacheStore.human(CacheStore.musicBytes))
+            本地封面      \(CacheStore.human(CacheStore.localCoverBytes))
+            网络封面缓存  \(CacheStore.human(CacheStore.coverCacheBytes))（上限 \(CacheStore.capLabel)）
+
+            下载的歌和本地封面不会被清，只有网络抓来的封面图会删。
+            """)
+        }
+        .alert("Trla \(appVersion)（构建 \(appBuild)）", isPresented: $showVersionInfo) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("""
+            自签安装版 · 无需登录
+            播放引擎 AVPlayer · 音源 JavaScriptCore
+            歌曲 \(library.songs.count) 首 · 已下载 \(library.downloadedSongs.count) 首
+            """)
+        }
+        .alert("隐私", isPresented: $showPrivacy) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("""
+            没有账号系统，也就没有上传：歌单、收藏、播放记录只写在这台手机的沙盒里。
+            搜索和取流是直接连音源，不经过任何中转服务器；日志只留在本机，方便你自己复制出来报问题。
+            """)
+        }
     }
 
     private var appVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
+    }
+
+    private var appBuild: String {
+        (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
+    }
+
+    /// 设置页里指到别的标签页的入口：走通知，根视图负责切页并把页面登记进视图树
+    private func jump(to tab: RootView.MainTab) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        NotificationCenter.default.post(name: .trlaOpenTab,
+                                        object: nil,
+                                        userInfo: ["index": tab.rawValue])
     }
 
     /// 缓存上限滑块：128 MB 到 10 GB，松手才落盘（拖动过程中不反复写 UserDefaults、不重设 URLCache）

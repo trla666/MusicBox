@@ -1074,7 +1074,8 @@ struct RecentPlaySheet: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.98).ignoresSafeArea()
+            // 以前写死近黑，浅色模式下这是一整块黑屏；跟主题走才对
+            Trla.backdrop
 
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
@@ -1149,6 +1150,7 @@ struct SongRowView: View {
     @State private var showAddToPlaylist = false
     @State private var showInfo = false
     @State private var showComments = false
+    @State private var confirmDelete = false
 
     private var currentFlag: Bool {
         followPlayer ? (nowPlaying.currentSongID == song.id) : isCurrent
@@ -1268,6 +1270,16 @@ struct SongRowView: View {
                 }
             }
 
+            // 有本地文件的才给「删除歌曲」：删掉音频文件、从歌库摘掉、顺手从队列里拿走
+            if song.localFile != nil {
+                Divider()
+                Button(role: .destructive) {
+                    confirmDelete = true
+                } label: {
+                    Label("删除歌曲", systemImage: "trash")
+                }
+            }
+
             Divider()
             Button {
                 showComments = true
@@ -1292,6 +1304,22 @@ struct SongRowView: View {
         .sheet(isPresented: $showComments) {
             CommentSheet(song: song)
         }
+        .confirmationDialog("删除《\(song.title)》？",
+                            isPresented: $confirmDelete,
+                            titleVisibility: .visible) {
+            Button("删除歌曲", role: .destructive) { performDelete() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("本地音频文件会被删掉，同时从收藏、歌单和队列里移除。")
+        }
+    }
+
+    /// 删歌要一处做完：库、文件、队列、下载记录，漏一处下首就会去点一个不存在的地址
+    private func performDelete() {
+        let ids: Set<String> = [song.id]
+        library.deleteDownloads(ids)
+        DownloadManager.shared.forget(ids)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
     /// 点"播放"时不要破坏当前队列：歌本来在队列里就原地播，否则单曲开一个新队列

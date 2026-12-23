@@ -33,6 +33,13 @@ struct MusicBoxApp: App {
                         LibraryStore.shared.saveImmediately()
                     }
                 }
+                // 锁屏 / 灵动岛的卡点回来走 trla://nowplaying：
+                // 这里接住，让根视图把播放页掀开，落在"刚才在放的那首"上
+                .onOpenURL { url in
+                    guard url.scheme == "trla" else { return }
+                    Diagnostics.log("外部打开", url.absoluteString)
+                    NotificationCenter.default.post(name: .trlaOpenPlayer, object: nil)
+                }
         }
     }
 }

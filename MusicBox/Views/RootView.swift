@@ -6,6 +6,10 @@ extension Notification.Name {
     static let trlaOpenScripts = Notification.Name("trla.openScripts")
     /// 从任何地方跳回「发现」页
     static let trlaOpenDiscover = Notification.Name("trla.openDiscover")
+    /// 从设置页的行跳到别的标签页（userInfo["index"] = MainTab.rawValue）
+    static let trlaOpenTab = Notification.Name("trla.openTab")
+    /// 从锁屏 / 灵动岛点封面回到 App 时，直接把播放页掀起来
+    static let trlaOpenPlayer = Notification.Name("trla.openPlayer")
 }
 
 struct RootView: View {
@@ -71,6 +75,15 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .trlaOpenDiscover)) { _ in
             withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
                 tab = .home
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .trlaOpenTab)) { note in
+            guard let raw = note.userInfo?["index"] as? Int,
+                  let target = MainTab(rawValue: raw) else { return }
+            // 没访问过的页面不在视图树里，先登记再切，否则切过去是空白
+            visited.insert(target)
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                tab = target
             }
         }
     }

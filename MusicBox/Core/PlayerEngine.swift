@@ -951,6 +951,7 @@ final class PlayerEngine: ObservableObject {
         guard let song = currentSong else {
             artworkFetchingFor = nil
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            MPNowPlayingInfoCenter.default().playbackState = .stopped
             return
         }
 
@@ -959,7 +960,15 @@ final class PlayerEngine: ObservableObject {
             MPMediaItemPropertyArtist: song.artist,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            // 明确告诉系统这是本地播放的音频，而不是某个直播流：
+            // 媒体类型给对了，系统卡片才会按"可点回 App"的音乐卡处理
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyIsLiveStream: false,
+            // 谁在放这张卡。配合 Info.plist 里注册的 trla:// ，
+            // 锁屏/灵动岛点封面时才找得到回 Trla 的路，而不是当成"没有 App 的音频"
+            MPNowPlayingInfoPropertyExternalContentIdentifier: "trla://nowplaying",
+            MPNowPlayingInfoPropertyAssetURL: "trla://nowplaying"
         ]
         if !song.album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = song.album }
 
@@ -978,6 +987,9 @@ final class PlayerEngine: ObservableObject {
         }
 
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        // 这一行是"点了能不能回到 App"的关键：playbackState 不是 .playing 时，
+        // 系统把这张卡当普通媒体卡，点封面只展开，不会打开 App
+        MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
     }
 
     /// 锁屏 / 灵动岛的封面：本地落盘的优先，其次内存里的大图，最后去网络拿一张高清的
@@ -1011,5 +1023,6 @@ final class PlayerEngine: ObservableObject {
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
     }
 }
