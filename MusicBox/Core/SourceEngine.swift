@@ -656,9 +656,15 @@ final class SourceEngine: ObservableObject {
 
         // 兜底：脚本回调丢失时也不能让界面一直转圈
         var settled = false
-        let once: (String?, String?) -> Void = { url, message in
+        let once: (String?, String?) -> Void = { [weak self] url, message in
             guard !settled else { return }
             settled = true
+            // 平台健康度按「整首歌最终成不成」算一次，不按中间每一档算
+            if let url, !url.isEmpty {
+                self?.notePlatformSuccess(source)
+            } else {
+                self?.notePlatformFailure(source)
+            }
             completion(url, message)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 14) {
@@ -909,7 +915,9 @@ final class SourceEngine: ObservableObject {
                 self.lastMessage = nil
                 completion(url, nil)
             } else {
-                self.notePlatformFailure(platform)
+                // 失败记账不在这一层：一首歌在 tx 上要走 flac / 320k / 128k 三档，
+                // 逐档记的话一首冷门歌就能把整个平台打进 10 分钟冷却，
+                // 之后所有 QQ 歌都先去问酷我 —— 那是反的。统一在 resolveMusicURL 的最终结果里记。
                 self.runAttempts(attempts, index: index + 1, musicInfo: musicInfo,
                                  errors: errors + ["\(platform)/\(grade)：\(message ?? "失败")"],
                                  hasWaited: hasWaited, completion: completion)
