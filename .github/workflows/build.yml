@@ -5,6 +5,12 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# 连推几笔时只留最新的那一笔在跑：以前六次构建会排成一条长队，
+# 后面的改动得等前面五个白白跑完才轮得到，出一版要等半小时
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     # arm64（macos-15）的机器池常年排长队，公开仓库用 Intel 版同一系统版本：
