@@ -7,7 +7,9 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    # arm64（macos-15）的机器池常年排长队，公开仓库用 Intel 版同一系统版本：
+    # Xcode 16 + iOS 18 SDK 一样有，只是排队短得多
+    runs-on: macos-15-intel
     timeout-minutes: 40
 
     steps:
