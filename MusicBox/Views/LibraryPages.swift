@@ -1660,6 +1660,13 @@ struct SearchPageView: View {
 
     /// 作为全屏页被首页搜索框推开时传进来：右上角就有地方退出去
     var onClose: (() -> Void)? = nil
+
+    /// 显式 init：这里有一堆 private 的 @State / @FocusState，编译器合成的
+    /// memberwise init 会跟着降成 private，RootView 在另一个文件里就 new 不出来
+    init(onClose: (() -> Void)? = nil) {
+        self.onClose = onClose
+    }
+
     @FocusState private var focused: Bool
 
     @State private var keyword = ""
@@ -2940,7 +2947,8 @@ struct SettingsPageView: View {
     private var settingsStorageSection: some View {
         group(title: "存储") {
             Button {
-                jump(to: .downloads)
+                // 下载页不再是底栏的一级 tab，这里直接弹出来
+                showDownloads = true
             } label: {
                 row(icon: "internaldrive", title: "已下载音频", detail: CacheStore.human(CacheStore.musicBytes))
             }
@@ -3066,14 +3074,6 @@ struct SettingsPageView: View {
 
     private var appBuild: String {
         (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
-    }
-
-    /// 设置页里指到别的标签页的入口：走通知，根视图负责切页并把页面登记进视图树
-    private func jump(to tab: RootView.MainTab) {
-        UISelectionFeedbackGenerator().selectionChanged()
-        NotificationCenter.default.post(name: .trlaOpenTab,
-                                        object: nil,
-                                        userInfo: ["index": tab.rawValue])
     }
 
     /// 缓存上限滑块：128 MB 到 10 GB，松手才落盘（拖动过程中不反复写 UserDefaults、不重设 URLCache）

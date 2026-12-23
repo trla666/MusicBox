@@ -13,6 +13,12 @@ struct FMView: View {
     /// 页面不在前台时别跑计时器：切到别的 tab 还每 0.4 秒重绘一次就是白耗电
     var isActive: Bool = true
 
+    /// 显式给一个 init：下面全是 private 的 @State，编译器合成的 memberwise init
+    /// 会跟着降成 private，RootView 在另一个文件里就 new 不出来
+    init(isActive: Bool = true) {
+        self.isActive = isActive
+    }
+
     @ObservedObject private var player = PlayerEngine.shared
     @ObservedObject private var fm = FMStore.shared
 
