@@ -1399,8 +1399,10 @@ struct SearchPageView: View {
 
             if trimmedKeyword.isEmpty {
                 hint
+                    .transition(.opacity)
             } else if kind == .playlists {
                 playlistResultsSection
+                    .transition(.opacity)
             } else {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
@@ -1465,10 +1467,13 @@ struct SearchPageView: View {
                     // 新一批结果进来时淡入，别整块硬跳出来
                     .animation(.easeOut(duration: 0.22), value: onlineResults.count)
                 }
+                .transition(.opacity)
             }
 
             Spacer(minLength: 0)
         }
+        // 空态提示 / 结果列表之间轻轻淡入淡出，输第一个字时不再整屏跳一下
+        .animation(.easeOut(duration: 0.24), value: trimmedKeyword.isEmpty)
         .task {
             guard hotWords.isEmpty else { return }
             MusicSearchService.shared.fetchHotSearches { words in
@@ -2580,7 +2585,7 @@ struct SettingsPageView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Trla.w(0.42))
+                .foregroundStyle(Trla.ink2)
                 .padding(.horizontal, 26)
             VStack(spacing: 0) { content() }
                 .liquidGlass(radius: 22)
