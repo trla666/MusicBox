@@ -14,7 +14,7 @@ on:
 # 自己的 build job 也 cancel 掉（job 还没分到 runner 就变 cancelled，一个包都拿不到）。
 # 已经吃过两次亏，改成不 cancel、按顺序排队 —— 慢一点，但每一笔都能出包。
 concurrency:
-  group: build-${{ github.ref }}-b8
+  group: build-${{ github.ref }}-b9
   cancel-in-progress: false
 
 jobs:
