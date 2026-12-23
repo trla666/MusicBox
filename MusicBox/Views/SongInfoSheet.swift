@@ -18,6 +18,7 @@ struct SongInfoSheet: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
                     headerRow
+                    actionsRow
                     infoCard
                     commentButton
                     copyButton
@@ -44,6 +45,62 @@ struct SongInfoSheet: View {
     }
 
     // MARK: 头部
+
+    /// 看完信息常想顺手做点什么，三个最常用的动作直接摆出来，不用退回去长按
+    private var actionsRow: some View {
+        HStack(spacing: 9) {
+            actionChip(title: library.isLiked(song.id) ? "已收藏" : "收藏",
+                       icon: library.isLiked(song.id) ? "heart.fill" : "heart",
+                       active: library.isLiked(song.id)) {
+                library.ensureSong(song)
+                library.toggleLike(song.id)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            actionChip(title: song.localFile == nil ? "下载" : "已下载",
+                       icon: song.localFile == nil ? "arrow.down.circle" : "checkmark.circle.fill",
+                       active: song.localFile != nil) {
+                if song.localFile == nil {
+                    DownloadManager.shared.enqueue(song)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+            }
+            actionChip(title: "下一首插播",
+                       icon: "text.line.first.and.arrowtriangle.forward",
+                       active: false) {
+                player.playNext(song)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+        }
+    }
+
+    private func actionChip(title: String,
+                            icon: String,
+                            active: Bool,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .foregroundStyle(active ? Trla.accent : Trla.ink2)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(Trla.w(active ? 0.10 : 0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(Trla.w(active ? 0.24 : 0.10), lineWidth: 0.7)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableRow(scale: 0.97, dim: 0.92))
+    }
 
     private var headerRow: some View {
         HStack(spacing: 13) {

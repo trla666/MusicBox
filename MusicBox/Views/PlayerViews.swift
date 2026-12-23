@@ -1520,6 +1520,7 @@ private struct LyricScrollStage: View {
 
 struct QueueSheet: View {
     @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var editMode: EditMode = .inactive
@@ -1597,12 +1598,30 @@ struct QueueSheet: View {
             .liquidGlass(radius: 16, tint: isCurrent ? Trla.accent : nil)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableRow(scale: 0.992, dim: 0.94))
         .contextMenu {
             Button {
                 player.playNext(song)
             } label: {
                 Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button {
+                library.ensureSong(song)
+                library.toggleLike(song.id)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            } label: {
+                Label(library.isLiked(song.id) ? "取消收藏" : "收藏",
+                      systemImage: library.isLiked(song.id) ? "heart.slash" : "heart")
+            }
+            Button {
+                DownloadManager.shared.enqueue(song)
+            } label: {
+                Label("下载这首", systemImage: "arrow.down.circle")
+            }
+            Button {
+                UIPasteboard.general.string = "\(song.title) - \(song.artist)"
+            } label: {
+                Label("复制歌名", systemImage: "doc.on.doc")
             }
             Button(role: .destructive) {
                 player.removeFromQueue(song)
