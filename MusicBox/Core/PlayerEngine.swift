@@ -843,19 +843,32 @@ final class PlayerEngine: ObservableObject {
             self.radioMessage = nil
 
             let existing = Set(self.queue.map { $0.id })
-            var seenIDs = Set<String>()
-            var artistCount: [String: Int] = [:]
-            var picks: [Song] = []
+            // 刚听过的也别再推：从队列里滑走的歌会重新命中，听感就是「漫游在原地打转」
+            let recentPlayed = Set(LibraryStore.shared.historySongs.prefix(40).map { $0.id })
 
-            for song in collected.shuffled() {
-                guard picks.count < 8 else { break }
-                guard !existing.contains(song.id), !seenIDs.contains(song.id) else { continue }
-                guard !(song.title == seed.title && song.artist == seed.artist) else { continue }
-                let key = song.artist.isEmpty ? "未知歌手" : song.artist
-                guard artistCount[key, default: 0] < 2 else { continue }
-                artistCount[key, default: 0] += 1
-                seenIDs.insert(song.id)
-                picks.append(song)
+            func pick(careAboutRecent: Bool) -> [Song] {
+                var seenIDs = Set<String>()
+                var artistCount: [String: Int] = [:]
+                var picks: [Song] = []
+
+                for song in collected.shuffled() {
+                    guard picks.count < 8 else { break }
+                    guard !existing.contains(song.id), !seenIDs.contains(song.id) else { continue }
+                    guard !(song.title == seed.title && song.artist == seed.artist) else { continue }
+                    if careAboutRecent, recentPlayed.contains(song.id) { continue }
+                    let key = song.artist.isEmpty ? "未知歌手" : song.artist
+                    guard artistCount[key, default: 0] < 2 else { continue }
+                    artistCount[key, default: 0] += 1
+                    seenIDs.insert(song.id)
+                    picks.append(song)
+                }
+                return picks
+            }
+
+            // 先按「没听过」挑；挑不够就放宽，别为了去重把人晾在静音里
+            var picks = pick(careAboutRecent: true)
+            if picks.isEmpty {
+                picks = pick(careAboutRecent: false)
             }
 
             guard !picks.isEmpty else {
