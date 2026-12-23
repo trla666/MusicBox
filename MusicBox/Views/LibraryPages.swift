@@ -1064,11 +1064,22 @@ struct DownloadsView: View {
     @State private var confirmDelete = false
     @State private var toast: String?
 
+    /// 当前看的文件夹（就是自建歌单；nil = 全部已下载）
+    @State private var folderID: String?
+    /// 本地导入：从首页挪过来的，下载页才是它该待的地方
+    @State private var showImporter = false
+    @State private var showNewFolder = false
+    @State private var newFolderName = ""
+    @State private var folderToDelete: Playlist?
+    @State private var showAddToPlaylist = false
+
     var body: some View {
         ZStack(alignment: .bottom) {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     header
+
+                    folderStrip
 
                     if !downloads.items.isEmpty {
                         LazyVStack(spacing: 10) {
@@ -1081,14 +1092,19 @@ struct DownloadsView: View {
 
                     if library.downloadedSongs.isEmpty && downloads.items.isEmpty {
                         emptyState
-                    } else if !library.downloadedSongs.isEmpty {
+                    } else if shownSongs.isEmpty && folderID != nil {
+                        TrlaEmptyState(icon: "folder",
+                                       title: "这个文件夹里还没有下载的歌",
+                                       hint: "在上面选「全部」，对着歌单选「加到歌单」放进来")
+                            .padding(.top, 48)
+                    } else if !shownSongs.isEmpty {
                         LazyVStack(spacing: 4) {
-                            ForEach(library.downloadedSongs) { song in
+                            ForEach(shownSongs) { song in
                                 Button {
                                     if selecting {
                                         toggle(song.id)
                                     } else {
-                                        PlayerEngine.shared.togglePlay(song, queue: library.downloadedSongs)
+                                        PlayerEngine.shared.togglePlay(song, queue: shownSongs)
                                     }
                                 } label: {
                                     SongRowView(song: song,
@@ -1114,6 +1130,53 @@ struct DownloadsView: View {
             }
         }
         .trlaToast(toast)
+        .sheet(isPresented: $showImporter) {
+            SystemFilePicker(types: [.audio], allowsMultiple: true) { urls in
+                showImporter = false
+                guard !urls.isEmpty else { return }
+                library.lastImportError = nil
+                var count = 0
+                for url in urls {
+                    if library.importAudio(from: url) != nil { count += 1 }
+                }
+                showToast(count > 0 ? "已导入 \(count) 首" : (library.lastImportError ?? "导入失败"))
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showAddToPlaylist) {
+            MultiAddToPlaylistSheet(songIDs: Array(selection)) { message in
+                showAddToPlaylist = false
+                showToast(message)
+                withAnimation(.easeOut(duration: 0.18)) {
+                    selection.removeAll()
+                    selecting = false
+                }
+            }
+            .environmentObject(library)
+        }
+        .alert("新建文件夹", isPresented: $showNewFolder) {
+            TextField("文件夹名", text: $newFolderName)
+            Button("取消", role: .cancel) { newFolderName = "" }
+            Button("创建") { createFolder() }
+        } message: {
+            Text("文件夹就是自建歌单，建好以后能对着歌曲长按「加到歌单」放进来")
+        }
+        .confirmationDialog("删除文件夹「\(folderToDelete?.name ?? "")」？",
+                            isPresented: Binding(get: { folderToDelete != nil },
+                                                 set: { if !$0 { folderToDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("删除文件夹", role: .destructive) {
+                if let folderToDelete {
+                    library.deletePlaylist(folderToDelete)
+                    if folderID == folderToDelete.id { folderID = nil }
+                    showToast("已删除文件夹，歌还在")
+                }
+                folderToDelete = nil
+            }
+            Button("取消", role: .cancel) { folderToDelete = nil }
+        } message: {
+            Text("只解散这个分组，已下载的歌和文件都不动。")
+        }
         .confirmationDialog("删除 \(selection.count) 首已下载歌曲？",
                             isPresented: $confirmDelete,
                             titleVisibility: .visible) {
@@ -1124,23 +1187,155 @@ struct DownloadsView: View {
         }
     }
 
+    // MARK: - 文件夹（就是自建歌单）
+
+    /// 文件夹不是第二套体系：它就是自建歌单。
+    /// 在这儿建一个，收藏页也会多一个歌单；在家那边建的，这儿也能看见。
+    private var folders: [Playlist] {
+        library.playlists.filter { $0.id != "liked" }
+    }
+
+    private var shownSongs: [Song] {
+        let base = library.downloadedSongs
+        guard let folderID,
+              let folder = library.playlists.first(where: { $0.id == folderID }) else { return base }
+        let ids = Set(folder.songIDs)
+        return base.filter { ids.contains($0.id) }
+    }
+
+    private func downloadedCount(in folder: Playlist) -> Int {
+        let ids = Set(folder.songIDs)
+        return library.downloadedSongs.reduce(0) { $0 + (ids.contains($1.id) ? 1 : 0) }
+    }
+
+    private var folderStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                folderChip(title: "全部", count: library.downloadedSongs.count, id: nil)
+
+                ForEach(folders) { folder in
+                    folderChip(title: folder.name, count: downloadedCount(in: folder), id: folder.id)
+                }
+
+                Button {
+                    newFolderName = ""
+                    showNewFolder = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("新建")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(Trla.ink2)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Trla.w(0.06), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Trla.w(0.08), lineWidth: 0.6))
+                }
+                .buttonStyle(PressableRow(scale: 0.97, dim: 0.75))
+            }
+            .padding(.horizontal, 18)
+        }
+    }
+
+    private func folderChip(title: String, count: Int, id: String?) -> some View {
+        let active = folderID == id
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.easeOut(duration: 0.16)) {
+                folderID = id
+                // 换了文件夹，之前选中的歌就不在眼前了，别让它们被"顺手"删掉
+                selection.removeAll()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if active {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 10))
+                }
+                Text(title)
+                    .font(.system(size: 12, weight: active ? .semibold : .regular))
+                    .lineLimit(1)
+                Text("\(count)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(active ? Trla.ink2 : Trla.ink4)
+            }
+            .foregroundStyle(active ? Trla.ink : Trla.ink2)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+                Capsule().fill(active ? AnyShapeStyle(Trla.w(0.16)) : AnyShapeStyle(Trla.w(0.06)))
+            )
+            .overlay(Capsule().strokeBorder(Trla.w(active ? 0.18 : 0.08), lineWidth: 0.6))
+        }
+        .buttonStyle(PressableRow(scale: 0.97, dim: 0.8))
+        // 长按才有管理：点一下是「看」，长按才是「动它」
+        .contextMenu {
+            if let folderKey = id {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) { folderID = folderKey }
+                } label: {
+                    Label("只看这个文件夹", systemImage: "folder")
+                }
+                Button(role: .destructive) {
+                    folderToDelete = library.playlists.first(where: { $0.id == folderKey })
+                } label: {
+                    Label("删除文件夹", systemImage: "trash")
+                }
+            }
+        }
+    }
+
+    private func createFolder() {
+        let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        newFolderName = ""
+        guard !name.isEmpty else { return }
+        let folder = library.addPlaylist(name: name, songs: [])
+        withAnimation(.easeOut(duration: 0.18)) { folderID = folder.id }
+        showToast("已新建文件夹「\(folder.name)」")
+    }
+
     // MARK: - 多选
 
     private var selectionBar: some View {
         HStack(spacing: 14) {
             Button {
-                let all = Set(library.downloadedSongs.map(\.id))
+                // 只全选眼前这一屏：切了文件夹还去全选「全部」会把看不见的歌也选上
+                let all = Set(shownSongs.map(\.id))
                 withAnimation(.easeOut(duration: 0.15)) {
                     selection = (selection.count == all.count && !all.isEmpty) ? [] : all
                 }
             } label: {
-                Text(selection.count == library.downloadedSongs.count && !selection.isEmpty ? "全不选" : "全选")
+                Text(selection.count == shownSongs.count && !selection.isEmpty ? "全不选" : "全选")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Trla.ink2)
             }
             .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
 
             Spacer(minLength: 0)
+
+            Button {
+                guard !selection.isEmpty else { return }
+                showAddToPlaylist = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "text.badge.plus")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("加到歌单")
+                        .font(.system(size: 13.5, weight: .semibold))
+                }
+                .foregroundStyle(selection.isEmpty ? Trla.ink3 : Trla.ink)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(
+                    Capsule().fill(selection.isEmpty
+                                   ? AnyShapeStyle(Trla.w(0.06))
+                                   : AnyShapeStyle(Trla.w(0.12)))
+                )
+            }
+            .buttonStyle(PressableRow())
+            .disabled(selection.isEmpty)
 
             Button {
                 guard !selection.isEmpty else { return }
@@ -1254,6 +1449,23 @@ struct DownloadsView: View {
                 }
                 .buttonStyle(PressableRow(scale: 0.97, dim: 0.7))
                 .padding(.leading, 12)
+            }
+
+            // 本地导入搬到这儿：首页右上角那个 + 已经撤了，
+            // 「往手机里放歌」和「手机里放着哪些歌」本来就该在同一页
+            if !selecting {
+                Button {
+                    showImporter = true
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Trla.ink)
+                        .frame(width: 30, height: 30)
+                        .background(Trla.w(0.06), in: Circle())
+                        .overlay(Circle().strokeBorder(Trla.w(0.08), lineWidth: 0.6))
+                }
+                .buttonStyle(PressableIcon())
+                .padding(.leading, 10)
             }
         }
         .padding(.horizontal, 18)

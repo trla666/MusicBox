@@ -17,8 +17,11 @@ struct CommentSheet: View {
     @State private var error: String?
     @State private var offset = 0
     @State private var asked = false
+    /// 跨源换出来的网易云 id；nil 且 resolving 结束后才显示「不支持」
+    @State private var resolvedID: String?
+    @State private var resolvingID = true
 
-    private var songID: String? { CommentService.neteaseID(for: song) }
+    private var songID: String? { resolvedID }
     private var shown: [SongComment] { segment == 0 ? hot : latest }
 
     var body: some View {
@@ -26,7 +29,9 @@ struct CommentSheet: View {
             ZStack {
                 Trla.backdrop
 
-                if songID == nil {
+                if resolvingID {
+                    loadingCard
+                } else if songID == nil {
                     unsupported
                 } else {
                     content
@@ -45,7 +50,17 @@ struct CommentSheet: View {
         .task {
             guard !asked else { return }
             asked = true
-            load(reset: true)
+            // QQ / 酷我 / 酷狗的歌先换一个网易云 id 再查，换不到才说不支持
+            CommentService.resolveNeteaseID(for: song) { id in
+                resolvedID = id
+                resolvingID = false
+                guard id != nil else {
+                    // 面板都说没对上号了，播放页那个气泡不该还亮着
+                    CommentService.invalidate(song.id)
+                    return
+                }
+                load(reset: true)
+            }
         }
     }
 
@@ -199,11 +214,11 @@ struct CommentSheet: View {
                 .font(.system(size: 32, weight: .light))
                 .foregroundStyle(Trla.w(0.22))
 
-            Text("评论只支持网易云曲库")
+            Text("这首歌在网易云没对上号")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Trla.ink2)
 
-            Text("这首歌来自「\(song.source)」，那个平台没有公开评论接口。\n去搜索页把平台切到网易云，搜同名歌就能看评论。")
+            Text("这首歌来自「\(song.source)」，那个平台没有公开评论接口。\n已经拿「\(song.title) / \(song.artist)」去网易云找过同名的，没找到——多半是独家的翻唱或者纯音乐。")
                 .font(.system(size: 12))
                 .foregroundStyle(Trla.ink4)
                 .multilineTextAlignment(.center)

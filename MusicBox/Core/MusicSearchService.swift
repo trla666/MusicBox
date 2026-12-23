@@ -139,8 +139,12 @@ final class MusicSearchService {
     /// 但我们有 100% 跑通的 wy 脚本链路。所以先按「歌名 + 主歌手」查一次网易云，
     /// 拿到网易云 id 再交给 wy 脚本取链。
     /// completion(网易云 id, 封面)
+    ///
+    /// `requireArtistMatch`：评论那边必须传 true。只比歌名会把「同名不同人」认成同一首，
+    /// 于是 QQ 上一首没人评论的歌，会因为网易云有个同名热门翻唱而亮起一串几万条的评论。
     func findNeteaseID(title: String,
                        artist: String,
+                       requireArtistMatch: Bool = false,
                        completion: @escaping (String?, String?) -> Void) {
         let mainArtist = artist
             .components(separatedBy: CharacterSet(charactersIn: "/&、,;"))
@@ -173,6 +177,13 @@ final class MusicSearchService {
                 let cover = (item["al"] as? [String: Any])?["picUrl"] as? String
                 let name = Self.matchKey((item["name"] as? String) ?? "")
 
+                // 认人这一步只在要求的时候做：播放链路那边还要靠「近似命中」救急，
+                // 评论这边宁可不给，也不能把别人的评论贴到这首歌上
+                if requireArtistMatch {
+                    let names = Self.artistNames(of: item)
+                    guard names.contains(where: { Self.artistMatch($0, artist) }) else { continue }
+                }
+
                 if name == target {
                     Diagnostics.ok("换ID", "精确命中 id=\(sid)")
                     completion(sid, cover)
@@ -201,6 +212,35 @@ final class MusicSearchService {
             s = s.replacingOccurrences(of: mark, with: "")
         }
         return s
+    }
+
+    /// 搜索结果里的歌手名（新接口叫 ar，老接口叫 artists）
+    private static func artistNames(of item: [String: Any]) -> [String] {
+        let raw = (item["ar"] as? [[String: Any]]) ?? (item["artists"] as? [[String: Any]]) ?? []
+        return raw.compactMap { $0["name"] as? String }
+    }
+
+    /// 歌手名归一：只留主歌手，去掉 feat./合唱分隔符、空格和括号后缀
+    private static func artistKey(_ text: String) -> String {
+        var s = text.lowercased()
+        for sep in ["feat.", "feat", "ft.", "ft", "/", "&", "、", ",", "，", ";", "；", "·"] {
+            if let range = s.range(of: sep), range.lowerBound > s.startIndex {
+                s = String(s[..<range.lowerBound])
+            }
+        }
+        s = s.replacingOccurrences(of: " ", with: "")
+        for mark in ["(", ")", "（", "）", "[", "]", "【", "】"] {
+            s = s.replacingOccurrences(of: mark, with: "")
+        }
+        return s
+    }
+
+    /// 互相包含才算同一个人：「A / B」能对上 A，但「A」不会对上「A B」
+    private static func artistMatch(_ a: String, _ b: String) -> Bool {
+        let x = artistKey(a)
+        let y = artistKey(b)
+        guard !x.isEmpty, !y.isEmpty else { return false }
+        return x == y || x.contains(y) || y.contains(x)
     }
 
     private func attemptSearch(_ list: [Channel],

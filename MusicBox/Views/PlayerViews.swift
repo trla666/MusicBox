@@ -1293,7 +1293,7 @@ struct NowPlayingView: View {
                 }
             }
             .buttonStyle(PressableIcon())
-            .opacity(commentState == .none ? 0.4 : 1)
+            .opacity(commentButtonOpacity)
 
             Spacer(minLength: 0)
 
@@ -1355,6 +1355,16 @@ struct NowPlayingView: View {
         Image(systemName: commentState.hasComments ? "bubble.left.fill" : "bubble.left")
             .font(.system(size: 16.5))
             .foregroundStyle(commentState.hasComments ? Trla.accent : Trla.ink3)
+    }
+
+    /// 歌评按钮的亮度：只有真的探到评论才满亮。
+    /// 探测中和没评论都要明显暗下去，否则整首歌下来它一直在发光，看着就像坏了。
+    private var commentButtonOpacity: Double {
+        switch commentState {
+        case .some: return 1
+        case .checking: return 0.62
+        case .none: return 0.28
+        }
     }
 
     /// 睡眠定时剩余时间的一句话说法（按钮菜单里用）

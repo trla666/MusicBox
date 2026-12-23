@@ -173,8 +173,15 @@ extension CommentService {
     /// 别的平台按「歌名 + 歌手」去网易云搜一个回来，按歌缓存，滚动列表不会反复搜。
     static func resolveNeteaseID(for song: Song,
                                  completion: @escaping (String?) -> Void) {
+        // 结果直接决定界面（气泡亮不亮、面板显示评论还是「没对上号」），
+        // 统一回主线程 —— 底下几层都说不好自己在哪个队列回调
+        func reply(_ value: String?) {
+            if Thread.isMainThread { completion(value) }
+            else { DispatchQueue.main.async { completion(value) } }
+        }
+
         if let id = neteaseID(for: song) {
-            completion(id)
+            reply(id)
             return
         }
 
@@ -182,19 +189,23 @@ extension CommentService {
         let memo = idMemo[song.id]
         memoLock.unlock()
         if let memo {
-            completion(memo)
+            reply(memo)
             return
         }
 
-        MusicSearchService.shared.findNeteaseID(title: song.title, artist: song.artist) { id, _ in
+        // requireArtistMatch：评论必须认人。只比歌名会把「同名不同人」认成同一首，
+        // QQ 上一首没人评论的歌就会因为网易云有个同名热门翻唱而亮起来
+        MusicSearchService.shared.findNeteaseID(title: song.title,
+                                                artist: song.artist,
+                                                requireArtistMatch: true) { id, _ in
             guard let id, !id.isEmpty, id.allSatisfy({ $0.isNumber }) else {
-                DispatchQueue.main.async { completion(nil) }
+                reply(nil)
                 return
             }
             memoLock.lock()
             idMemo[song.id] = id
             memoLock.unlock()
-            DispatchQueue.main.async { completion(id) }
+            reply(id)
         }
     }
 
@@ -202,6 +213,12 @@ extension CommentService {
     /// 成功缓存 30 分钟；失败只缓存 3 分钟 —— 网络抖一下不能让按钮一直灰着。
     static func availability(for song: Song,
                              completion: @escaping (Availability) -> Void) {
+        // 同上：这个结果直接改 @State，必须在主线程回，否则切歌后按钮会停在上一首的亮度上
+        func reply(_ value: Availability) {
+            if Thread.isMainThread { completion(value) }
+            else { DispatchQueue.main.async { completion(value) } }
+        }
+
         memoLock.lock()
         let hit = probeMemo[song.id]
         memoLock.unlock()
@@ -209,7 +226,7 @@ extension CommentService {
         if let hit {
             let ttl: TimeInterval = hit.failed ? 180 : 1800
             if Date().timeIntervalSince(hit.at) < ttl {
-                completion(hit.value)
+                reply(hit.value)
                 return
             }
         }
@@ -217,19 +234,19 @@ extension CommentService {
         resolveNeteaseID(for: song) { id in
             guard let id else {
                 remember(song.id, .none, failed: true)
-                completion(.none)
+                reply(.none)
                 return
             }
             fetch(songID: id, offset: 0, limit: 1) { total, _, _, _, error in
                 if error != nil {
                     // 接口抽风：当成未知，短缓存后可以再试
                     remember(song.id, .none, failed: true)
-                    completion(.none)
+                    reply(.none)
                     return
                 }
                 let value: Availability = total > 0 ? .some(total) : .none
                 remember(song.id, value, failed: false)
-                completion(value)
+                reply(value)
             }
         }
     }
@@ -237,6 +254,15 @@ extension CommentService {
     private static func remember(_ key: String, _ value: Availability, failed: Bool) {
         memoLock.lock()
         probeMemo[key] = (value, Date(), failed)
+        memoLock.unlock()
+    }
+
+    /// 面板自己没对上号的时候，把这首歌的缓存一起作废，
+    /// 免得播放页那个气泡还照着旧结论亮着、点进去又是空的
+    static func invalidate(_ songID: String) {
+        memoLock.lock()
+        probeMemo.removeValue(forKey: songID)
+        idMemo.removeValue(forKey: songID)
         memoLock.unlock()
     }
 }

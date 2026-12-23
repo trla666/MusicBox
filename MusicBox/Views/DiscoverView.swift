@@ -180,19 +180,6 @@ struct DiscoverView: View {
                         .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
                 }
                 .buttonStyle(PressableIcon())
-
-                // 导入本地歌曲
-                Button {
-                    showImporter = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(Trla.ink)
-                        .frame(width: 36, height: 36)
-                        .background(Trla.bg1, in: Circle())
-                        .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
-                }
-                .buttonStyle(PressableIcon())
             }
 
             Text("一天一换，先从今天这张听起")
@@ -909,7 +896,7 @@ struct DiscoverView: View {
         TrlaEmptyState(
             icon: "square.and.arrow.down",
             title: "还没有本地歌曲",
-            hint: "点右上角 + 从「文件」选歌；\n或把音频放进「文件」→ 我的 iPhone → Trla，再点刷新",
+            hint: "点下面按钮从「文件」选歌；\n也可以在「下载」页右上角导入",
             actionTitle: "导入歌曲",
             action: { showImporter = true }
         )
