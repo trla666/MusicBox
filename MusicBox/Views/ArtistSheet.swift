@@ -95,7 +95,7 @@ struct ArtistSheet: View {
                                                     isCurrent: player.currentSong?.id == song.id,
                                                     isPlaying: player.isPlaying && player.currentSong?.id == song.id)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(PressableRow(scale: 0.994, dim: 0.94))
                                 }
                             }
                             .padding(.horizontal, 10)

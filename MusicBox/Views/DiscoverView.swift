@@ -780,7 +780,7 @@ struct DiscoverView: View {
                         } label: {
                             SongRowView(song: song, followPlayer: true)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableRow(scale: 0.994, dim: 0.94))
                     }
                 }
                 .padding(.horizontal, 10)
@@ -1121,7 +1121,7 @@ struct RecentPlaySheet: View {
                                                 isCurrent: player.currentSong?.id == song.id,
                                                 isPlaying: player.isPlaying && player.currentSong?.id == song.id)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressableRow(scale: 0.994, dim: 0.94))
                             }
                         }
                         .padding(.horizontal, 10)

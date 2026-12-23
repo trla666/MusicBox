@@ -5,6 +5,8 @@ import UIKit
 
 struct MiniPlayerView: View {
     @EnvironmentObject private var player: PlayerEngine
+    /// 长按菜单里要收藏 / 删歌，得能碰到歌库
+    @EnvironmentObject private var library: LibraryStore
     /// 迷你条上的细进度 + 跟唱那一行只跟这里走，不拖 PlayerEngine 整个刷新
     @ObservedObject private var progress = PlaybackProgress.shared
     @State private var showFullPlayer = false
@@ -124,6 +126,30 @@ struct MiniPlayerView: View {
                     DownloadManager.shared.enqueue(song)
                 } label: {
                     Label("下载这首", systemImage: "arrow.down.circle")
+                }
+                Button {
+                    library.ensureSong(song)
+                    library.toggleLike(song.id)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                } label: {
+                    Label(library.isLiked(song.id) ? "取消收藏" : "收藏",
+                          systemImage: library.isLiked(song.id) ? "heart.slash" : "heart")
+                }
+                Button {
+                    showFullPlayer = true
+                } label: {
+                    Label("打开播放页", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                // 有本地文件的才给删：跟列表里长按菜单是同一套动作
+                if song.localFile != nil {
+                    Divider()
+                    Button(role: .destructive) {
+                        let ids: Set<String> = [song.id]
+                        library.deleteDownloads(ids)
+                        DownloadManager.shared.forget(ids)
+                    } label: {
+                        Label("删除歌曲", systemImage: "trash")
+                    }
                 }
                 Button {
                     UIPasteboard.general.string = "\(song.title) - \(song.artist)"

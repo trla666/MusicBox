@@ -672,7 +672,7 @@ struct PlaylistDetailView: View {
                                             isSelected: selection.contains(song.id),
                                             followPlayer: true)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableRow(scale: 0.994, dim: 0.94))
                         }
                     }
                 }
@@ -2186,28 +2186,28 @@ struct SettingsPageView: View {
                     } label: {
                         row(icon: "music.note.list", title: "本地歌曲", detail: "\(library.songs.count) 首")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
                         jump(to: .downloads)
                     } label: {
                         row(icon: "arrow.down.circle", title: "已下载", detail: "\(library.downloadedSongs.count) 首")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
                         jump(to: .library)
                     } label: {
                         row(icon: "heart", title: "收藏", detail: "\(library.likedSongs.count) 首")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
                         showRecentPlay = true
                     } label: {
                         row(icon: "clock.arrow.circlepath", title: "最近播放", detail: "\(library.historySongs.count) 首")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
                         showStats = true
@@ -2216,7 +2216,7 @@ struct SettingsPageView: View {
                             title: "聆听统计",
                             detail: "最常听的歌手和歌")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                 }
 
                 group(title: "数据") {
@@ -2232,7 +2232,7 @@ struct SettingsPageView: View {
                             title: "导出备份",
                             detail: dataMessage ?? "歌单/收藏/历史 存成 JSON")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
                         showBackupPicker = true
@@ -2241,7 +2241,7 @@ struct SettingsPageView: View {
                             title: "从备份恢复",
                             detail: "只增不删，不覆盖现有")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                 }
 
                 group(title: "播放") {
@@ -2317,7 +2317,7 @@ struct SettingsPageView: View {
                                 ? "\(sourceEngine.availableSources.count) 个平台可用 · 点开管理"
                                 : "未加载")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                     Button {
                         showScripts = true
                     } label: {
@@ -2325,7 +2325,7 @@ struct SettingsPageView: View {
                             title: "自定义源脚本",
                             detail: "\(sourceEngine.scripts.count) 个 · 启用 \(sourceEngine.scripts.filter(\.isEnabled).count) 个")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                     Button {
                         searchBaseDraft = MusicSearchService.shared.baseURL
                         showSearchBase = true
@@ -2334,7 +2334,7 @@ struct SettingsPageView: View {
                             title: "搜索接口",
                             detail: MusicSearchService.shared.baseURL.isEmpty ? "网易云直连 · 自动" : "自定义中转")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
                         showHealth = true
@@ -2343,7 +2343,7 @@ struct SettingsPageView: View {
                             title: "音源可用性检测",
                             detail: healthSummary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                 }
 
                 group(title: "存储") {
@@ -2352,14 +2352,14 @@ struct SettingsPageView: View {
                     } label: {
                         row(icon: "internaldrive", title: "已下载音频", detail: CacheStore.human(CacheStore.musicBytes))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
                         showStorageDetail = true
                     } label: {
                         row(icon: "photo", title: "本地封面", detail: CacheStore.human(CacheStore.localCoverBytes))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
                         showStorageDetail = true
@@ -2368,7 +2368,7 @@ struct SettingsPageView: View {
                             title: "网络封面缓存",
                             detail: "\(CacheStore.human(CacheStore.coverCacheBytes)) / \(CacheStore.capLabel)")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     cacheLimitSlider
 
@@ -2381,21 +2381,21 @@ struct SettingsPageView: View {
                             title: "清空网络缓存",
                             detail: storageMessage ?? "不动下载的歌和本地封面")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
                         cleanUnusedCovers()
                     } label: {
                         row(icon: "trash", title: "清理未使用的封面", detail: "只删没被歌曲引用的")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
                         cleanCrashLog()
                     } label: {
                         row(icon: "exclamationmark.triangle", title: "清除崩溃日志", detail: "崩溃 \(crashCount) 条")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                 }
 
                 group(title: "诊断") {
@@ -2406,7 +2406,7 @@ struct SettingsPageView: View {
                             title: "自检与日志",
                             detail: SelfTest.shared.isRunning ? "检测中…" : "播不了就点这里")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                     Button {
                         UIPasteboard.general.string = Diagnostics.shared.exportText()
                     } label: {
@@ -2414,7 +2414,7 @@ struct SettingsPageView: View {
                             title: "复制日志",
                             detail: "崩溃 \(crashCount) 条")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                 }
 
                 group(title: "关于") {
@@ -2425,20 +2425,20 @@ struct SettingsPageView: View {
                             title: "更新记录",
                             detail: "这一版改了什么")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                     Button {
                         showVersionInfo = true
                     } label: {
                         row(icon: "info.circle", title: "版本", detail: appVersion)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
                     Button {
                         showPrivacy = true
                     } label: {
                         row(icon: "lock.shield", title: "隐私", detail: "无需登录 · 数据仅存本机")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                 }
 
                 Color.clear.frame(height: 8)
