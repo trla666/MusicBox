@@ -14,8 +14,9 @@ final class PlayCache {
 
     static let shared = PlayCache()
 
-    /// 默认 1GB：够几百首，也不至于把手机撑爆
-    static let defaultLimitMB = 1024
+    /// 默认 15GB：手机普遍 256G 起，1GB 只够几十首无损，边听边存很快就顶满，
+    /// 顶满之后反反复复淘汰再重下，等于白费流量。15G 能装下上千首。
+    static let defaultLimitMB = 15 * 1024
     static let limitKey = "trla.playCache.limitMB"
 
     /// 低于这个大小基本是错误页 / 试听碎片，存了也是废的
@@ -32,8 +33,18 @@ final class PlayCache {
     private var index: [String: URL] = [:]
     private var running = 0
 
-    private var limitMB: Int {
+    /// 上限（MB）。0 表示彻底关掉边听边存。
+    var limitMB: Int {
         (UserDefaults.standard.object(forKey: Self.limitKey) as? Int) ?? Self.defaultLimitMB
+    }
+
+    /// 设置页拖动条改上限：先落盘，再立刻按新上限淘汰一轮，
+    /// 不然调小了要等下一首才开始生效，看着像没反应。
+    func setLimitMB(_ value: Int) {
+        let clamped = max(0, min(value, 30 * 1024))
+        UserDefaults.standard.set(clamped, forKey: Self.limitKey)
+        if clamped == 0 { return }
+        enforceLimit()
     }
 
     private init() {

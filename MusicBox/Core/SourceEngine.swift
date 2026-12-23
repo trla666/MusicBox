@@ -35,6 +35,11 @@ final class SourceEngine: ObservableObject {
     }
     @Published var lastMessage: String?
 
+    /// 上一次成功取到地址时，到底是**哪个脚本**给的（`@name`，比如「豆包定制」「墨澜」）。
+    /// 播放页那个来源标签要显示它，不能再按「请求的是哪个平台」糊一个「原源直出」上去。
+    /// 每次 resolveMusicURL 入口清空，只有真出了地址才写。
+    private(set) var lastServedBy: String?
+
     /// 按「平台 + 歌名 + 歌手」换一个该平台可用的歌曲 ID。
     /// 聚合源脚本多数只认 ID、不认歌名，检测和跨平台取链前都得先把它换出来。
     /// 由 App 启动时装配（这里不直接依赖搜索服务，免得 Core 之间互相咬住）
@@ -623,6 +628,7 @@ final class SourceEngine: ObservableObject {
                          musicInfo: [String: Any],
                          quality: String = "320k",
                          completion: @escaping (String?, String?) -> Void) {
+        lastServedBy = nil
         // QQ 音乐的明文后端只有两档：flac 给的是真 FLAC（2000kbps），
         // 而「320k」那档反而回 48kbps 的 m4a。所以 tx 一律按 flac 要。
         func grade(_ platform: String) -> String {
@@ -987,6 +993,8 @@ final class SourceEngine: ObservableObject {
             guard let self else { return }
             if let url, !url.isEmpty {
                 self.lastMessage = nil
+                // 记下这一单是谁接的：播放页要显示「豆包定制 · 酷我」而不是「原源直出」
+                self.lastServedBy = self.displayName(for: list[index])
                 completion(url, nil)
             } else {
                 let text = message ?? "未知错误"
@@ -1007,5 +1015,12 @@ final class SourceEngine: ObservableObject {
     /// 反查某个沙盒是哪个脚本文件（沙盒本身不记文件名，排序表才对得上）
     private func scriptID(for sandbox: JSSandbox) -> String? {
         sandboxes.first { $0.value === sandbox }?.key
+    }
+
+    /// 沙盒 → 脚本自报的 `@name`。反查不到就返回 nil，显示层退回只写来源。
+    private func displayName(for sandbox: JSSandbox) -> String? {
+        guard let id = scriptID(for: sandbox) else { return nil }
+        let name = scripts.first { $0.id == id }?.name ?? ""
+        return name.isEmpty ? nil : name
     }
 }

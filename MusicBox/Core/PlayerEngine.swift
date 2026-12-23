@@ -484,6 +484,23 @@ final class PlayerEngine: ObservableObject {
         scheduleSave()
     }
 
+    /// 长按拖排序用：把 `id` 这首挪到 `targetID` 前面。
+    ///
+    /// 不用系统的编辑态（红色减号 + 三横线），那套是「无间隙行」的样式，
+    /// 压在这排带 6pt 空隙的圆角玻璃卡上会显得很脏。拖动走 onDrag/onDrop，
+    /// 每次划过一行就实时重排一次，手感跟手。
+    func moveQueue(id: String, before targetID: String) {
+        guard id != targetID,
+              let from = queue.firstIndex(where: { $0.id == id }),
+              let to = queue.firstIndex(where: { $0.id == targetID }) else { return }
+        let item = queue.remove(at: from)
+        // 取出来之后，排在后面那几首的下标都往前挪了一位
+        let insertAt = from < to ? to - 1 : to
+        guard insertAt >= 0, insertAt <= queue.count else { return }
+        queue.insert(item, at: insertAt)
+        scheduleSave()
+    }
+
     func removeQueue(atOffsets offsets: IndexSet) {
         for index in offsets.sorted(by: >) where index < queue.count {
             if queue[index].id != currentSong?.id {
@@ -662,6 +679,9 @@ final class PlayerEngine: ObservableObject {
                 return
             }
             Diagnostics.ok("播放", "拿到地址 \(url.prefix(72))")
+            // 标签只认现实：域名是谁的、脚本是谁给的，不再按「请求了哪个平台」编
+            self.resolvedVia = SourceAttribution.label(url: url,
+                                                       servedBy: SourceEngine.shared.lastServedBy)
             var resolved = song
             resolved.remoteURL = url
             self.replaceInQueue(resolved)
@@ -713,7 +733,6 @@ final class PlayerEngine: ObservableObject {
             Diagnostics.log("第0级", "4.5 秒没出声，酷我并行开抢")
             self.resolveStep2(song, sourceKey: sourceKey) { url, error in
                 if let url, !url.isEmpty {
-                    if self.resolvedVia == nil { self.resolvedVia = "酷我（抢在脚本前面）" }
                     settle(url, nil)
                 } else {
                     Diagnostics.log("第0级", "酷我并行也没成（\(error ?? "-")），继续等原源")
@@ -731,7 +750,6 @@ final class PlayerEngine: ObservableObject {
         resolveStep3(song, sourceKey: sourceKey) { [weak self] url, error in
             guard let self else { return }
             if let url, !url.isEmpty {
-                if !settled { self.resolvedVia = "原源 \(sourceKey) 直出" }
                 settle(url, nil)
             } else {
                 guard !settled else { return }
@@ -783,9 +801,8 @@ final class PlayerEngine: ObservableObject {
             Diagnostics.log("第1级", "酷我 rid 换址 rid=\(rid)")
             KuwoService.shared.resolveByRID(rid, quality: preferredQuality) { [weak self] url, _ in
                 guard let self else { return }
-                self.probe(url) { ok in
+                self.probe(url, seconds: song.duration) { ok in
                     if ok {
-                        self.resolvedVia = "酷我直链"
                         done(url, nil)
                     } else {
                         self.resolveStep2(song, sourceKey: sourceKey, done: done)
@@ -806,9 +823,8 @@ final class PlayerEngine: ObservableObject {
                                          artist: song.artist,
                                          quality: preferredQuality) { [weak self] url, _ in
             guard let self else { return }
-            self.probe(url) { ok in
+            self.probe(url, seconds: song.duration) { ok in
                 if ok {
-                    self.resolvedVia = "酷我（按歌名匹配）"
                     done(url, nil)
                 } else {
                     self.resolveStep2_5(song, sourceKey: sourceKey, done: done)
@@ -830,7 +846,6 @@ final class PlayerEngine: ObservableObject {
         }
 
         Diagnostics.log("第2.5级", "跨源换 ID：\(song.title) / \(song.artist) → 网易云")
-        resolvedVia = "跨源 → 网易云"
         MusicSearchService.shared.findNeteaseID(title: song.title, artist: song.artist) { [weak self] id, cover in
             guard let self else { return }
             guard let id, !id.isEmpty else {
@@ -855,24 +870,27 @@ final class PlayerEngine: ObservableObject {
                                             musicInfo: song.musicInfo(),
                                             quality: preferredQuality) { [weak self] url, error in
             guard let self else { return }
-            self.probe(url) { ok in
+            self.probe(url, seconds: song.duration) { ok in
                 if ok {
-                    if self.resolvedVia == nil {
-                        self.resolvedVia = "音源脚本 · \(sourceKey)"
-                    }
                     done(url, nil)
                 } else if let error, !error.isEmpty {
                     done(nil, error)
                 } else {
-                    done(nil, "音源给的地址已失效（CDN 拒绝）")
+                    done(nil, "音源给的地址已失效（CDN 拒绝，或只是一段占位提示音）")
                 }
             }
         }
     }
 
-    /// 播放前先探一下地址是否真能取到数据
-    /// 现实里脚本经常返回已经 410 的签名链接，不验证就会「转圈然后无声」
-    private func probe(_ url: String?, completion: @escaping (Bool) -> Void) {
+    /// 播放前先探一下地址是否真能取到数据，并且**顺手验一下它是不是歌**。
+    ///
+    /// 只看状态码没有任何用：酷我对「要会员 / 无版权 / 匿名请求」的歌不报错，
+    /// 直接回一段 100 KB 的「登录状态已过期」占位音频，HTTP 照样 200。
+    /// 0.80.0 装机日志里《暗星 (Live)》《take your vibes and go》落盘都是 0.10 MB，
+    /// 而真正在唱的那几首是 2.51 / 23.6 / 49.2 MB —— 差两百倍，用大小就能判死。
+    ///
+    /// 判据取码率（总长 ÷ 时长）而不是绝对大小：真歌最低 128k，占位音只有 1~2k，中间留着大余量。
+    private func probe(_ url: String?, seconds: Double, completion: @escaping (Bool) -> Void) {
         guard let url, !url.isEmpty, let link = URL(string: url) else {
             completion(false)
             return
@@ -886,16 +904,43 @@ final class PlayerEngine: ObservableObject {
                          forHTTPHeaderField: "User-Agent")
 
         Net.session.dataTask(with: request) { _, response, error in
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let ok = error == nil && (code == 200 || code == 206)
+            let http = response as? HTTPURLResponse
+            let code = http?.statusCode ?? 0
+            var ok = error == nil && (code == 200 || code == 206)
+
+            if ok, let total = Self.totalBytes(in: http), seconds >= 45 {
+                let kbps = Double(total) * 8 / seconds / 1000
+                if kbps < 64 {
+                    ok = false
+                    Diagnostics.error("验链", "疑似占位音，丢弃：\(Int(kbps))kbps（\(total) 字节 / \(Int(seconds)) 秒）")
+                }
+            }
+
             if ok {
                 Diagnostics.ok("验链", "HTTP \(code)")
-            } else {
+            } else if error != nil || !(code == 200 || code == 206) {
                 let reason = error?.localizedDescription ?? "非 200/206"
                 Diagnostics.error("验链", "HTTP \(code) \(reason)")
             }
             DispatchQueue.main.async { completion(ok) }
         }.resume()
+    }
+
+    /// 从响应头里抠出文件的真实总长度。
+    /// `Range: bytes=0-1` 会回 `Content-Range: bytes 0-1/12345678`，斜杠后面那个就是全长；
+    /// 有的 CDN 不理 Range 直接回 200，这时 Content-Length 本身就是全长。
+    private static func totalBytes(in http: HTTPURLResponse?) -> Int? {
+        guard let http else { return nil }
+        if let range = http.value(forHTTPHeaderField: "Content-Range"),
+           let slash = range.lastIndex(of: "/") {
+            let tail = range[range.index(after: slash)...].trimmingCharacters(in: .whitespaces)
+            if let n = Int(tail), n > 0 { return n }
+        }
+        if http.statusCode == 200 {
+            let len = http.expectedContentLength
+            if len > 0 { return Int(len) }
+        }
+        return nil
     }
 
     private func startPlayback(_ song: Song) {

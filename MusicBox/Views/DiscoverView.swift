@@ -29,7 +29,8 @@ struct DiscoverView: View {
     @State private var recommend: [MusicSearchService.PlaylistSummary] = []
     @State private var toplists: [MusicSearchService.PlaylistSummary] = []
     /// 每日推荐大卡的封面
-    @State private var heroImage: UIImage?
+    /// 横滑大卡的封面按 URL 各存一份，否则滑到第二张会闪成第一张的图
+    @State private var heroImages: [String: UIImage] = [:]
 
     @State private var showTags = false
     @State private var showHistory = false
@@ -71,9 +72,9 @@ struct DiscoverView: View {
                     sourceGuideCard
                 }
                 dailyHero
-                squareSection
                 toplistSection
                 newSongsSection
+                squareSection
                 Color.clear.frame(height: 8)
             }
             .padding(.top, 10)
@@ -203,93 +204,57 @@ struct DiscoverView: View {
 
     // MARK: - 每日推荐大卡（发现页主角）
 
-    /// 大卡用推荐接口的第一张；推荐还没回来时先用广场第一张顶着。
-    /// QQ 平台没有「每日推荐」（要登录态），直接用榜单第一张（巅峰榜·热歌）当主角，
-    /// 这样首页大卡和下面铺的榜都是 QQ 自己的内容，不会一点开变成网易云歌单。
-    private var heroPlaylist: MusicSearchService.PlaylistSummary? {
-        if sourcePlatform == .qq { return square.first }
-        return recommend.first ?? square.first
+    private struct HeroCard: Identifiable {
+        let id: String
+        let tag: String
+        let item: MusicSearchService.PlaylistSummary
+    }
+
+    /// 大卡一平台可以横滑看几张：每日推荐 / 榜单 / 广场各取头一张，去重。
+    /// 以前只给一张，进首页永远看到同一张封面，滑不动也就没得挑。
+    /// 这里刻意不给不同平台的混排 —— 大卡点开是按当前平台解析 ID 的，
+    /// 掺一张别的平台的歌单进去，点开就是一屏空。
+    private var heroCards: [HeroCard] {
+        var cards: [HeroCard] = []
+        var seen = Set<String>()
+
+        func add(_ item: MusicSearchService.PlaylistSummary?, _ tag: String) {
+            guard let item, !item.id.isEmpty, !seen.contains(item.id) else { return }
+            seen.insert(item.id)
+            cards.append(HeroCard(id: item.id, tag: tag, item: item))
+        }
+
+        if sourcePlatform == .qq {
+            add(square.first, "QQ 歌单广场")
+            add(toplists.first, "QQ 巅峰榜")
+        } else {
+            add(recommend.first, "每日推荐")
+            add(toplists.first, "榜单")
+            add(square.first, "歌单广场")
+        }
+        return Array(cards.prefix(3))
     }
 
     @ViewBuilder
     private var dailyHero: some View {
-        if let item = heroPlaylist {
-            Button {
-                openedPlaylist = item
-            } label: {
-                ZStack(alignment: .bottomLeading) {
-                    heroCover(url: item.cover)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 380)
-                        .clipped()
-
-                    LinearGradient(colors: [Color.black.opacity(0.06),
-                                            Color.black.opacity(0.20),
-                                            Color.black.opacity(0.82)],
-                                   startPoint: .top, endPoint: .bottom)
-
-                    VStack(alignment: .leading, spacing: 11) {
-                        Text(sourcePlatform == .qq ? "巅峰榜" : "每日推荐")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.18), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
-
-                        Text(item.name)
-                            .font(.system(size: 25, weight: .bold))
-                            .foregroundStyle(Color.white)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
-
-                        HStack(spacing: 12) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "play.fill")
-                                    .font(.system(size: 10, weight: .bold))
-                                Text("播放全部")
-                                    .font(.system(size: 12.5, weight: .semibold))
+        let cards = heroCards
+        if !cards.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(cards) { card in
+                        heroCard(card)
+                            // 上下滚动时大卡轻微缩放淡出：首屏主角有呼吸感，不是一张死贴图
+                            .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                                content
+                                    .scaleEffect(phase.isIdentity ? 1 : 0.93)
+                                    .opacity(phase.isIdentity ? 1 : 0.75)
                             }
-                            .foregroundStyle(Color.black.opacity(0.9))
-                            .padding(.horizontal, 15)
-                            .padding(.vertical, 9.5)
-                            .background(Color.white, in: Capsule())
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(heroMeta(item))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Color.white.opacity(0.74))
-                                if !item.creator.isEmpty {
-                                    Text(item.creator)
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(Color.white.opacity(0.5))
-                                        .lineLimit(1)
-                                }
-                            }
-
-                            Spacer(minLength: 0)
-                        }
                     }
-                    .padding(18)
                 }
-                .frame(height: 380)
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.8)
-                )
+                .scrollTargetLayout()
             }
-            // 这张大卡 380pt 高，缩太多像在晃，轻微压一下给个回执就够
-            .buttonStyle(PressableRow(scale: 0.985, dim: 0.96))
-            .padding(.horizontal, 18)
-            .task(id: item.cover) { loadHeroCover(item.cover) }
-            // 上下滚动时大卡轻微缩放淡出：首屏主角有呼吸感，不是一张死贴图
-            .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                content
-                    .scaleEffect(phase.isIdentity ? 1 : 0.93)
-                    .opacity(phase.isIdentity ? 1 : 0.75)
-            }
+            .scrollTargetBehavior(.viewAligned)
+            .contentMargins(.horizontal, 18, for: .scrollContent)
         } else if isLoadingSquare || !hasLoaded {
             SkeletonPulse {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -300,11 +265,85 @@ struct DiscoverView: View {
         }
     }
 
+    private func heroCard(_ card: HeroCard) -> some View {
+        let item = card.item
+        return Button {
+            openedPlaylist = item
+        } label: {
+            ZStack(alignment: .bottomLeading) {
+                heroCover(url: item.cover)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 380)
+                    .clipped()
+
+                LinearGradient(colors: [Color.black.opacity(0.06),
+                                        Color.black.opacity(0.20),
+                                        Color.black.opacity(0.82)],
+                               startPoint: .top, endPoint: .bottom)
+
+                VStack(alignment: .leading, spacing: 11) {
+                    Text(card.tag)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.18), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
+
+                    Text(item.name)
+                        .font(.system(size: 25, weight: .bold))
+                        .foregroundStyle(Color.white)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+
+                    HStack(spacing: 12) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("播放全部")
+                                .font(.system(size: 12.5, weight: .semibold))
+                        }
+                        .foregroundStyle(Color.black.opacity(0.9))
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 9.5)
+                        .background(Color.white, in: Capsule())
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(heroMeta(item))
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.white.opacity(0.74))
+                            if !item.creator.isEmpty {
+                                Text(item.creator)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(Color.white.opacity(0.5))
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(18)
+            }
+            .frame(height: 380)
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.8)
+            )
+        }
+        // 这张大卡 380pt 高，缩太多像在晃，轻微压一下给个回执就够
+        .buttonStyle(PressableRow(scale: 0.985, dim: 0.96))
+        .containerRelativeFrame(.horizontal, count: 1, spacing: 12)
+        .task(id: item.cover) { loadHeroCover(item.cover) }
+    }
+
     private func heroCover(url: String) -> some View {
         ZStack {
             Trla.w(0.07)
-            if let heroImage {
-                Image(uiImage: heroImage)
+            if let image = heroImages[url] {
+                Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
             } else {
@@ -316,13 +355,13 @@ struct DiscoverView: View {
     }
 
     private func loadHeroCover(_ url: String) {
-        guard !url.isEmpty else { return }
+        guard !url.isEmpty, heroImages[url] == nil else { return }
         if let hit = CoverCache.shared.cached(url) {
-            heroImage = hit
+            heroImages[url] = hit
             return
         }
         CoverCache.shared.load(url) { loaded in
-            if let loaded { heroImage = loaded }
+            if let loaded { heroImages[url] = loaded }
         }
     }
 

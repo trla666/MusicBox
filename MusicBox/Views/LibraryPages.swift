@@ -2229,6 +2229,8 @@ struct SettingsPageView: View {
     @AppStorage(CacheStore.limitKey) private var cacheLimitMB = CacheStore.defaultLimit.rawValue
     /// 滑块的拖动草稿：拖动只改这个，松手才写进 CacheStore
     @State private var cacheDraftMB: Double = Double(CacheStore.defaultLimit.rawValue)
+    /// 播放缓存拖动条的草稿值（GB），松手才落盘
+    @State private var playCacheDraftGB: Double = 15
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -2383,10 +2385,13 @@ struct SettingsPageView: View {
                     }
 
                     Menu {
-                        Button("关闭") { player.startSleepTimer(minutes: 0) }
-                        Button("15 分钟") { player.startSleepTimer(minutes: 15) }
-                        Button("30 分钟") { player.startSleepTimer(minutes: 30) }
-                        Button("60 分钟") { player.startSleepTimer(minutes: 60) }
+                        if player.sleepRemaining > 0 {
+                            Button("关闭定时") { player.startSleepTimer(minutes: 0) }
+                            Divider()
+                        }
+                        ForEach([30, 60, 90, 120], id: \.self) { minutes in
+                            Button("\(minutes) 分钟") { player.startSleepTimer(minutes: minutes) }
+                        }
                     } label: {
                         row(icon: "moon.zzz", title: "睡眠定时", detail: sleepText)
                     }
@@ -2409,18 +2414,10 @@ struct SettingsPageView: View {
                         showScripts = true
                     } label: {
                         row(icon: "antenna.radiowaves.left.and.right",
-                            title: "在线音源",
+                            title: "音源管理",
                             detail: sourceEngine.isLoaded
-                                ? "\(sourceEngine.availableSources.count) 个平台可用 · 点开管理"
+                                ? "\(sourceEngine.availableSources.count) 个平台可用 · \(sourceEngine.scripts.count) 个脚本（启用 \(sourceEngine.scripts.filter(\.isEnabled).count) 个）"
                                 : "未加载")
-                    }
-                    .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-                    Button {
-                        showScripts = true
-                    } label: {
-                        row(icon: "doc.text",
-                            title: "自定义源脚本",
-                            detail: "\(sourceEngine.scripts.count) 个 · 启用 \(sourceEngine.scripts.filter(\.isEnabled).count) 个")
                     }
                     .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
                     Button {
@@ -2475,9 +2472,11 @@ struct SettingsPageView: View {
                     } label: {
                         row(icon: "play.rectangle.on.rectangle",
                             title: "播放缓存",
-                            detail: "\(CacheStore.human(CacheStore.playCacheBytes)) · 听过就存")
+                            detail: "\(CacheStore.human(CacheStore.playCacheBytes)) / \(playCacheLabel) · 听过就存")
                     }
                     .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+                    playCacheSlider
 
                     cacheLimitSlider
 
@@ -2649,7 +2648,7 @@ struct SettingsPageView: View {
             现在占 \(CacheStore.human(CacheStore.playCacheBytes))，共 \(PlayCache.shared.count) 首。
 
             线上听过的歌会自动存一份在这儿，下次再听直接从本地放——省流量，也快。
-            超过 1 GB 会按「最久没听」自动淘汰。清空不影响已下载的歌。
+            超过 \(playCacheLabel) 会按「最久没听」自动淘汰。上限在下面那条滑块里改，清空不影响已下载的歌。
             """)
         }
         .alert("Trla \(appVersion)（构建 \(appBuild)）", isPresented: $showVersionInfo) {            Button("好", role: .cancel) {}
@@ -2734,8 +2733,57 @@ struct SettingsPageView: View {
         .onAppear { cacheDraftMB = Double(CacheStore.limitMB) }
     }
 
-    private var brandCard: some View {
-        HStack(spacing: 14) {
+    /// 播放缓存上限：边听边存这块现在默认 15G，手机动辄 256G 起，
+    /// 别让用户只能靠 alert 看数字、想改还得去改源码。
+    private var playCacheSlider: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("播放缓存上限")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Trla.ink2)
+                Spacer()
+                Text(playCacheLabel)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Trla.accent)
+            }
+
+            Slider(value: $playCacheDraftGB,
+                   in: 1...30,
+                   step: 1,
+                   onEditingChanged: { editing in
+                       guard !editing else { return }
+                       UISelectionFeedbackGenerator().selectionChanged()
+                       PlayCache.shared.setLimitMB(Int(playCacheDraftGB) * 1024)
+                   })
+                .tint(Trla.accent)
+
+            HStack {
+                Text("1 GB")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Trla.ink3)
+                Spacer()
+                Text("30 GB")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Trla.ink3)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .onAppear {
+            let mb = PlayCache.shared.limitMB
+            playCacheDraftGB = mb > 0 ? Double(max(1, mb / 1024)) : 1
+        }
+    }
+
+    private var playCacheLabel: String {
+        let mb = PlayCache.shared.limitMB
+        if mb <= 0 { return "已关闭" }
+        if mb >= 1024 { return "\(mb / 1024) GB" }
+        return "\(mb) MB"
+    }
+
+    private var brandCard: some View {        HStack(spacing: 14) {
             Image("BrandMark")
                 .resizable()
                 .aspectRatio(contentMode: .fill)

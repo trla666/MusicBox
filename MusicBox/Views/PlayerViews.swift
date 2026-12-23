@@ -13,27 +13,21 @@ struct MiniPlayerView: View {
     /// 迷你条第二行跟着歌词走（Aduoer / 歌一刀 都有这个开关）
     @AppStorage("trla.miniLyric") private var showMiniLyric = true
 
+    /// 手指按住进度条拖动时，本地接管这条进度，别让 0.25 秒一次的播放回调把条子拽回去
+    @State private var seeking = false
+    @State private var seekRatio: Double = 0
+
     var body: some View {
         if let song = player.currentSong {
             Button {
                 showFullPlayer = true
             } label: {
                 VStack(spacing: 0) {
-                    // 顶部细进度
+                    // 顶部细进度：可拖。热区放到 12pt，条子还是 2.5pt 那么细
                     GeometryReader { geo in
-                        let ratio = player.duration > 0
-                            ? min(max(progress.time / player.duration, 0), 1) : 0
-                        ZStack(alignment: .leading) {
-                            Trla.w(0.07)
-                            LinearGradient(colors: [Trla.accent, Trla.accent2],
-                                           startPoint: .leading, endPoint: .trailing)
-                                .frame(width: geo.size.width * ratio)
-                        }
-                        // 跟进度条一样补线性动画，不然每 0.25 秒跳一小格
-                        .animation(.linear(duration: 0.26), value: progress.time)
+                        miniSeekBar(width: geo.size.width)
                     }
-                    .frame(height: 2.5)
-                    .clipShape(Capsule())
+                    .frame(height: 12)
 
                     HStack(spacing: 11) {
                         CoverArt(song: song, size: 40, corner: 11)
@@ -168,6 +162,62 @@ struct MiniPlayerView: View {
         }
     }
 
+    /// 迷你条顶部那条 2.5pt 的进度：能按住拖。
+    ///
+    /// 以前它只是张图，想跳一段必须点开全屏播放页。现在拖动直接 seek，
+    /// 拖动期间由 `seekRatio` 接管，避免播放回调每 0.25 秒把条子拽回去。
+    private func miniSeekBar(width: CGFloat) -> some View {
+        let ratio = seeking
+            ? seekRatio
+            : (player.duration > 0 ? min(max(progress.time / player.duration, 0), 1) : 0)
+
+        return ZStack(alignment: .leading) {
+            Capsule().fill(Trla.w(0.07))
+            Capsule()
+                .fill(LinearGradient(colors: [Trla.accent, Trla.accent2],
+                                     startPoint: .leading, endPoint: .trailing))
+                .frame(width: max(0, width * ratio))
+        }
+        .frame(height: 2.5)
+        // 跟进度条一样补线性动画，不然每 0.25 秒跳一小格；拖动时不要动画，要跟手
+        .animation(seeking ? nil : .linear(duration: 0.26), value: progress.time)
+        .frame(maxHeight: .infinity)
+        .overlay(alignment: .leading) {
+            // 按住才露出的抓手：让人一眼知道这条能拖
+            if seeking {
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 9, height: 9)
+                    .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                    .offset(x: max(0, width * ratio) - 4.5)
+            }
+        }
+        .contentShape(Rectangle())
+        // 高优先级抢在 Button 的点击前面：轻点仍然进播放页，按住横拖才是 seek
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 4)
+                .onChanged { value in
+                    guard player.duration > 0 else { return }
+                    seeking = true
+                    seekRatio = min(max(value.location.x / max(width, 1), 0), 1)
+                }
+                .onEnded { value in
+                    guard player.duration > 0 else {
+                        seeking = false
+                        return
+                    }
+                    let ratio = min(max(value.location.x / max(width, 1), 0), 1)
+                    seekRatio = ratio
+                    player.seek(to: player.duration * ratio)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    // 等播放器的进度回调跟上来再松手，否则条子会先弹回去一下
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        seeking = false
+                    }
+                }
+        )
+    }
+
     /// 迷你条第二行：解析中就提示，开了歌词就显示当前那句，否则歌手
     private func miniSubtitle(_ song: Song) -> String {
         if player.isResolving { return "正在取播放地址…" }
@@ -197,6 +247,10 @@ struct NowPlayingView: View {
     @AppStorage("trla.visualizerTheme") private var themeRaw = VisualizerTheme.cosmicOcean.rawValue
     @State private var mode: Mode = .cover
     @State private var showQueue = false
+    /// 歌评入口：以前只有长按列表 / 歌曲信息面板里能打开，太深，挪到播放页底栏
+    @State private var showComments = false
+    /// 这首有没有评论（决定底栏气泡是亮还是暗）
+    @State private var commentState: CommentService.Availability = .checking
     @State private var showArtist = false
     @State private var showAlbum = false
     /// 用户手动翻歌词期间暂停自动跟随
@@ -368,6 +422,11 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showQueue) {
             QueueSheet()
         }
+        .sheet(isPresented: $showComments) {
+            if let song {
+                CommentSheet(song: song)
+            }
+        }
         .sheet(isPresented: $showArtist) {
             if let song {
                 ArtistSheet(artist: song.artist, sourceKey: song.sourceKey)
@@ -384,7 +443,23 @@ struct NowPlayingView: View {
         }
         .onAppear { refreshCoverPalette() }
         .onChange(of: player.currentSong?.id) { _, _ in refreshCoverPalette() }
+        .onChange(of: player.currentSong?.id, initial: true) { _, _ in refreshCommentState() }
         .onChange(of: themeRaw) { _, _ in refreshCoverPalette() }
+    }
+
+    /// 每次换歌轻探一下「这首有没有评论」，决定播放页那个气泡按钮亮还是暗。
+    /// 只取 total（limit=1），结果由 CommentService 缓存 30 分钟，翻来翻去不会一直打接口。
+    private func refreshCommentState() {
+        guard let song = player.currentSong else {
+            commentState = .none
+            return
+        }
+        commentState = .checking
+        CommentService.availability(for: song) { state in
+            // 探测是异步的，人可能已经切走了，别把上一首的结果盖到这首头上
+            guard player.currentSong?.id == song.id else { return }
+            commentState = state
+        }
     }
 
     /// 封面 ↔ 歌词。真正的内容切换只有这两个方向，集中在入口里，
@@ -557,11 +632,11 @@ struct NowPlayingView: View {
         }
     }
 
+    /// 来源标签现在长这样：「豆包定制 · 酷我」「墨澜 · 网易云」「酷我」「本地文件」。
+    /// 已经是短的，不用再削；兜底把老格式的「音源脚本 · 」前缀去掉。
     private func shortSource(_ via: String) -> String {
-        if via.contains("本地") { return "本地文件" }
-        if via.contains("酷我") { return "酷我" }
-        if via.contains("网易云") { return "网易云" }
-        return via.replacingOccurrences(of: "音源脚本 · ", with: "脚本 ")
+        via.replacingOccurrences(of: "音源脚本 · ", with: "")
+           .replacingOccurrences(of: "[聚合音源]", with: "")
     }
 
     private func metaChip(icon: String, text: String) -> some View {
@@ -1207,6 +1282,21 @@ struct NowPlayingView: View {
 
             Spacer(minLength: 0)
 
+            // 歌评：有评论就亮成品牌色并带条数，没有就压暗。
+            // 探测中给个中间态，别一上来就一片黑让人以为坏了。
+            Button {
+                closePopups()
+                showComments = true
+            } label: {
+                barCircle(active: commentState.hasComments) {
+                    commentIcon
+                }
+            }
+            .buttonStyle(PressableIcon())
+            .opacity(commentState == .none ? 0.4 : 1)
+
+            Spacer(minLength: 0)
+
             Button {
                 guard let song else { return }
                 closePopups()
@@ -1218,6 +1308,29 @@ struct NowPlayingView: View {
                 }
             }
             .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
+
+            Spacer(minLength: 0)
+
+            // 睡眠定时：后端一直有，就是入口藏在设置页深处，这里挪到手指边上
+            Menu {
+                if player.sleepRemaining > 0 {
+                    Button("关闭定时（剩 \(sleepLabel)）") { player.startSleepTimer(minutes: 0) }
+                    Divider()
+                }
+                ForEach([30, 60, 90, 120], id: \.self) { minutes in
+                    Button("\(minutes) 分钟") {
+                        player.startSleepTimer(minutes: minutes)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    }
+                }
+            } label: {
+                barCircle(active: player.sleepRemaining > 0) {
+                    Image(systemName: player.sleepRemaining > 0 ? "moon.fill" : "moon")
+                        .font(.system(size: 16.5))
+                        .foregroundStyle(player.sleepRemaining > 0 ? Trla.accent : Trla.ink3)
+                }
+            }
+            .buttonStyle(PressableIcon())
 
             Spacer(minLength: 0)
 
@@ -1233,8 +1346,22 @@ struct NowPlayingView: View {
             }
             .buttonStyle(PressableIcon())
         }
-        .padding(.horizontal, 40)
+        .padding(.horizontal, 22)
         .padding(.top, 8)
+    }
+
+    @ViewBuilder
+    private var commentIcon: some View {
+        Image(systemName: commentState.hasComments ? "bubble.left.fill" : "bubble.left")
+            .font(.system(size: 16.5))
+            .foregroundStyle(commentState.hasComments ? Trla.accent : Trla.ink3)
+    }
+
+    /// 睡眠定时剩余时间的一句话说法（按钮菜单里用）
+    private var sleepLabel: String {
+        let seconds = max(0, player.sleepRemaining)
+        if seconds >= 60 { return "\(seconds / 60) 分钟" }
+        return "\(seconds) 秒"
     }
 
     private var isLiked: Bool {
@@ -1523,7 +1650,8 @@ struct QueueSheet: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
 
-    @State private var editMode: EditMode = .inactive
+    /// 正在被拖的那首。DropDelegate 拿不到拖拽源，只能从这里读。
+    @State private var draggingID: String?
 
     var body: some View {
         NavigationStack {
@@ -1531,29 +1659,44 @@ struct QueueSheet: View {
                 Trla.backdrop
 
                 List {
-                    ForEach(player.queue) { song in
-                        row(song)
+                    ForEach(Array(player.queue.enumerated()), id: \.element.id) { index, song in
+                        row(song, number: index + 1)
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 2, leading: 10, bottom: 2, trailing: 10))
+                            .listRowInsets(EdgeInsets(top: 3, leading: 12, bottom: 3, trailing: 12))
+                            // 左滑直接删，不用先进编辑态
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    remove(song)
+                                } label: {
+                                    Label("移除", systemImage: "trash")
+                                }
+                            }
+                            // 长按即拖，划过哪一行就重排到哪一行
+                            .onDrag {
+                                draggingID = song.id
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                return NSItemProvider(object: song.id as NSString)
+                            }
+                            .onDrop(of: [.text],
+                                    delegate: QueueDropDelegate(
+                                        targetID: song.id,
+                                        dragging: { draggingID },
+                                        onEnter: { id in
+                                            withAnimation(.easeInOut(duration: 0.16)) {
+                                                player.moveQueue(id: id, before: song.id)
+                                            }
+                                        },
+                                        onFinish: { draggingID = nil }
+                                    ))
                     }
-                    .onMove { player.moveQueue(from: $0, to: $1) }
-                    .onDelete { player.removeQueue(atOffsets: $0) }
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .environment(\.editMode, $editMode)
             }
             .navigationTitle("播放队列 \(player.queue.count) 首")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(editMode == .active ? "完成" : "排序") {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            editMode = editMode == .active ? .inactive : .active
-                        }
-                    }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("收起") { dismiss() }
                 }
@@ -1562,15 +1705,42 @@ struct QueueSheet: View {
         .preferredColorScheme(.dark)
     }
 
+    private func remove(_ song: Song) {
+        guard song.id != player.currentSong?.id else {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
+        withAnimation(.easeOut(duration: 0.2)) {
+            player.removeFromQueue(song)
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
     @ViewBuilder
-    private func row(_ song: Song) -> some View {
+    private func row(_ song: Song, number: Int) -> some View {
         let isCurrent = song.id == player.currentSong?.id
 
         Button {
             player.togglePlay(song, queue: player.queue)
         } label: {
-            HStack(spacing: 11) {
-                CoverArt(song: song, size: 42, corner: 10)
+            HStack(spacing: 10) {
+                // 序号：当前在播那首换成声波，其余显示两位等宽编号
+                Group {
+                    if isCurrent {
+                        Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Trla.accent)
+                            .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                    } else {
+                        Text("\(number)")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Trla.ink4)
+                    }
+                }
+                .frame(width: 24)
+
+                CoverArt(song: song, size: 44, corner: 10)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(song.title)
@@ -1585,16 +1755,14 @@ struct QueueSheet: View {
 
                 Spacer(minLength: 6)
 
-                if isCurrent {
-                    Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Trla.accent)
-                        // 只在真的在播时起伏，暂停就停住，别让静止页面还在动
-                        .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
-                }
+                Text(Self.shortDuration(song.duration))
+                    .font(.system(size: 11, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Trla.ink4)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .frame(height: 64)
             .liquidGlass(radius: 16, tint: isCurrent ? Trla.accent : nil)
             .contentShape(Rectangle())
         }
@@ -1624,10 +1792,39 @@ struct QueueSheet: View {
                 Label("复制歌名", systemImage: "doc.on.doc")
             }
             Button(role: .destructive) {
-                player.removeFromQueue(song)
+                remove(song)
             } label: {
                 Label("从队列移除", systemImage: "trash")
             }
         }
+    }
+
+    /// 时长：0:00 表示还不知道，就别印一个假的 0:00 上去
+    private static func shortDuration(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 1 else { return "--:--" }
+        let total = Int(seconds)
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// 队列拖拽的落点代理：划进哪一行，就把手里那首挪到那行前面
+private struct QueueDropDelegate: DropDelegate {
+    let targetID: String
+    let dragging: () -> String?
+    let onEnter: (String) -> Void
+    let onFinish: () -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let id = dragging(), id != targetID else { return }
+        onEnter(id)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        onFinish()
+        return true
     }
 }

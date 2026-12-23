@@ -13,8 +13,17 @@ struct SongComment: Identifiable, Hashable {
 }
 
 /// 网易云评论：只读、不需要登录。
-/// 别的平台（QQ / 酷我 / 酷狗）没有公开评论接口，这里就诚实地只做网易云曲库。
+/// 别的平台（QQ / 酷我 / 酷狗）没有公开评论接口，这里就诚实地只做网易云曲库；
+/// 但这些平台的歌**在网易云几乎都有同一首**，所以先拿「歌名 + 歌手」换一个网易云 id，
+/// 换了再查 —— 播放页那个小气泡按钮才不至于对 QQ 的歌一律变灰。
 enum CommentService {
+
+    /// 播放页小气泡按钮的三态
+    enum Availability: Equatable {
+        case checking          // 正在探测
+        case none              // 这首歌在网易云没人评论
+        case some(Int)         // 有 N 条
+    }
 
     /// 能查评论的网易云歌曲 id；查不了就返回 nil，UI 老老实实显示不支持
     static func neteaseID(for song: Song) -> String? {
@@ -147,5 +156,95 @@ enum CommentService {
             return String(format: "%.1f万", Double(value) / 10_000)
         }
         return "\(value)"
+    }
+}
+
+// MARK: - 跨源换 ID 与「有没有评论」轻探测
+
+extension CommentService {
+
+    private static let memoLock = NSLock()
+    /// song.id → 网易云 id
+    private static var idMemo: [String: String] = [:]
+    /// song.id → 探测结果（带时间戳，失败只缓存 3 分钟）
+    private static var probeMemo: [String: (value: Availability, at: Date, failed: Bool)] = [:]
+
+    /// 这首歌对应的网易云 id：本来就是网易云的直接给；
+    /// 别的平台按「歌名 + 歌手」去网易云搜一个回来，按歌缓存，滚动列表不会反复搜。
+    static func resolveNeteaseID(for song: Song,
+                                 completion: @escaping (String?) -> Void) {
+        if let id = neteaseID(for: song) {
+            completion(id)
+            return
+        }
+
+        memoLock.lock()
+        let memo = idMemo[song.id]
+        memoLock.unlock()
+        if let memo {
+            completion(memo)
+            return
+        }
+
+        MusicSearchService.shared.findNeteaseID(title: song.title, artist: song.artist) { id, _ in
+            guard let id, !id.isEmpty, id.allSatisfy({ $0.isNumber }) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            memoLock.lock()
+            idMemo[song.id] = id
+            memoLock.unlock()
+            DispatchQueue.main.async { completion(id) }
+        }
+    }
+
+    /// 只看「有没有评论、多少条」，不拉正文（limit=1）。
+    /// 成功缓存 30 分钟；失败只缓存 3 分钟 —— 网络抖一下不能让按钮一直灰着。
+    static func availability(for song: Song,
+                             completion: @escaping (Availability) -> Void) {
+        memoLock.lock()
+        let hit = probeMemo[song.id]
+        memoLock.unlock()
+
+        if let hit {
+            let ttl: TimeInterval = hit.failed ? 180 : 1800
+            if Date().timeIntervalSince(hit.at) < ttl {
+                completion(hit.value)
+                return
+            }
+        }
+
+        resolveNeteaseID(for: song) { id in
+            guard let id else {
+                remember(song.id, .none, failed: true)
+                completion(.none)
+                return
+            }
+            fetch(songID: id, offset: 0, limit: 1) { total, _, _, _, error in
+                if error != nil {
+                    // 接口抽风：当成未知，短缓存后可以再试
+                    remember(song.id, .none, failed: true)
+                    completion(.none)
+                    return
+                }
+                let value: Availability = total > 0 ? .some(total) : .none
+                remember(song.id, value, failed: false)
+                completion(value)
+            }
+        }
+    }
+
+    private static func remember(_ key: String, _ value: Availability, failed: Bool) {
+        memoLock.lock()
+        probeMemo[key] = (value, Date(), failed)
+        memoLock.unlock()
+    }
+}
+
+extension CommentService.Availability {
+    /// 有评论 → 播放页气泡亮成品牌色
+    var hasComments: Bool {
+        if case .some = self { return true }
+        return false
     }
 }
