@@ -118,7 +118,7 @@ final class PlayerEngine: ObservableObject {
         case off        // 顺序播放：播完队尾就停
         case all        // 列表循环
         case one        // 单曲循环
-        case radio      // 漫游：队尾按当前歌手接着推
+        case radio      // 漫游：队尾按这歌的口味接着推
 
         var id: String { rawValue }
 
@@ -147,7 +147,7 @@ final class PlayerEngine: ObservableObject {
             case .off: return "播完就停"
             case .all: return "播完回到第一首"
             case .one: return "这首一直重播"
-            case .radio: return "队尾自动推同歌手"
+            case .radio: return "按这歌的口味一直推"
             }
         }
     }
@@ -828,40 +828,108 @@ final class PlayerEngine: ObservableObject {
         }
     }
 
-    /// 队列放完了：拿当前这首的歌手去搜一批，接在队尾接着放
-    /// 网易云「私人漫游」、QQ「电台」都是这个思路，用户不用自己找歌
+    /// 队列放完了：按这首的「口味」多路找歌，接在队尾接着放。
+    /// 以前只拿歌手一个种子去搜，听两轮就全是同一个人；现在三个来源混着来：
+    /// 当前歌手、队列里另一位歌手、歌名里的风格词，各搜一批再打散挑，
+    /// 同一歌手最多进两首，尽量别让漫游听成单曲循环。
     private func continueRadio() {
         guard let seed = currentSong else { pause(); return }
-        let keyword = seed.artist.isEmpty ? seed.title : seed.artist
-        guard !keyword.isEmpty else { pause(); return }
+        let seeds = radioSeeds(for: seed)
+        guard !seeds.isEmpty else { pause(); return }
 
         isRadioLoading = true
-        radioMessage = "正在接着为你找歌…"
-        Diagnostics.log("漫游", "队尾续歌，种子=\(keyword)")
+        radioMessage = "按「\(seeds[0])」的口味接着找…"
+        Diagnostics.log("漫游", "队尾续歌，种子=\(seeds.joined(separator: " / "))")
 
-        MusicSearchService.shared.search(keyword: keyword,
-                                         limit: 24,
-                                         offset: 0,
-                                         platform: .netease) { [weak self] results, error in
+        let lock = NSLock()
+        var collected: [Song] = []
+        let group = DispatchGroup()
+
+        for keyword in seeds {
+            group.enter()
+            MusicSearchService.shared.search(keyword: keyword,
+                                            limit: 20,
+                                            offset: 0,
+                                            platform: .netease) { results, error in
+                lock.lock()
+                collected.append(contentsOf: results ?? [])
+                lock.unlock()
+                if let error {
+                    Diagnostics.error("漫游", "种子「\(keyword)」没搜到：\(error)")
+                }
+                group.leave()
+            }
+        }
+
+        group.notify(queue: .main) { [weak self] in
             guard let self else { return }
             self.isRadioLoading = false
             self.radioMessage = nil
 
             let existing = Set(self.queue.map { $0.id })
-            let picks = Array((results ?? [])
-                .filter { !existing.contains($0.id) && $0.title != seed.title }
-                .prefix(8))
+            var seenIDs = Set<String>()
+            var artistCount: [String: Int] = [:]
+            var picks: [Song] = []
+
+            for song in collected.shuffled() {
+                guard picks.count < 8 else { break }
+                guard !existing.contains(song.id), !seenIDs.contains(song.id) else { continue }
+                guard !(song.title == seed.title && song.artist == seed.artist) else { continue }
+                let key = song.artist.isEmpty ? "未知歌手" : song.artist
+                guard artistCount[key, default: 0] < 2 else { continue }
+                artistCount[key, default: 0] += 1
+                seenIDs.insert(song.id)
+                picks.append(song)
+            }
 
             guard !picks.isEmpty else {
-                Diagnostics.error("漫游", "没搜到新歌（\(error ?? "空结果")）")
+                Diagnostics.error("漫游", "多路种子都没找到新歌")
                 self.pause()
                 return
             }
 
             self.queue.append(contentsOf: picks)
-            Diagnostics.ok("漫游", "续了 \(picks.count) 首")
+            Diagnostics.ok("漫游", "续了 \(picks.count) 首，\(Set(picks.map { $0.artist }).count) 个歌手")
             self.play(picks[0])
         }
+    }
+
+    /// 漫游种子：当前歌手 + 队列里另一位歌手 + 歌名里的风格词
+    private func radioSeeds(for seed: Song) -> [String] {
+        var seeds: [String] = []
+        if !seed.artist.isEmpty { seeds.append(seed.artist) }
+
+        if let other = queue.map({ $0.artist })
+            .filter({ !$0.isEmpty && $0 != seed.artist })
+            .randomElement() {
+            seeds.append(other)
+        }
+
+        if let word = Self.styleKeyword(from: seed.title), !seeds.contains(word) {
+            seeds.append(word)
+        }
+
+        if seeds.isEmpty, !seed.title.isEmpty { seeds.append(seed.title) }
+        return Array(seeds.prefix(3))
+    }
+
+    /// 从歌名里剥一个能当搜索词的部分：「晴天 (Live版)」→「晴天」，「夜曲 - 伴奏」→「夜曲」
+    static func styleKeyword(from title: String) -> String? {
+        var text = title
+        for pair in [("(", ")"), ("（", "）"), ("[", "]"), ("【", "】")] {
+            while let start = text.range(of: pair.0)?.lowerBound,
+                  let end = text.range(of: pair.1, range: start..<text.endIndex)?.upperBound {
+                text.removeSubrange(start..<end)
+            }
+        }
+        if let dash = text.range(of: " - ") {
+            text = String(text[text.startIndex..<dash.lowerBound])
+        }
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = cleaned.lowercased()
+        let noise = ["伴奏", "纯音乐", "remix", "live", "demo", "inst"]
+        guard cleaned.count >= 2, !noise.contains(where: { lower.contains($0) }) else { return nil }
+        return cleaned
     }
 
     func previous() {

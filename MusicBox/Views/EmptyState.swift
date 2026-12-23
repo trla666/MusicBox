@@ -13,9 +13,14 @@ struct TrlaEmptyState: View {
     var secondaryAction: (() -> Void)? = nil
     var tint: Color = Trla.accent
 
+    @State private var appeared = false
+    @State private var breathing = false
+
     var body: some View {
         VStack(spacing: 13) {
             badge
+                .scaleEffect(appeared ? (breathing ? 1.015 : 1.0) : 0.88)
+                .opacity(appeared ? 1 : 0)
 
             Text(title)
                 .font(.system(size: 14, weight: .semibold))
@@ -67,6 +72,18 @@ struct TrlaEmptyState: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 24)
+        .offset(y: appeared ? 0 : 10)
+        .opacity(appeared ? 1 : 0)
+        .onAppear {
+            guard !appeared else { return }
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) {
+                appeared = true
+            }
+            // 光晕极缓地呼吸一次一个来回，静止的空态也不会像一张贴图
+            withAnimation(.easeInOut(duration: 2.6).repeatForever(autoreverses: true)) {
+                breathing = true
+            }
+        }
     }
 
     private var badge: some View {

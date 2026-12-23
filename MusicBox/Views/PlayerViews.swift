@@ -183,6 +183,8 @@ struct NowPlayingView: View {
     /// 底部一行回执（「已打开随机播放」这种）
     @State private var toastText: String?
     @State private var toastWork: DispatchWorkItem?
+    /// 封面左右拖动的实时位移：松手就回弹，滑够了才切歌
+    @State private var coverDragX: CGFloat = 0
 
     enum Mode { case cover, lyrics }
 
@@ -649,6 +651,25 @@ struct NowPlayingView: View {
                     .shadow(color: .black.opacity(0.55), radius: 34, y: 20)
                     .scaleEffect(player.isPlaying ? 1.0 : 0.965)
                     .animation(.easeInOut(duration: 0.6), value: player.isPlaying)
+                    // 封面左右拖着能切歌：拖动时跟手（带阻尼），松手回弹
+                    .offset(x: coverDragX * 0.35)
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 26)
+                            .onChanged { value in
+                                guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                                coverDragX = max(-90, min(90, value.translation.width))
+                            }
+                            .onEnded { value in
+                                let dx = value.translation.width
+                                let horizontal = abs(dx) > abs(value.translation.height)
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                                    coverDragX = 0
+                                }
+                                guard horizontal, abs(dx) > 64 else { return }
+                                closePopups()
+                                if dx < 0 { player.next() } else { player.previous() }
+                            }
+                    )
                     .contextMenu {
                         Button {
                             library.ensureSong(song)

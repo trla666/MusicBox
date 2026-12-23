@@ -1450,6 +1450,8 @@ struct SearchPageView: View {
                         }
                     }
                     .padding(.bottom, 20)
+                    // 新一批结果进来时淡入，别整块硬跳出来
+                    .animation(.easeOut(duration: 0.22), value: onlineResults.count)
                 }
             }
 
@@ -2117,11 +2119,8 @@ struct SettingsPageView: View {
     @AppStorage("trla.miniLyric") private var showMiniLyric = true
     @AppStorage(TrlaAppearance.defaultsKey) private var appearanceRaw = TrlaAppearance.dark.rawValue
     @AppStorage(CacheStore.limitKey) private var cacheLimitMB = CacheStore.defaultLimit.rawValue
-
-    /// 当前缓存上限档位（读写 UserDefaults 那一份，保证和 CacheStore 一致）
-    private var cacheLimit: CacheStore.Limit {
-        CacheStore.Limit(rawValue: cacheLimitMB) ?? CacheStore.defaultLimit
-    }
+    /// 滑块的拖动草稿：拖动只改这个，松手才写进 CacheStore
+    @State private var cacheDraftMB: Double = Double(CacheStore.defaultLimit.rawValue)
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -2297,23 +2296,9 @@ struct SettingsPageView: View {
                     row(icon: "photo", title: "本地封面", detail: CacheStore.human(CacheStore.localCoverBytes))
                     row(icon: "square.stack.3d.down.right",
                         title: "网络封面缓存",
-                        detail: "\(CacheStore.human(CacheStore.coverCacheBytes)) / \(cacheLimit.label)")
+                        detail: "\(CacheStore.human(CacheStore.coverCacheBytes)) / \(CacheStore.capLabel)")
 
-                    Button {
-                        let all = CacheStore.Limit.allCases
-                        let index = all.firstIndex(of: cacheLimit) ?? 0
-                        let next = all[(index + 1) % all.count]
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            cacheLimitMB = next.rawValue
-                            CoverCache.shared.applyDiskLimit(next.bytes)
-                        }
-                    } label: {
-                        row(icon: "slider.horizontal.3",
-                            title: "缓存上限",
-                            detail: "\(cacheLimit.label) · 点一下换档")
-                    }
-                    .buttonStyle(.plain)
+                    cacheLimitSlider
 
                     Button {
                         CacheStore.clearCoverCache()
@@ -2429,6 +2414,51 @@ struct SettingsPageView: View {
 
     private var appVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
+    }
+
+    /// 缓存上限滑块：128 MB 到 10 GB，松手才落盘（拖动过程中不反复写 UserDefaults、不重设 URLCache）
+    private var cacheLimitSlider: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(Trla.accent)
+                    .frame(width: 20)
+                Text("缓存上限")
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(Trla.ink)
+                Spacer(minLength: 6)
+                Text(CacheStore.label(forMB: Int(cacheDraftMB)))
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Trla.accent)
+            }
+
+            Slider(value: $cacheDraftMB,
+                   in: Double(CacheStore.minMB)...Double(CacheStore.maxMB),
+                   step: Double(CacheStore.stepMB),
+                   onEditingChanged: { editing in
+                       guard !editing else { return }
+                       UISelectionFeedbackGenerator().selectionChanged()
+                       let mb = Int(cacheDraftMB)
+                       CacheStore.limitMB = mb
+                       cacheLimitMB = mb
+                   })
+                .tint(Trla.accent)
+
+            HStack {
+                Text("128 MB")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Trla.ink3)
+                Spacer()
+                Text("10 GB")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Trla.ink3)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .onAppear { cacheDraftMB = Double(CacheStore.limitMB) }
     }
 
     private var brandCard: some View {

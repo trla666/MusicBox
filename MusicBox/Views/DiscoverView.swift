@@ -267,6 +267,12 @@ struct DiscoverView: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 18)
             .task(id: item.cover) { loadHeroCover(item.cover) }
+            // 上下滚动时大卡轻微缩放淡出：首屏主角有呼吸感，不是一张死贴图
+            .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                content
+                    .scaleEffect(phase.isIdentity ? 1 : 0.93)
+                    .opacity(phase.isIdentity ? 1 : 0.75)
+            }
         } else if isLoadingSquare || !hasLoaded {
             SkeletonPulse {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)

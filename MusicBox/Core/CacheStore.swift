@@ -12,42 +12,66 @@ enum CacheStore {
 
     // MARK: - 上限档位
 
+    /// 常用刻度。设置页是滑块，这些档位只是拖到附近时的手感落点，不再靠「点一下换一档」。
     enum Limit: Int, CaseIterable, Identifiable {
         case mb128 = 128
         case mb256 = 256
         case mb512 = 512
         case gb1 = 1024
         case gb2 = 2048
+        case gb5 = 5120
+        case gb8 = 8192
+        case gb10 = 10240
 
         var id: Int { rawValue }
 
-        var label: String {
-            rawValue >= 1024 ? "\(rawValue / 1024) GB" : "\(rawValue) MB"
-        }
+        var label: String { CacheStore.label(forMB: rawValue) }
 
         var bytes: Int { rawValue * 1024 * 1024 }
     }
 
     static let limitKey = "trla.cacheLimitMB"
-    static let defaultLimit: Limit = .mb256
+    static let defaultLimit: Limit = .mb512
 
-    static var limit: Limit {
+    /// 滑块范围：128 MB 到 10 GB，每格 128 MB（所以 1/2/5/8/10 GB 都能精确落上）
+    static let minMB = 128
+    static let maxMB = 10 * 1024
+    static let stepMB = 128
+
+    static func clampMB(_ mb: Int) -> Int { min(max(mb, minMB), maxMB) }
+
+    /// 当前上限（MB）。旧版本存的值可能不在新档位里，这里一律按范围夹住，不会读回 0。
+    static var limitMB: Int {
         get {
             let raw = UserDefaults.standard.integer(forKey: limitKey)
-            return Limit(rawValue: raw) ?? defaultLimit
+            return raw > 0 ? clampMB(raw) : defaultLimit.rawValue
         }
         set {
-            UserDefaults.standard.set(newValue.rawValue, forKey: limitKey)
-            CoverCache.shared.applyDiskLimit(newValue.bytes)
+            let value = clampMB(newValue)
+            UserDefaults.standard.set(value, forKey: limitKey)
+            CoverCache.shared.applyDiskLimit(value * 1024 * 1024)
             enforceLimitIfNeeded()
         }
     }
 
-    /// 切到下一档（点一下就换，不弹菜单：只有五档，而且按钮上写着当前值）
-    static func cycleLimit() {
-        let all = Limit.allCases
-        let index = all.firstIndex(of: limit) ?? 0
-        limit = all[(index + 1) % all.count]
+    static var capBytes: Int { limitMB * 1024 * 1024 }
+
+    static var capLabel: String { label(forMB: limitMB) }
+
+    static func label(forMB mb: Int) -> String {
+        guard mb >= 1024 else { return "\(mb) MB" }
+        let gb = Double(mb) / 1024
+        return gb == gb.rounded() ? "\(Int(gb)) GB" : String(format: "%.1f GB", gb)
+    }
+
+    /// 兼容旧调用点（返回最接近的一档）
+    static var limit: Limit {
+        get { Limit(rawValue: limitMB) ?? nearestLimit(toMB: limitMB) }
+        set { limitMB = newValue.rawValue }
+    }
+
+    static func nearestLimit(toMB mb: Int) -> Limit {
+        Limit.allCases.min(by: { abs($0.rawValue - mb) < abs($1.rawValue - mb) }) ?? defaultLimit
     }
 
     // MARK: - 三块空间
@@ -78,11 +102,11 @@ enum CacheStore {
 
     /// 超上限就清。只在启动时调一次，不做定时任务（省电，也避免边听边被清）。
     static func enforceLimitIfNeeded() {
-        let cap = limit.bytes
+        let cap = capBytes
         let used = CoverCache.shared.diskUsage
         guard used > cap else { return }
         CoverCache.shared.clearDisk()
-        Diagnostics.log("缓存", "网络封面缓存 \(human(used)) 超过上限 \(limit.label)，已清空")
+        Diagnostics.log("缓存", "网络封面缓存 \(human(used)) 超过上限 \(capLabel)，已清空")
     }
 
     // MARK: - 工具

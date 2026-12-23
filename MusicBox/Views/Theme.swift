@@ -291,8 +291,7 @@ final class CoverCache {
     /// 容量可改、可清空，和本地数据（Music / Covers）分得清清楚楚。
     /// 容量初值从 UserDefaults 读，之后随时可以 applyDiskLimit 改。
     static let diskCache: URLCache = {
-        let mb = UserDefaults.standard.integer(forKey: CacheStore.limitKey)
-        let cap = (mb <= 0 ? CacheStore.defaultLimit.rawValue : mb) * 1024 * 1024
+        let cap = CacheStore.capBytes
         return URLCache(memoryCapacity: 32 * 1024 * 1024,
                         diskCapacity: cap,
                         diskPath: "trla_cover")

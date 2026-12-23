@@ -105,6 +105,8 @@ struct OnlinePlaylistView: View {
     @State private var isLoading = true
     @State private var errorText: String?
     @State private var toast: String?
+    /// 进页时整体轻轻上浮淡入，别从一张死图上硬切
+    @State private var appeared = false
 
     var body: some View {
         ZStack {
@@ -127,6 +129,9 @@ struct OnlinePlaylistView: View {
                     Color.clear.frame(height: 90)
                 }
                 .padding(.top, 6)
+                .opacity(appeared ? 1 : 0)
+                .offset(y: appeared ? 0 : 14)
+                .animation(.easeOut(duration: 0.25), value: songs.count)
             }
 
             VStack {
@@ -147,6 +152,10 @@ struct OnlinePlaylistView: View {
             }
         }
         .task { load() }
+        .onAppear {
+            guard !appeared else { return }
+            withAnimation(.spring(response: 0.46, dampingFraction: 0.9)) { appeared = true }
+        }
     }
 
     // MARK: - 组件
