@@ -143,7 +143,7 @@ struct OnlinePlaylistView: View {
             if let toast {
                 Text(toast)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Trla.ink)
+                    .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Capsule())
@@ -169,7 +169,8 @@ struct OnlinePlaylistView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Trla.ink)
                     .frame(width: 36, height: 36)
-                    .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
+                    .background(Trla.bg1, in: Circle())
+                    .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
             }
             .buttonStyle(.plain)
 
@@ -189,7 +190,8 @@ struct OnlinePlaylistView: View {
         .padding(.top, 8)
         .padding(.bottom, 6)
         .background(
-            LinearGradient(colors: [Color.black.opacity(0.75), Color.black.opacity(0)],
+            // 浅色下这层不能再用黑：整条状态栏会横着一条黑带
+            LinearGradient(colors: [Trla.scrim.opacity(0.75), Trla.scrim.opacity(0)],
                            startPoint: .top, endPoint: .bottom)
             .ignoresSafeArea(edges: .top)
         )

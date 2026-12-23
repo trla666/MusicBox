@@ -42,6 +42,15 @@ enum Trla {
     static let glassStrong = w(0.10, 0.07)
     static let hairline = w(0.07, 0.075)
 
+    /// 页面顶部渐隐遮罩的底色：深色压黑、浅色提白。
+    /// 深色里那层「内容滚到状态栏下面变暗」的黑渐变，浅色下必须换成白的，
+    /// 否则浅色页面顶上永远横着一条黑带
+    static let scrim = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(white: 0, alpha: 1)
+            : UIColor(white: 1, alpha: 1)
+    })
+
     static let accent = Color(red: 1.0, green: 0.42, blue: 0.52)
     static let accent2 = Color(red: 0.52, green: 0.62, blue: 1.0)
     /// 删除这类不可撤销操作

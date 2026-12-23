@@ -40,22 +40,6 @@ final class PlayerEngine: ObservableObject {
     /// 歌词整体偏移（秒）。LRC 时间轴不准时，用它把歌词整体前后挪
     @Published private(set) var lyricOffset: Double = UserDefaults.standard.double(forKey: "trla.lyricOffset")
 
-    /// 播放倍速（0.5x ~ 2.0x）
-    @Published private(set) var playbackRate: Float = 1.0
-
-    /// 常用倍速档位
-    static let rateOptions: [Float] = [0.75, 1.0, 1.25, 1.5, 2.0]
-
-    /// 设置倍速。用 defaultRate 兜住「下一首/暂停再播」时的复位
-    func setRate(_ rate: Float) {
-        let clamped = min(max(rate, 0.5), 2.0)
-        playbackRate = clamped
-        player.defaultRate = clamped
-        if isPlaying { player.rate = clamped }
-        Diagnostics.log("播放", "倍速 \(clamped)x")
-        scheduleSave()
-    }
-
     /// 把「切歌 / 播放暂停」这两个低频状态桥到 NowPlayingState，列表行订阅它就不用订阅整个播放器
     private var nowPlayingBridge: Set<AnyCancellable> = []
 
@@ -473,8 +457,7 @@ final class PlayerEngine: ObservableObject {
                               currentID: currentSong?.id,
                               position: currentTime,
                               isShuffle: isShuffle,
-                              repeatMode: repeatMode.rawValue,
-                              rate: playbackRate)
+                              repeatMode: repeatMode.rawValue)
         do {
             let data = try JSONEncoder().encode(state)
             try data.write(to: stateURL, options: .atomic)
@@ -492,11 +475,6 @@ final class PlayerEngine: ObservableObject {
         queue = state.queue
         isShuffle = state.isShuffle
         repeatMode = RepeatMode(rawValue: state.repeatMode) ?? .all
-
-        if let rate = state.rate, rate > 0 {
-            playbackRate = rate
-            player.defaultRate = rate
-        }
 
         if let id = state.currentID,
            let song = state.queue.first(where: { $0.id == id }) {
@@ -706,7 +684,6 @@ final class PlayerEngine: ObservableObject {
         setTime(0)
         duration = song.duration
         player.play()
-        player.rate = playbackRate
         isPlaying = true
         errorMessage = nil
 
@@ -770,7 +747,6 @@ final class PlayerEngine: ObservableObject {
             return
         }
         player.play()
-        player.rate = playbackRate
         isPlaying = true
         refreshNowPlaying()
     }

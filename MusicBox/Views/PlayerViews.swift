@@ -183,8 +183,8 @@ struct NowPlayingView: View {
     /// 底部一行回执（「已打开随机播放」这种）
     @State private var toastText: String?
     @State private var toastWork: DispatchWorkItem?
-    /// 封面左右拖动的实时位移：松手就回弹，滑够了才切歌
-    @State private var coverDragX: CGFloat = 0
+    /// 封面 / 歌词切换时内容走的方向：+1 往左推（去歌词），-1 往右回（回封面）
+    @State private var stageDirection: CGFloat = 1
 
     enum Mode { case cover, lyrics }
 
@@ -207,11 +207,17 @@ struct NowPlayingView: View {
                 header
                 Spacer(minLength: 8)
 
-                if mode == .cover {
-                    coverStage
-                } else {
-                    lyricsStage
+                ZStack {
+                    if mode == .cover {
+                        coverStage
+                            .transition(stageTransition())
+                    } else {
+                        lyricsStage
+                            .transition(stageTransition())
+                    }
                 }
+                .frame(maxHeight: .infinity)
+                .animation(.spring(response: 0.44, dampingFraction: 0.90), value: mode)
 
                 Spacer(minLength: 10)
 
@@ -293,7 +299,7 @@ struct NowPlayingView: View {
         .gesture(
             DragGesture(minimumDistance: 14)
                 .onChanged { value in
-                    // 竖直方向跟手，横向留给切歌，避免互相抢
+                    // 竖直方向跟手（下拉收起），横向留给封面 / 歌词切换
                     if abs(value.translation.height) > abs(value.translation.width) {
                         dragOffset = max(0, value.translation.height)
                     }
@@ -314,9 +320,12 @@ struct NowPlayingView: View {
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                             dragOffset = 0
                         }
-                        // 左滑下一首，右滑上一首
-                        if abs(dx) > 95 {
-                            if dx < 0 { player.next() } else { player.previous() }
+                        // 左滑看歌词，右滑回封面；已经在那一侧就不再重复切
+                        guard abs(dx) > 60 else { return }
+                        if dx < 0, mode == .cover {
+                            switchMode(to: .lyrics)
+                        } else if dx > 0, mode == .lyrics {
+                            switchMode(to: .cover)
                         }
                     }
                 }
@@ -344,6 +353,28 @@ struct NowPlayingView: View {
         .onAppear { refreshCoverPalette() }
         .onChange(of: player.currentSong?.id) { _, _ in refreshCoverPalette() }
         .onChange(of: themeRaw) { _, _ in refreshCoverPalette() }
+    }
+
+    /// 封面 ↔ 歌词。真正的内容切换只有这两个方向，集中在入口里，
+    /// 手势、双击、以后的其它入口都走同一条路，不会各切一套动画
+    private func switchMode(to target: Mode) {
+        guard mode != target else { return }
+        closePopups()
+        stageDirection = target == .lyrics ? 1 : -1
+        UISelectionFeedbackGenerator().selectionChanged()
+        withAnimation(.spring(response: 0.44, dampingFraction: 0.90)) {
+            mode = target
+        }
+    }
+
+    /// 两个舞台的转场：沿手势方向轻轻推入，反向退出。
+    /// 位移只给 34pt——够让眼睛看到「翻了一页」，又不会把整屏甩出去
+    private func stageTransition() -> AnyTransition {
+        let entering: CGFloat = stageDirection > 0 ? 34 : -34
+        return .asymmetric(
+            insertion: .opacity.combined(with: .offset(x: entering)),
+            removal: .opacity.combined(with: .offset(x: -entering * 0.7))
+        )
     }
 
 
@@ -651,25 +682,6 @@ struct NowPlayingView: View {
                     .shadow(color: .black.opacity(0.55), radius: 34, y: 20)
                     .scaleEffect(player.isPlaying ? 1.0 : 0.965)
                     .animation(.easeInOut(duration: 0.6), value: player.isPlaying)
-                    // 封面左右拖着能切歌：拖动时跟手（带阻尼），松手回弹
-                    .offset(x: coverDragX * 0.35)
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 26)
-                            .onChanged { value in
-                                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                                coverDragX = max(-90, min(90, value.translation.width))
-                            }
-                            .onEnded { value in
-                                let dx = value.translation.width
-                                let horizontal = abs(dx) > abs(value.translation.height)
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                                    coverDragX = 0
-                                }
-                                guard horizontal, abs(dx) > 64 else { return }
-                                closePopups()
-                                if dx < 0 { player.next() } else { player.previous() }
-                            }
-                    )
                     .contextMenu {
                         Button {
                             library.ensureSong(song)
@@ -748,10 +760,16 @@ struct NowPlayingView: View {
                 }
 
                 if song != nil {
+                    // 本地文件不谈心质档位：它不经过音源，320K 只是偏好值不是实况，
+                    // 两样一起塞就成了「320K / 本地文件 / 本地文件」三条挤在一行
                     HStack(spacing: 6) {
-                        metaChip(icon: "waveform", text: qualityBadge(player.preferredQuality))
-                        if let via = player.resolvedVia {
-                            metaChip(icon: "dot.radiowaves.left.and.right", text: shortSource(via))
+                        if let via = player.resolvedVia, via.contains("本地") {
+                            metaChip(icon: "iphone", text: "本地文件")
+                        } else {
+                            metaChip(icon: "waveform", text: qualityBadge(player.preferredQuality))
+                            if let via = player.resolvedVia {
+                                metaChip(icon: "dot.radiowaves.left.and.right", text: shortSource(via))
+                            }
                         }
                     }
                     .padding(.top, 2)
@@ -772,16 +790,6 @@ struct NowPlayingView: View {
                             .font(.system(size: 11))
                             .foregroundStyle(Trla.ink3)
                     }
-                    .padding(.top, 2)
-                } else if let via = player.resolvedVia {
-                    // 明明白白告诉用户这首歌最后是谁给的地址
-                    HStack(spacing: 4) {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 8.5, weight: .semibold))
-                        Text(via)
-                            .font(.system(size: 10))
-                    }
-                    .foregroundStyle(Trla.ink4)
                     .padding(.top, 2)
                 }
             }
@@ -817,6 +825,9 @@ struct NowPlayingView: View {
                          },
                          onPoster: { text in
                              if let song { posterRequest = LyricPosterRequest(song: song, text: text) }
+                         },
+                         onSwipeBack: {
+                             switchMode(to: .cover)
                          })
         .overlay(alignment: .topTrailing) {
             if !lyricLines.isEmpty {
@@ -1126,12 +1137,6 @@ struct NowPlayingView: View {
 
     // MARK: 底部
 
-    private func rateText(_ rate: Float) -> String {
-        let whole = rate.truncatingRemainder(dividingBy: 1)
-        if abs(whole) < 0.001 { return "\(Int(rate))x" }
-        return "\(rate)x"
-    }
-
     /// 底部小圆钮的底板：压在这块会呼吸的背景上，圆底必须实色，
     /// 激活时换成淡强调色玻璃，描边跟着变色
     @ViewBuilder
@@ -1171,46 +1176,6 @@ struct NowPlayingView: View {
             Spacer(minLength: 0)
 
             Button {
-                closePopups()
-                withAnimation(.snappy(duration: 0.28)) {
-                    mode = (mode == .cover ? .lyrics : .cover)
-                }
-            } label: {
-                barCircle(active: mode == .lyrics) {
-                    Image(systemName: mode == .cover ? "text.alignleft" : "photo")
-                        .font(.system(size: 16.5))
-                        .foregroundStyle(mode == .lyrics ? Trla.accent : Trla.ink3)
-                }
-            }
-            .buttonStyle(.plain)
-
-            Spacer(minLength: 0)
-
-            Menu {
-                ForEach(PlayerEngine.rateOptions, id: \.self) { option in
-                    Button {
-                        player.setRate(option)
-                    } label: {
-                        if abs(player.playbackRate - option) < 0.01 {
-                            Label(rateText(option), systemImage: "checkmark")
-                        } else {
-                            Text(rateText(option))
-                        }
-                    }
-                }
-                Divider()
-                Button("恢复正常 1x") { player.setRate(1.0) }
-            } label: {
-                barCircle(active: abs(player.playbackRate - 1.0) > 0.01) {
-                    Text(rateText(player.playbackRate))
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(abs(player.playbackRate - 1.0) < 0.01 ? Trla.ink3 : Trla.accent)
-                }
-            }
-
-            Spacer(minLength: 0)
-
-            Button {
                 guard let song else { return }
                 closePopups()
                 library.ensureSong(song)
@@ -1236,7 +1201,7 @@ struct NowPlayingView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 26)
+        .padding(.horizontal, 40)
         .padding(.top, 8)
     }
 
@@ -1349,10 +1314,15 @@ private struct LyricScrollStage: View {
     let onRefetch: () -> Void
     let onSeek: (Double) -> Void
     let onPoster: (String) -> Void
+    /// 右滑回封面。歌词在 ScrollView 里，横向手势得自己接，外层那层的拖拽会被滚动吃掉
+    let onSwipeBack: () -> Void
 
     @ObservedObject private var progress = PlaybackProgress.shared
     @State private var userScrollHold = false
     @State private var holdWork: DispatchWorkItem?
+    /// 刚被点中的那一句，闪一下给回执，不用等进度追上来
+    @State private var tappedIndex: Int?
+    @State private var tapWork: DispatchWorkItem?
 
     private var currentIndex: Int? {
         LRCParser.index(at: progress.time - offset, in: lines)
@@ -1364,11 +1334,11 @@ private struct LyricScrollStage: View {
                 if lines.isEmpty {
                     emptyHint
                 } else {
-                    LazyVStack(spacing: 22) {
+                    LazyVStack(spacing: 8) {
                         ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
                             // 点歌词直接跳到那一句（LyricLine.time 是毫秒）
                             Button {
-                                onSeek(line.time / 1000 + offset)
+                                seek(to: line, at: index, proxy: proxy)
                             } label: {
                                 Text(line.text)
                                     .font(.system(size: index == currentIndex ? 20 : 15.5,
@@ -1378,7 +1348,16 @@ private struct LyricScrollStage: View {
                                                      : Trla.w(0.38))
                                     .multilineTextAlignment(.center)
                                     .frame(maxWidth: .infinity)
+                                    // 行距 8 + 上下各 7 = 视觉上还是原来的 22，
+                                    // 但每一句的可点区域从一行字变成了两行高
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(Trla.accent.opacity(tappedIndex == index ? 0.16 : 0))
+                                    )
                                     .contentShape(Rectangle())
+                                    .animation(.easeInOut(duration: 0.24), value: currentIndex)
+                                    .animation(.easeOut(duration: 0.28), value: tappedIndex)
                             }
                             .buttonStyle(.plain)
                             .id(index)
@@ -1414,13 +1393,21 @@ private struct LyricScrollStage: View {
                 }
             }
             .simultaneousGesture(
-                DragGesture(minimumDistance: 6).onChanged { _ in
-                    userScrollHold = true
-                    holdWork?.cancel()
-                    let work = DispatchWorkItem { userScrollHold = false }
-                    holdWork = work
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
-                }
+                DragGesture(minimumDistance: 6)
+                    .onChanged { value in
+                        // 只有上下翻歌词才算「手动浏览」，横向是回封面，不能把自动跟随锁掉
+                        guard abs(value.translation.width) <= abs(value.translation.height) else { return }
+                        userScrollHold = true
+                        holdWork?.cancel()
+                        let work = DispatchWorkItem { userScrollHold = false }
+                        holdWork = work
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+                    }
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        guard abs(dx) > 60, abs(dx) > abs(value.translation.height) else { return }
+                        if dx > 0 { onSwipeBack() }
+                    }
             )
         }
         .frame(maxHeight: .infinity)
@@ -1428,6 +1415,30 @@ private struct LyricScrollStage: View {
             LinearGradient(colors: [.clear, .white, .white, .clear],
                            startPoint: .top, endPoint: .bottom)
         )
+    }
+
+    /// 点一句歌词：这一句闪一下 → 立刻滚到画面中间 → 时间跳到那句并接着播。
+    /// 顺序是刻意的：先让手指看到反应，再动进度，最后交给自动跟随接管
+    private func seek(to line: LyricLine, at index: Int, proxy: ScrollViewProxy) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+
+        tappedIndex = index
+        tapWork?.cancel()
+        let work = DispatchWorkItem {
+            withAnimation(.easeOut(duration: 0.30)) { tappedIndex = nil }
+        }
+        tapWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+
+        // 手还在翻歌词时点的，先松掉「不自动跟随」那把锁，不然滚不到中间
+        userScrollHold = false
+        holdWork?.cancel()
+
+        withAnimation(.easeInOut(duration: 0.30)) {
+            proxy.scrollTo(index, anchor: .center)
+        }
+
+        onSeek(line.time / 1000 + offset)
     }
 
     private var emptyHint: some View {

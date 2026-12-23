@@ -103,17 +103,17 @@ struct SourceScriptsView: View {
         .preferredColorScheme(TrlaAppearance.storedScheme)
     }
 
+    /// 整页底色跟全站一个来源。
+    /// 以前这里是硬编码的近黑渐变：浅色模式下正文换成深墨，全压在黑底上，
+    /// 整页就只剩绿色「已启用」和蓝色「URL」还能认出来
     private var background: some View {
-        LinearGradient(colors: [Color(red: 0.05, green: 0.05, blue: 0.08),
-                                Color(red: 0.10, green: 0.09, blue: 0.14)],
-                       startPoint: .top, endPoint: .bottom)
-            .ignoresSafeArea()
+        Trla.backdrop
     }
 
     private func sectionLabel(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(Trla.w(0.38))
+            .foregroundStyle(Trla.ink2)
             .padding(.leading, 4)
     }
 
@@ -135,7 +135,7 @@ struct SourceScriptsView: View {
                 } label: {
                     Label("重载", systemImage: "arrow.clockwise")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(Trla.w(0.6))
+                        .foregroundStyle(Trla.ink2)
                 }
                 .buttonStyle(.plain)
             }
@@ -143,7 +143,7 @@ struct SourceScriptsView: View {
             if engine.isLoaded {
                 Text("可用平台：" + engine.availableSources.map { sourceName($0) }.joined(separator: "、"))
                     .font(.system(size: 12))
-                    .foregroundStyle(Trla.w(0.45))
+                    .foregroundStyle(Trla.ink3)
             }
 
             if let message = engine.lastMessage {
@@ -156,7 +156,7 @@ struct SourceScriptsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(Trla.w(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Trla.w(0.07), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     // MARK: - 已导入源
@@ -207,14 +207,14 @@ struct SourceScriptsView: View {
                         Text(sourceCount > 0 ? "\(sourceCount) 个音源" : "未上报音源")
                         Text("·")
                         Text(script.isEnabled ? "已启用" : "已关闭")
-                            .foregroundStyle(script.isEnabled ? Color.green.opacity(0.9) : Trla.w(0.32))
+                            .foregroundStyle(script.isEnabled ? Color.green.opacity(0.95) : Trla.ink3)
                         if linked {
                             Text("URL")
-                                .foregroundStyle(Color.blue.opacity(0.9))
+                                .foregroundStyle(Color.blue.opacity(0.95))
                         }
                     }
                     .font(.system(size: 11))
-                    .foregroundStyle(Trla.w(0.42))
+                    .foregroundStyle(Trla.ink3)
                 }
 
                 Spacer(minLength: 6)
@@ -226,7 +226,7 @@ struct SourceScriptsView: View {
                     } label: {
                         Image(systemName: "link")
                             .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(linked ? Color.blue.opacity(0.9) : Trla.w(0.34))
+                            .foregroundStyle(linked ? Color.blue.opacity(0.95) : Trla.ink3)
                     }
                     .buttonStyle(.plain)
 
@@ -240,7 +240,7 @@ struct SourceScriptsView: View {
                                 } else {
                                     Image(systemName: "arrow.triangle.2.circlepath")
                                         .font(.system(size: 14, weight: .medium))
-                                        .foregroundStyle(Trla.w(0.6))
+                                        .foregroundStyle(Trla.ink2)
                                 }
                             }
                             .frame(width: 16, height: 16)
@@ -276,7 +276,7 @@ struct SourceScriptsView: View {
                             ForEach(caps) { cap in
                                 Text("\(sourceName(cap.key)) · \(cap.qualities.joined(separator: "/"))")
                                     .font(.system(size: 10.5))
-                                    .foregroundStyle(Trla.w(0.55))
+                                    .foregroundStyle(Trla.ink2)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
                                     .background(Trla.w(0.07), in: Capsule())
@@ -294,7 +294,7 @@ struct SourceScriptsView: View {
                         )) {
                             Text(script.isEnabled ? "已启用" : "已关闭")
                                 .font(.system(size: 12))
-                                .foregroundStyle(Trla.w(0.6))
+                                .foregroundStyle(Trla.ink2)
                         }
                         .tint(.green)
                         .fixedSize()
@@ -313,7 +313,7 @@ struct SourceScriptsView: View {
                                 Text(testing.contains(script.id) ? "测试中" : "测一首")
                             }
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Trla.w(0.85))
+                            .foregroundStyle(Trla.ink)
                         }
                         .buttonStyle(.plain)
                         .disabled(testing.contains(script.id))
@@ -326,7 +326,7 @@ struct SourceScriptsView: View {
                                 .foregroundStyle(result.ok ? Color.green : Color.orange)
                             Text(result.text)
                                 .font(.system(size: 11))
-                                .foregroundStyle(Trla.w(0.6))
+                                .foregroundStyle(Trla.ink2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -334,7 +334,7 @@ struct SourceScriptsView: View {
                     if let url = script.sourceURL, !url.isEmpty {
                         Text(url)
                             .font(.system(size: 10))
-                            .foregroundStyle(Trla.w(0.26))
+                            .foregroundStyle(Trla.ink3)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -357,7 +357,7 @@ struct SourceScriptsView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "link")
                         .font(.system(size: 13))
-                        .foregroundStyle(Trla.w(0.32))
+                        .foregroundStyle(Trla.ink3)
                     TextField("输入脚本 URL（支持 GitHub）", text: $linkDraft)
                         .font(.system(size: 13.5))
                         .foregroundStyle(Trla.ink)
@@ -416,7 +416,7 @@ struct SourceScriptsView: View {
                 }
             }
             .padding(14)
-            .background(Trla.w(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(Trla.w(0.07), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
     }
 
@@ -430,7 +430,7 @@ struct SourceScriptsView: View {
                     .foregroundStyle(Trla.ink)
                 Text("当前源播不出来时，自动换一个源再解析")
                     .font(.system(size: 11))
-                    .foregroundStyle(Trla.w(0.4))
+                    .foregroundStyle(Trla.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
@@ -439,7 +439,7 @@ struct SourceScriptsView: View {
                 .tint(.green)
         }
         .padding(16)
-        .background(Trla.w(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Trla.w(0.07), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var footnote: some View {
@@ -456,11 +456,11 @@ struct SourceScriptsView: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: icon)
                 .font(.system(size: 10))
-                .foregroundStyle(Trla.w(0.28))
+                .foregroundStyle(Trla.ink4)
                 .frame(width: 13)
             Text(text)
                 .font(.system(size: 11))
-                .foregroundStyle(Trla.w(0.3))
+                .foregroundStyle(Trla.ink3)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -160,10 +160,10 @@ struct DiscoverView: View {
                 } label: {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(Trla.w(0.82))
+                        .foregroundStyle(Trla.ink)
                         .frame(width: 36, height: 36)
-                        .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
-                        .overlay(Circle().strokeBorder(Trla.w(0.07), lineWidth: 0.8))
+                        .background(Trla.bg1, in: Circle())
+                        .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
                 }
                 .buttonStyle(.plain)
 
@@ -175,8 +175,8 @@ struct DiscoverView: View {
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(Trla.ink)
                         .frame(width: 36, height: 36)
-                        .background(Color(red: 0.09, green: 0.087, blue: 0.108).opacity(0.94), in: Circle())
-                        .overlay(Circle().strokeBorder(Trla.w(0.07), lineWidth: 0.8))
+                        .background(Trla.bg1, in: Circle())
+                        .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
                 }
                 .buttonStyle(.plain)
             }
