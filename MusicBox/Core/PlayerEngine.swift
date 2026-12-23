@@ -40,6 +40,9 @@ final class PlayerEngine: ObservableObject {
     /// 走 GD 音乐台拿到的地址，标签上要写清是谁给的（不然跟脚本出的网易云地址分不开）
     private var pendingServedBy: String?
 
+    /// 正在跟 GD 并行竞速：这期间降级链里就别再重复打一遍 GD 了
+    private var gdRaceActive = false
+
     /// 歌词整体偏移（秒）。LRC 时间轴不准时，用它把歌词整体前后挪
     @Published private(set) var lyricOffset: Double = UserDefaults.standard.double(forKey: "trla.lyricOffset")
 
@@ -645,6 +648,7 @@ final class PlayerEngine: ObservableObject {
 
         resolvedVia = nil
         pendingServedBy = nil
+        gdRaceActive = false
         if song.playableURL(in: LibraryStore.shared.musicDir) != nil {
             resolvedVia = song.localFile != nil ? "本地文件" : nil
             startPlayback(song)
@@ -699,8 +703,8 @@ final class PlayerEngine: ObservableObject {
         if sourceKey == "wy" {
             resolveStepGd(song, sourceKey: sourceKey, done: finish)
         } else {
-            // 走四级链路，每一级都先验证地址真能取到数据
-            resolveStep0(song, sourceKey: sourceKey, done: finish)
+            // 原平台链路与 GD 音乐台同时发，谁先交出验得过的地址就用谁
+            resolveStepRace(song, sourceKey: sourceKey, done: finish)
         }
     }
 
@@ -751,6 +755,67 @@ final class PlayerEngine: ObservableObject {
                 Diagnostics.ok("GD级", "命中 \(stream.br)kbps / \(stream.size) 字节")
                 self.pendingServedBy = "GD音乐台"
                 done(stream.url, nil)
+            }
+        }
+    }
+
+    /// 并行竞速：原平台那条老链与 GD 音乐台同时发，谁先交出「验得过」的地址就用谁。
+    ///
+    /// 快不是重点 —— 原平台手里有现成 ID，通常还是它先回。重点是**它走不通的时候**：
+    /// 以前要等原源 4.5 秒并行抢、9 秒超时，再一路降级到换 ID，用户盯着转圈十几秒；
+    /// 现在 GD 那一路两三秒就把正版 320k 取回来了，直接开声。
+    ///
+    /// GD 这一路必须「歌名 + 歌手」都对上才认：宁可不播，也不给你换一个人唱。
+    private func resolveStepRace(_ song: Song,
+                                 sourceKey: String,
+                                 done: @escaping (String?, String?) -> Void) {
+        let gdOn = GdStudioService.shared.isReady
+        gdRaceActive = gdOn
+
+        var winner = false
+        var finished = 0
+        var firstError: String?
+        let total = gdOn ? 2 : 1
+
+        let settle: (String?, String?) -> Void = { url, error in
+            if let url, !url.isEmpty {
+                guard !winner else { return }
+                winner = true
+                self.gdRaceActive = false
+                done(url, nil)
+                return
+            }
+            if firstError == nil { firstError = error }
+            finished += 1
+            if !winner, finished >= total {
+                self.gdRaceActive = false
+                done(nil, firstError ?? "几个源都没给出来")
+            }
+        }
+
+        // A 路：原平台完整老链（内部自己会在各档之间降级，这一步是原样的）
+        resolveStep0(song, sourceKey: sourceKey, done: settle)
+
+        guard gdOn else { return }
+
+        // B 路：GD 音乐台换网易云
+        GdStudioService.shared.resolveBySong(title: song.title, artist: song.artist,
+                                             preferFLAC: preferredQuality == "flac") {
+            [weak self] stream, _, failure in
+            guard let self else { return }
+            guard let stream else {
+                Diagnostics.log("竞速", "GD 没成（\(failure?.rawValue ?? "-")）")
+                settle(nil, failure?.rawValue)
+                return
+            }
+            self.probe(stream.url, seconds: song.duration, knownSize: stream.size) { ok in
+                if ok, !winner {
+                    self.pendingServedBy = "GD音乐台"
+                    Diagnostics.ok("竞速", "GD 先到《\(song.title)》\(stream.br)kbps / \(stream.size) 字节")
+                    settle(stream.url, nil)
+                } else if !ok {
+                    settle(nil, "GD 给的地址验不过")
+                }
             }
         }
     }
@@ -916,7 +981,8 @@ final class PlayerEngine: ObservableObject {
 
         // 先问 GD 音乐台：它一次请求就能搜到网易云 id 并换成 320k / 无损直链，
         // 比「换 id 再交给脚本」少一跳，而且给的是正版源，不是 outer 外链。
-        if GdStudioService.shared.isReady {
+        // 正在跟 GD 竞速的时候跳过 —— 那一路已经在跑了，别再打一遍。
+        if GdStudioService.shared.isReady, !gdRaceActive {
             GdStudioService.shared.resolveBySong(title: song.title, artist: song.artist,
                                                  preferFLAC: preferredQuality == "flac") {
                 [weak self] stream, _, failure in

@@ -178,7 +178,14 @@ final class GdStudioService {
             let target = Self.matchKey(title)
             var exact: Track?
             var loose: Track?
+            var rejected = 0
             for track in tracks {
+                // 歌名对上还不够：QQ 的《暗星》和网易云某个同名翻唱在搜索结果里是邻居，
+                // 只比歌名就会给你换一个人唱。歌手也得对得上，否则直接跳过。
+                guard Self.artistMatch(artist, track.artist) else {
+                    rejected += 1
+                    continue
+                }
                 let key = Self.matchKey(track.title)
                 if key == target { exact = track; break }
                 if loose == nil, !key.isEmpty, key.contains(target) || target.contains(key) {
@@ -186,7 +193,11 @@ final class GdStudioService {
                 }
             }
             guard let picked = exact ?? loose else {
-                Diagnostics.log("GD", "搜到了 \(tracks.count) 首，但没有同名的：\(keyword)")
+                if rejected > 0 {
+                    Diagnostics.log("GD", "搜到 \(tracks.count) 首，歌手都对不上（挡掉 \(rejected)），不换")
+                } else {
+                    Diagnostics.log("GD", "搜到了 \(tracks.count) 首，但没有同名的：\(keyword)")
+                }
                 completion(nil, nil, .empty)
                 return
             }
@@ -312,5 +323,23 @@ final class GdStudioService {
             s = s.replacingOccurrences(of: mark, with: "")
         }
         return s
+    }
+
+    /// 比对歌手：只留字母数字与汉字，去掉合唱分隔符和括号后缀。
+    /// 「梦与橙」能对上「梦与橙/catti」，「周杰伦」对不上「周杰伦（翻唱）」这类冒充。
+    private static func artistKey(_ text: String) -> String {
+        var s = text.lowercased()
+        for mark in [" ", "(", ")", "（", "）", "[", "]", "【", "】", "&", "/", "、",
+                     ",", "，", "·", "-", "_", "feat", "ft."] {
+            s = s.replacingOccurrences(of: mark, with: "")
+        }
+        return s
+    }
+
+    private static func artistMatch(_ want: String, _ got: String) -> Bool {
+        let a = artistKey(want)
+        let b = artistKey(got)
+        guard !a.isEmpty, !b.isEmpty, a != "未知歌手" else { return false }
+        return a.contains(b) || b.contains(a)
     }
 }
