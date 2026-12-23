@@ -142,7 +142,7 @@ struct GlassPanel: ViewModifier {
                         shape.fill(.ultraThinMaterial)
                         shape.fill(dark
                                    ? Color(red: 0.055, green: 0.055, blue: 0.072).opacity(0.30)
-                                   : Color.white.opacity(0.55))
+                                   : Color.white.opacity(0.40))
                     } else {
                         // 轻量档：完全不透明实色。半透明就要跟身后内容合成，
                         // 而身后是滚动中的图片，每帧都得重算 -> 看起来就是一亮一暗地闪
@@ -202,9 +202,16 @@ struct GlassPanel: ViewModifier {
                             lineWidth: 1
                         )
                     } else {
-                        // 浅色白卡靠一条极淡的灰边勾轮廓
-                        shape.strokeBorder(dark ? Color.white.opacity(0.085)
-                                                : Color.black.opacity(0.055), lineWidth: 0.9)
+                        // 浅色下没有白高光可借，靠「顶亮底暗」的一条边做出玻璃厚度
+                        shape.strokeBorder(
+                            LinearGradient(
+                                colors: dark
+                                    ? [Color.white.opacity(0.085), Color.white.opacity(0.03)]
+                                    : [Color.white.opacity(0.92), Color.black.opacity(0.05)],
+                                startPoint: .top, endPoint: .bottom
+                            ),
+                            lineWidth: 0.9
+                        )
                     }
                 }
             }
@@ -242,8 +249,11 @@ private struct GlassShadow: ViewModifier {
         if frosted {
             content
                 .compositingGroup()
-                .shadow(color: Color.black.opacity(scheme == .dark ? 0.38 : 0.10),
-                        radius: 16, x: 0, y: 9)
+                // 双层投影：近处一道紧的定边，远处一道散的托起来，才有"浮在页面上"的层次
+                .shadow(color: Color.black.opacity(scheme == .dark ? 0.42 : 0.10),
+                        radius: 20, x: 0, y: 10)
+                .shadow(color: Color.black.opacity(scheme == .dark ? 0.30 : 0.06),
+                        radius: 4, x: 0, y: 1.5)
         } else {
             content
         }
@@ -497,21 +507,97 @@ enum VisualizerTheme: String, CaseIterable, Identifiable {
     var palette: [Color] {
         switch self {
         case .cosmicOcean:
-            return [Color(red: 0.10, green: 0.62, blue: 0.98),
-                    Color(red: 0.36, green: 0.22, blue: 0.92),
-                    Color(red: 0.92, green: 0.24, blue: 0.62),
-                    Color(red: 0.16, green: 0.86, blue: 0.78)]
+            // 冷到底：亮蓝 / 靛 / 青 / 深钢蓝，不带一点粉，跟银河拉开
+            return [Color(red: 0.05, green: 0.52, blue: 0.98),
+                    Color(red: 0.22, green: 0.16, blue: 0.88),
+                    Color(red: 0.10, green: 0.78, blue: 0.86),
+                    Color(red: 0.16, green: 0.32, blue: 0.72)]
         case .galaxyBloom:
-            return [Color(red: 1.00, green: 0.62, blue: 0.26),
-                    Color(red: 0.96, green: 0.28, blue: 0.46),
-                    Color(red: 0.66, green: 0.38, blue: 1.00),
-                    Color(red: 1.00, green: 0.86, blue: 0.44)]
+            // 暖到底：金 / 玫红 / 紫 / 暖白，像正在爆开的星云
+            return [Color(red: 1.00, green: 0.70, blue: 0.30),
+                    Color(red: 0.98, green: 0.26, blue: 0.44),
+                    Color(red: 0.60, green: 0.30, blue: 1.00),
+                    Color(red: 1.00, green: 0.88, blue: 0.64)]
         case .coverMatch:
             // 真实配色由 PaletteExtractor 从封面算出后覆盖，这里只是没取到封面时的兜底
             return [Color(red: 1.00, green: 0.42, blue: 0.52),
                     Color(red: 0.52, green: 0.62, blue: 1.00),
                     Color(red: 0.62, green: 0.30, blue: 0.86),
                     Color(red: 0.92, green: 0.55, blue: 0.70)]
+        }
+    }
+
+    /// 最底下的那层底色，决定整屏的"基调"：深海 / 紫夜 / 纯黑
+    var baseGradient: [Color] {
+        switch self {
+        case .cosmicOcean:
+            return [Color(red: 0.015, green: 0.055, blue: 0.16),
+                    Color(red: 0.008, green: 0.016, blue: 0.05)]
+        case .galaxyBloom:
+            return [Color(red: 0.115, green: 0.038, blue: 0.135),
+                    Color(red: 0.018, green: 0.010, blue: 0.048)]
+        case .coverMatch:
+            return [Color(red: 0.030, green: 0.028, blue: 0.036),
+                    Color(red: 0.006, green: 0.006, blue: 0.008)]
+        }
+    }
+
+    /// 视觉化层的浓度：宇宙之海、银河绽放自己就是主角；跟着封面要让封面说话
+    var visualizerOpacity: Double {
+        switch self {
+        case .cosmicOcean: return 0.94
+        case .galaxyBloom: return 0.88
+        case .coverMatch: return 0.60
+        }
+    }
+
+    /// 封面大模糊层的浓度：跟着封面时它才是色调来源，另外两档只是垫一点底
+    var coverWash: Double {
+        switch self {
+        case .cosmicOcean: return 0.08
+        case .galaxyBloom: return 0.14
+        case .coverMatch: return 0.50
+        }
+    }
+
+    /// 上下压暗的强度，保证歌词和白字永远压得住
+    var veilTop: Double {
+        switch self {
+        case .cosmicOcean: return 0.40
+        case .galaxyBloom: return 0.28
+        case .coverMatch: return 0.30
+        }
+    }
+
+    var veilBottom: Double {
+        switch self {
+        case .cosmicOcean: return 0.74
+        case .galaxyBloom: return 0.66
+        case .coverMatch: return 0.62
+        }
+    }
+
+    var blobCount: Int {
+        switch self {
+        case .cosmicOcean: return 5
+        case .galaxyBloom: return 8
+        case .coverMatch: return 6
+        }
+    }
+
+    var dotCount: Int {
+        switch self {
+        case .cosmicOcean: return 40
+        case .galaxyBloom: return 80
+        case .coverMatch: return 48
+        }
+    }
+
+    var blurRadius: Double {
+        switch self {
+        case .cosmicOcean: return 16
+        case .galaxyBloom: return 12
+        case .coverMatch: return 18
         }
     }
 }
@@ -540,8 +626,8 @@ struct OceanVisualizer: View {
                 draw(in: &ctx, size: size, time: t)
             }
         }
-        .blur(radius: reduceMotion ? 10 : 15)
-        .opacity(0.92)
+        .blur(radius: reduceMotion ? 10 : theme.blurRadius)
+        .opacity(1.0)
         .allowsHitTesting(false)
     }
 
@@ -549,8 +635,8 @@ struct OceanVisualizer: View {
         let palette = paletteOverride ?? theme.palette
         let radius = max(size.width, size.height)
 
-        // 漂移色斑
-        for index in 0..<6 {
+        // 漂移色斑：数量和时间倍率都吃主题，银河绽放多三颗、更急一点，才有"在爆"的感觉
+        for index in 0..<theme.blobCount {
             let phase = time * (0.13 + Double(index) * 0.031) + Double(index) * 1.7
             let cx = size.width * (0.5 + 0.42 * cos(phase * 1.07 + Double(index)))
             let cy = size.height * (0.5 + 0.40 * sin(phase * 0.83 + Double(index) * 1.3))
@@ -573,7 +659,7 @@ struct OceanVisualizer: View {
         }
 
         // 上升粒子
-        let count = 46
+        let count = theme.dotCount
         for index in 0..<count {
             let seed = Double(index) * 12.9898
             let baseX = abs(sin(seed)) * Double(size.width)
@@ -767,6 +853,8 @@ struct CircleIconButton: View {
     var size: CGFloat = 42
     var tint: Color = Color.white.opacity(0.85)
     var filled: Bool = false
+    /// 压在会动的背景上时传 true：底色换成不透明，否则圆钮会跟着背景一起明暗
+    var opaque: Bool = false
     var action: () -> Void
 
     var body: some View {
@@ -774,6 +862,9 @@ struct CircleIconButton: View {
             ZStack {
                 if filled {
                     Circle().fill(Color.white)
+                } else if opaque {
+                    Circle().fill(Trla.bg1)
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
                 } else {
                     Circle().fill(Color.white.opacity(0.08))
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8))

@@ -531,7 +531,7 @@ struct LikedView: View {
             icon: "heart",
             title: "还没有收藏",
             hint: "播放时点个心，歌就收在这里",
-            actionTitle: "去发现找歌",
+            actionTitle: "去首页找歌",
             secondaryTitle: "导入网易云歌单",
             action: { NotificationCenter.default.post(name: .trlaOpenDiscover, object: nil) },
             secondaryAction: { showImport = true }
@@ -2563,13 +2563,46 @@ struct SettingsPageView: View {
         return "每隔 12 小时自动测一遍"
     }
 
-    private func row(icon: String, title: String, detail: String) -> some View {
-        HStack(spacing: 12) {
+    /// 每个条目一个颜色：彩色线条图标 + 同色淡底，不再一整页灰
+    private static func iconTint(_ icon: String) -> Color {
+        switch icon {
+        case "music.note.list":                   return Color(red: 0.98, green: 0.36, blue: 0.42)
+        case "arrow.down.circle":                 return Color(red: 0.30, green: 0.58, blue: 0.98)
+        case "heart":                             return Color(red: 1.00, green: 0.40, blue: 0.60)
+        case "clock.arrow.circlepath":            return Color(red: 1.00, green: 0.62, blue: 0.30)
+        case "chart.bar.xaxis":                   return Color(red: 0.66, green: 0.48, blue: 0.98)
+        case "square.and.arrow.up":               return Color(red: 0.28, green: 0.74, blue: 0.46)
+        case "square.and.arrow.down":             return Color(red: 0.22, green: 0.70, blue: 0.72)
+        case "waveform":                          return Color(red: 0.42, green: 0.52, blue: 0.96)
+        case "text.bubble":                       return Color(red: 0.36, green: 0.62, blue: 0.98)
+        case "repeat":                            return Color(red: 0.26, green: 0.70, blue: 0.80)
+        case "moon.zzz":                          return Color(red: 0.48, green: 0.50, blue: 0.92)
+        case "sparkles":                          return Color(red: 0.98, green: 0.74, blue: 0.28)
+        case "antenna.radiowaves.left.and.right": return Color(red: 0.30, green: 0.72, blue: 0.52)
+        case "doc.text", "doc.on.doc":            return Color(red: 0.42, green: 0.56, blue: 0.88)
+        case "server.rack":                       return Color(red: 0.45, green: 0.55, blue: 0.78)
+        case "waveform.path.ecg":                 return Color(red: 0.96, green: 0.42, blue: 0.46)
+        case "internaldrive":                     return Color(red: 0.34, green: 0.60, blue: 0.94)
+        case "photo":                             return Color(red: 0.24, green: 0.70, blue: 0.76)
+        case "square.stack.3d.down.right":        return Color(red: 0.58, green: 0.48, blue: 0.94)
+        case "slider.horizontal.3":               return Color(red: 0.98, green: 0.60, blue: 0.34)
+        case "trash":                             return Color(red: 0.94, green: 0.36, blue: 0.40)
+        case "exclamationmark.triangle":          return Color(red: 0.98, green: 0.68, blue: 0.26)
+        case "stethoscope":                       return Color(red: 0.20, green: 0.68, blue: 0.68)
+        case "info.circle":                       return Color(red: 0.46, green: 0.56, blue: 0.74)
+        case "lock.shield":                       return Color(red: 0.32, green: 0.72, blue: 0.48)
+        default:                                  return Trla.accent
+        }
+    }
+
+    private func row(icon: String, title: String, detail: String, tint: Color? = nil) -> some View {
+        let color = tint ?? Self.iconTint(icon)
+        return HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(Trla.ink2)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(color)
                 .frame(width: 28, height: 28)
-                .background(Trla.w(0.06),
+                .background(color.opacity(0.14),
                             in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             Text(title)

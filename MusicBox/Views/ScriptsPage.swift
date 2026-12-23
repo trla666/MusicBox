@@ -1,94 +1,103 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 音源脚本管理：开关、导入、删除、查看能力
+/// 自定义源管理：内置墨澜、在线导入、本地多选导入、按仓库在线更新
 struct SourceScriptsView: View {
     @ObservedObject private var engine = SourceEngine.shared
     @Environment(\.dismiss) private var dismiss
 
-    /// 已验证可用的推荐音源直链（仓库里的「非常刀」脚本）
-    static let recommendedLink = "https://raw.githubusercontent.com/Mac-XK/KMusic/main/%E9%9D%9E%E5%B8%B8%E5%88%80.js"
-
     @State private var showImporter = false
-    @State private var showLinkImport = false
     @State private var linkDraft = ""
     @State private var isDownloading = false
     @State private var importError: String?
+
+    /// 展开详情的脚本
+    @State private var expanded: Set<String> = []
+    /// 正在下载更新的脚本
+    @State private var updating: Set<String> = []
     /// 正在测的脚本
     @State private var testing: Set<String> = []
     /// 测一首的结果：脚本 id → (能不能出地址, 说明)
     @State private var testResults: [String: (ok: Bool, text: String)] = [:]
 
+    @State private var bindingScript: SourceScript?
+    @State private var bindDraft = ""
+    @State private var pendingDelete: SourceScript?
+
+    @State private var toastText: String?
+    @State private var toastWork: DispatchWorkItem?
+
     var body: some View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 22) {
                     statusCard
-
-                    if engine.scripts.isEmpty {
-                        emptyState
-                    } else {
-                        VStack(spacing: 10) {
-                            ForEach(engine.scripts) { script in
-                                scriptCard(script)
-                            }
-                        }
-                    }
-
-                    Text("这里是洛雪音源。脚本按洛雪音乐的自定义源协议执行：先上报可用的平台和音质，播放时把歌曲信息交给脚本换取直链。点「测一首」会拿周杰伦《稻香》当场跑一次，能出地址就说明这个源活着。")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Trla.w(0.3))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
-
-                    Color.clear.frame(height: 20)
+                    sourceSection
+                    addSection
+                    autoSwitchSection
+                    footnote
+                    Color.clear.frame(height: 24)
                 }
                 .padding(18)
             }
             .background(background)
-            .navigationTitle("音源管理")
+            .navigationTitle("自定义源管理")
             .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("完成") { dismiss() }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button {
-                            showImporter = true
-                        } label: {
-                            Label("从文件选 .js", systemImage: "doc.badge.plus")
-                        }
-                        Button {
-                            linkDraft = Self.recommendedLink
-                            showLinkImport = true
-                        } label: {
-                            Label("从链接下载", systemImage: "link")
-                        }
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                }
             }
             .sheet(isPresented: $showImporter) {
                 SystemFilePicker(types: [.data, .plainText, .text, .sourceCode],
-                                 allowsMultiple: false) { urls in
+                                 allowsMultiple: true) { urls in
                     showImporter = false
-                    guard let url = urls.first else { return }
-                    handleImport(.success([url]))
+                    handleImport(.success(urls))
                 }
                 .ignoresSafeArea()
             }
-            .alert("从链接导入音源", isPresented: $showLinkImport) {
-                TextField("https://example.com/source.js", text: $linkDraft)
+            .alert("绑定来源链接", isPresented: Binding(
+                get: { bindingScript != nil },
+                set: { if !$0 { bindingScript = nil } }
+            )) {
+                TextField("https://github.com/owner/repo", text: $bindDraft)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Button("下载") {
-                    importFromLink()
-                }
-                Button("取消", role: .cancel) {}
+                Button("绑定") { commitBind() }
+                Button("解除绑定", role: .destructive) { commitBind(clear: true) }
+                Button("取消", role: .cancel) { bindingScript = nil }
             } message: {
-                Text("填入洛雪音源脚本的直链，App 会下载并放进音源库。")
+                Text("填仓库地址或 .js 直链都行，GitHub 页面会自动换成 raw。绑定后列表里会出现更新按钮，只会升版本，不会降。")
+            }
+            .alert("删除这个音源？", isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            )) {
+                Button("删除", role: .destructive) {
+                    if let script = pendingDelete {
+                        engine.deleteScript(script)
+                        showToast("已删除 \(script.name)")
+                    }
+                    pendingDelete = nil
+                }
+                Button("取消", role: .cancel) { pendingDelete = nil }
+            } message: {
+                Text(pendingDelete.map { "\($0.name) 会从音源库移除，之后播放会少一个来源。" } ?? "")
+            }
+            .overlay(alignment: .bottom) {
+                if let toastText {
+                    Text(toastText)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(Color(white: 0.12).opacity(0.97), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7))
+                        .shadow(color: .black.opacity(0.3), radius: 12, y: 5)
+                        .padding(.bottom, 28)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
             }
         }
         .preferredColorScheme(TrlaAppearance.storedScheme)
@@ -101,18 +110,28 @@ struct SourceScriptsView: View {
             .ignoresSafeArea()
     }
 
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Trla.w(0.38))
+            .padding(.leading, 4)
+    }
+
+    // MARK: - 状态
+
     private var statusCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Circle()
                     .fill(engine.isLoaded ? Color.green : Color.orange)
                     .frame(width: 7, height: 7)
-                Text(engine.isLoaded ? "已加载" : "未加载到可用脚本")
+                Text(engine.isLoaded ? "音源已加载" : "没有可用的音源")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Trla.ink)
                 Spacer()
                 Button {
                     engine.reloadAll()
+                    showToast("已重载音源")
                 } label: {
                     Label("重载", systemImage: "arrow.clockwise")
                         .font(.system(size: 11.5))
@@ -131,22 +150,8 @@ struct SourceScriptsView: View {
                 Text(message)
                     .font(.system(size: 11))
                     .foregroundStyle(Color.orange.opacity(0.8))
-                    .lineLimit(3)
-            }
-
-            if isDownloading {
-                HStack(spacing: 6) {
-                    ProgressView().scaleEffect(0.7)
-                    Text("正在下载脚本…")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Trla.w(0.5))
-                }
-            }
-
-            if let importError {
-                Text(importError)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.orange.opacity(0.9))
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -154,108 +159,356 @@ struct SourceScriptsView: View {
         .background(Trla.w(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    private func scriptCard(_ script: SourceScript) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
+    // MARK: - 已导入源
+
+    private var sourceSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionLabel("已导入源")
+
+            if engine.scripts.isEmpty {
+                TrlaEmptyState(
+                    icon: "doc.badge.plus",
+                    title: "还没有音源脚本",
+                    hint: "在下面粘一个链接，或者从本地挑 .js 文件"
+                )
+                .padding(.vertical, 20)
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(engine.scripts) { script in
+                        sourceCard(script)
+                    }
+                }
+            }
+        }
+    }
+
+    private func sourceCard(_ script: SourceScript) -> some View {
+        let caps = engine.capabilities.filter { $0.scriptID == script.id }
+        let sourceCount = Set(caps.map { $0.key }).count
+        let isOpen = expanded.contains(script.id)
+        let linked = !(script.sourceURL ?? "").isEmpty
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
+                Circle()
+                    .fill(script.isEnabled ? (caps.isEmpty ? Color.orange : Color.green) : Trla.w(0.18))
+                    .frame(width: 7, height: 7)
+
+                VStack(alignment: .leading, spacing: 5) {
                     Text(script.name)
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Trla.ink)
                         .lineLimit(2)
-                    Text(script.id)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Trla.w(0.3))
-                        .lineLimit(1)
-                }
+                        .multilineTextAlignment(.leading)
 
-                Spacer(minLength: 8)
-
-                Toggle("", isOn: Binding(
-                    get: { script.isEnabled },
-                    set: { engine.setEnabled($0, for: script) }
-                ))
-                .labelsHidden()
-                .tint(.green)
-            }
-
-            let caps = engine.capabilities.filter { $0.scriptID == script.id }
-            if !caps.isEmpty {
-                FlowRow(spacing: 6) {
-                    ForEach(caps) { cap in
-                        Text("\(sourceName(cap.key)) · \(cap.qualities.joined(separator: "/"))")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(Trla.w(0.55))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Trla.w(0.07), in: Capsule())
-                    }
-                }
-            }
-
-            HStack(spacing: 16) {
-                Button {
-                    runTest(script)
-                } label: {
-                    HStack(spacing: 6) {
-                        if testing.contains(script.id) {
-                            ProgressView().scaleEffect(0.6)
-                        } else {
-                            Image(systemName: "waveform.path.ecg")
+                    HStack(spacing: 5) {
+                        Text(script.version.map { "v\($0)" } ?? "未标版本")
+                        Text("·")
+                        Text(sourceCount > 0 ? "\(sourceCount) 个音源" : "未上报音源")
+                        Text("·")
+                        Text(script.isEnabled ? "已启用" : "已关闭")
+                            .foregroundStyle(script.isEnabled ? Color.green.opacity(0.9) : Trla.w(0.32))
+                        if linked {
+                            Text("URL")
+                                .foregroundStyle(Color.blue.opacity(0.9))
                         }
-                        Text(testing.contains(script.id) ? "测试中" : "测一首")
                     }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Trla.w(0.85))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Trla.w(0.42))
                 }
-                .buttonStyle(.plain)
-                .disabled(testing.contains(script.id))
 
-                Button {
-                    engine.deleteScript(script)
-                } label: {
-                    Label("删除", systemImage: "trash")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.red.opacity(0.8))
+                Spacer(minLength: 6)
+
+                HStack(spacing: 15) {
+                    Button {
+                        bindDraft = script.sourceURL ?? ""
+                        bindingScript = script
+                    } label: {
+                        Image(systemName: "link")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(linked ? Color.blue.opacity(0.9) : Trla.w(0.34))
+                    }
+                    .buttonStyle(.plain)
+
+                    if linked {
+                        Button {
+                            runUpdate(script)
+                        } label: {
+                            Group {
+                                if updating.contains(script.id) {
+                                    ProgressView().scaleEffect(0.55)
+                                } else {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(Trla.w(0.6))
+                                }
+                            }
+                            .frame(width: 16, height: 16)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(updating.contains(script.id))
+                    }
+
+                    Button {
+                        pendingDelete = script
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Color.red.opacity(0.75))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 15)
+            .padding(.bottom, isOpen ? 12 : 15)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                    if isOpen { expanded.remove(script.id) } else { expanded.insert(script.id) }
+                }
             }
 
-            if let result = testResults[script.id] {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+            if isOpen {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !caps.isEmpty {
+                        FlowRow(spacing: 6) {
+                            ForEach(caps) { cap in
+                                Text("\(sourceName(cap.key)) · \(cap.qualities.joined(separator: "/"))")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(Trla.w(0.55))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Trla.w(0.07), in: Capsule())
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 14) {
+                        Toggle(isOn: Binding(
+                            get: { script.isEnabled },
+                            set: {
+                                engine.setEnabled($0, for: script)
+                                showToast($0 ? "已启用 \(script.name)" : "已关闭 \(script.name)")
+                            }
+                        )) {
+                            Text(script.isEnabled ? "已启用" : "已关闭")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Trla.w(0.6))
+                        }
+                        .tint(.green)
+                        .fixedSize()
+
+                        Spacer(minLength: 0)
+
+                        Button {
+                            runTest(script)
+                        } label: {
+                            HStack(spacing: 6) {
+                                if testing.contains(script.id) {
+                                    ProgressView().scaleEffect(0.6)
+                                } else {
+                                    Image(systemName: "waveform.path.ecg")
+                                }
+                                Text(testing.contains(script.id) ? "测试中" : "测一首")
+                            }
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Trla.w(0.85))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(testing.contains(script.id))
+                    }
+
+                    if let result = testResults[script.id] {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(result.ok ? Color.green : Color.orange)
+                            Text(result.text)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Trla.w(0.6))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    if let url = script.sourceURL, !url.isEmpty {
+                        Text(url)
+                            .font(.system(size: 10))
+                            .foregroundStyle(Trla.w(0.26))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 15)
+                .transition(.opacity)
+            }
+        }
+        .background(Trla.w(0.055), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    // MARK: - 添加新源
+
+    private var addSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionLabel("添加新源")
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "link")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Trla.w(0.32))
+                    TextField("输入脚本 URL（支持 GitHub）", text: $linkDraft)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(Trla.ink)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .submitLabel(.go)
+                        .onSubmit { importFromLink() }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .background(Trla.w(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                HStack(spacing: 10) {
+                    Button {
+                        importFromLink()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isDownloading {
+                                ProgressView().scaleEffect(0.6)
+                            } else {
+                                Image(systemName: "arrow.down.circle")
+                            }
+                            Text(isDownloading ? "下载中…" : "从 URL 导入")
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Trla.ink)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Trla.w(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isDownloading || linkDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    Button {
+                        showImporter = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "doc")
+                            Text("本地文件")
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Trla.ink)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Trla.w(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if let importError {
+                    Text(importError)
                         .font(.system(size: 11))
-                        .foregroundStyle(result.ok ? Color.green : Color.orange)
-                    Text(result.text)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Trla.w(0.6))
+                        .foregroundStyle(Color.orange.opacity(0.9))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .padding(14)
+            .background(Trla.w(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
+
+    // MARK: - 自动切换
+
+    private var autoSwitchSection: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("自动切换音源")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Trla.ink)
+                Text("当前源播不出来时，自动换一个源再解析")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Trla.w(0.4))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: $engine.autoSwitchSource)
+                .labelsHidden()
+                .tint(.green)
         }
         .padding(16)
         .background(Trla.w(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    private var emptyState: some View {
-        TrlaEmptyState(
-            icon: "doc.badge.plus",
-            title: "还没有音源脚本",
-            hint: "点右上角导入 .js 脚本，洛雪格式的都能跑"
-        )
-        .padding(.vertical, 22)
+    private var footnote: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            noteRow("lightbulb", "内置的墨澜音源是官方开源仓库的脚本，App 已经装好了，不用手动导入。")
+            noteRow("link", "粘 GitHub 页面地址也行，会自动换成 raw；给的是仓库地址就去里面挑最新的 .js。")
+            noteRow("arrow.triangle.2.circlepath", "带「URL」标记的源，展开后点更新按钮去拉新版，只升不降。")
+            noteRow("doc", "本地文件可以一次选多个 .js，全部导入。")
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func noteRow(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 10))
+                .foregroundStyle(Trla.w(0.28))
+                .frame(width: 13)
+            Text(text)
+                .font(.system(size: 11))
+                .foregroundStyle(Trla.w(0.3))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: - 动作
+
+    private func commitBind(clear: Bool = false) {
+        guard let script = bindingScript else { return }
+        if clear {
+            engine.bindSourceURL(nil, for: script.id)
+            showToast("已解除链接")
+        } else {
+            let text = bindDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else {
+                showToast("链接是空的")
+                bindingScript = nil
+                return
+            }
+            engine.bindSourceURL(text, for: script.id)
+            showToast("已绑定，可以点更新了")
+        }
+        bindingScript = nil
     }
 
     private func handleImport(_ result: Result<[URL], Error>) {
         importError = nil
         switch result {
         case .success(let urls):
-            guard let url = urls.first else {
-                importError = "没有拿到文件（可能文件在 iCloud 还没下载到本机）"
+            guard !urls.isEmpty else {
+                importError = "没有拿到文件（可能文件还在 iCloud 没下载到本机）"
                 return
             }
-            if !engine.importScript(from: url) {
-                importError = engine.lastMessage ?? "导入失败"
+            var failed: [String] = []
+            var okCount = 0
+            for url in urls {
+                if engine.importScript(from: url) {
+                    okCount += 1
+                } else {
+                    failed.append("\(url.lastPathComponent)：\(engine.lastMessage ?? "导入失败")")
+                }
+            }
+            if failed.isEmpty {
+                showToast("已导入 \(okCount) 个音源")
+            } else if okCount > 0 {
+                showToast("导入 \(okCount) 个，失败 \(failed.count) 个")
+                importError = failed.joined(separator: "\n")
+            } else {
+                importError = failed.joined(separator: "\n")
             }
         case .failure(let error):
             importError = error.localizedDescription
@@ -264,12 +517,26 @@ struct SourceScriptsView: View {
 
     private func importFromLink() {
         let link = linkDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !link.isEmpty else { return }
+        guard !link.isEmpty, !isDownloading else { return }
         importError = nil
         isDownloading = true
         engine.importScriptFromURL(link) { ok, message in
             isDownloading = false
-            if !ok { importError = message ?? "下载失败" }
+            if ok {
+                linkDraft = ""
+                showToast("已导入，点那一行能看版本和音源数")
+            } else {
+                importError = message ?? "下载失败"
+            }
+        }
+    }
+
+    private func runUpdate(_ script: SourceScript) {
+        guard !updating.contains(script.id) else { return }
+        updating.insert(script.id)
+        engine.updateScript(script) { _, message in
+            updating.remove(script.id)
+            showToast(message)
         }
     }
 
@@ -286,6 +553,16 @@ struct SourceScriptsView: View {
         }
     }
 
+    private func showToast(_ text: String) {
+        toastWork?.cancel()
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { toastText = text }
+        let work = DispatchWorkItem {
+            withAnimation(.easeIn(duration: 0.2)) { toastText = nil }
+        }
+        toastWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
+    }
+
     private func sourceName(_ key: String) -> String {
         switch key {
         case "wy": return "网易云"
@@ -293,6 +570,9 @@ struct SourceScriptsView: View {
         case "kw": return "酷我"
         case "kg": return "酷狗"
         case "mg": return "咪咕"
+        case "qs": return "汽水"
+        case "sd": return "SD"
+        case "joox": return "JOOX"
         case "local": return "本地"
         default: return key
         }

@@ -64,6 +64,9 @@ final class PlayerEngine: ObservableObject {
     /// 每次发起播放自增，用于丢弃过期的解析回调（防止连点串音）
     private var resolveToken = 0
 
+    /// 正在为大图封面（锁屏 / 灵动岛）拉取的那首歌，防止同一首反复请求
+    private var artworkFetchingFor: String?
+
     /// 音质偏好：flac / 320k / 128k
     var preferredQuality: String {
         get { UserDefaults.standard.string(forKey: "trla.quality") ?? "320k" }
@@ -121,7 +124,9 @@ final class PlayerEngine: ObservableObject {
 
         var icon: String {
             switch self {
-            case .off: return "arrow.right"
+            // 顺序播放原来是一根裸箭头，跟「下一首」长得一样，看不出是在讲模式；
+            // 换成「箭头撞到一条线」，一眼就是"播到头就停"
+            case .off: return "arrow.right.to.line"
             case .all: return "repeat"
             case .one: return "repeat.1"
             case .radio: return "infinity"
@@ -900,6 +905,7 @@ final class PlayerEngine: ObservableObject {
 
     private func refreshNowPlaying() {
         guard let song = currentSong else {
+            artworkFetchingFor = nil
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
@@ -911,19 +917,47 @@ final class PlayerEngine: ObservableObject {
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
         ]
+        if !song.album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = song.album }
 
         if let image = coverImage(for: song) {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            // boundsSize 报大图尺寸，系统自己往下缩；报小图它就真的用小的，锁屏和灵动岛都会糊
+            info[MPMediaItemPropertyArtwork] =
+                MPMediaItemArtwork(boundsSize: CGSize(width: 1024, height: 1024)) { _ in image }
+        } else if let address = song.coverURL, !address.isEmpty {
+            // 在线歌的封面在内存 / 网络里，还没到手：先挂上，下完再刷一次
+            if let cached = CoverCache.shared.cached(address, tier: "art") {
+                info[MPMediaItemPropertyArtwork] =
+                    MPMediaItemArtwork(boundsSize: CGSize(width: 1024, height: 1024)) { _ in cached }
+            } else {
+                fetchArtwork(for: song, address: address)
+            }
         }
 
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
+    /// 锁屏 / 灵动岛的封面：本地落盘的优先，其次内存里的大图，最后去网络拿一张高清的
     private func coverImage(for song: Song) -> UIImage? {
-        guard let file = song.coverFile else { return nil }
-        let url = LibraryStore.shared.coverDir.appendingPathComponent(file)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return UIImage(data: data)
+        if let file = song.coverFile {
+            let url = LibraryStore.shared.coverDir.appendingPathComponent(file)
+            if let data = try? Data(contentsOf: url), let image = UIImage(data: data) {
+                return image
+            }
+        }
+        guard let address = song.coverURL, !address.isEmpty else { return nil }
+        return CoverCache.shared.cached(address, tier: "art")
+    }
+
+    /// 在线封面：单独按 700px 拉一张存进内存（tier 隔离，不顶掉列表用的 320 缩略图）
+    private func fetchArtwork(for song: Song, address: String) {
+        guard artworkFetchingFor != song.id else { return }
+        artworkFetchingFor = song.id
+        CoverCache.shared.load(address, pixel: 700, tier: "art") { [weak self] image in
+            guard let self else { return }
+            self.artworkFetchingFor = nil
+            guard image != nil, self.currentSong?.id == song.id else { return }
+            self.refreshNowPlaying()
+        }
     }
 
     /// 只同步时间戳，不重建整份 nowPlayingInfo（重建会闪封面）

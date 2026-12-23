@@ -25,7 +25,7 @@ struct RootView: View {
 
         var title: String {
             switch self {
-            case .home: return "发现"
+            case .home: return "首页"
             case .search: return "搜索"
             case .library: return "收藏"
             case .downloads: return "下载"
@@ -33,13 +33,14 @@ struct RootView: View {
             }
         }
 
-        var icon: String {
+        /// 未选中走描边版、选中走实心版，这是 iOS 自己的做法，比一直是实心更精细
+        func icon(selected: Bool) -> String {
             switch self {
-            case .home: return "square.stack.3d.up.fill"
+            case .home: return selected ? "house.fill" : "house"
             case .search: return "magnifyingglass"
-            case .library: return "heart.fill"
-            case .downloads: return "arrow.down.circle.fill"
-            case .settings: return "gearshape.fill"
+            case .library: return selected ? "heart.fill" : "heart"
+            case .downloads: return selected ? "arrow.down.circle.fill" : "arrow.down.circle"
+            case .settings: return selected ? "gearshape.fill" : "gearshape"
             }
         }
     }
@@ -130,32 +131,42 @@ struct RootView: View {
                     }
                 } label: {
                     VStack(spacing: 3.5) {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 17, weight: .semibold))
-                            .scaleEffect(selected ? 1.05 : 1.0)
+                        Image(systemName: item.icon(selected: selected))
+                            .font(.system(size: 18, weight: .semibold))
+                            .scaleEffect(selected ? 1.06 : 1.0)
+                            .shadow(color: selected ? Trla.accent.opacity(0.28) : .clear,
+                                    radius: 5, x: 0, y: 1)
                         Text(item.title)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10, weight: selected ? .bold : .semibold))
                     }
-                    .foregroundStyle(selected ? Trla.bg0.opacity(0.86) : Trla.w(0.45))
+                    .foregroundStyle(selected ? Trla.accent : Trla.ink3)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
                     .background {
                         if selected {
                             ZStack {
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                // 淡红玻璃胶囊：红色只压在图标上，底色留通透
+                                RoundedRectangle(cornerRadius: 17, style: .continuous)
                                     .fill(
                                         LinearGradient(
-                                            colors: [Trla.ink, Trla.ink.opacity(0.88)],
+                                            colors: [Trla.accent.opacity(0.20), Trla.accent.opacity(0.08)],
                                             startPoint: .top, endPoint: .bottom
                                         )
                                     )
-                                // 选中态带一丝主题色，避免纯白的硬
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .fill(Trla.accent.opacity(0.09))
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(Trla.ink.opacity(0.10), lineWidth: 0.8)
+                                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            stops: [
+                                                .init(color: Color.white.opacity(0.20), location: 0.00),
+                                                .init(color: Color.white.opacity(0.00), location: 1.00)
+                                            ],
+                                            startPoint: .top, endPoint: .bottom
+                                        )
+                                    )
+                                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                    .strokeBorder(Trla.accent.opacity(0.30), lineWidth: 0.9)
                             }
-                            .shadow(color: Color.black.opacity(0.26), radius: 8, x: 0, y: 4)
+                            .shadow(color: Trla.accent.opacity(0.18), radius: 8, x: 0, y: 3)
                             .matchedGeometryEffect(id: "tabPill", in: tabNamespace)
                         }
                     }
@@ -165,9 +176,8 @@ struct RootView: View {
             }
         }
         .padding(6)
-        // 底栏常驻且上方一直在滚，frosted 的 ultraThinMaterial 每帧都要重算；
-        // 换实色档几乎看不出差别，但滚动成本和"透上去发灰"的观感问题一起没了
-        .liquidGlass(radius: 26)
+        // 底栏和上面的迷你条统一走真毛玻璃档，两块才像同一套材质
+        .glassPanel(radius: 28)
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
     }

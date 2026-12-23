@@ -19,7 +19,7 @@ final class SourceHealthChecker: ObservableObject {
     }
 
     @Published private(set) var items: [Item] = [
-        Item(id: "wy", name: "网易云 · 搜索", note: "发现页与搜索主力"),
+        Item(id: "wy", name: "网易云 · 搜索", note: "首页与搜索主力"),
         Item(id: "kw", name: "酷我 · 搜索", note: "跨源换链的基础"),
         Item(id: "kg", name: "酷狗 · 搜索", note: "只搜不播，播放仍换酷我"),
         Item(id: "tx", name: "QQ 音乐 · 搜索", note: "只搜不播，接口可能被收紧"),

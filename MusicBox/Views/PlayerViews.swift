@@ -57,13 +57,27 @@ struct MiniPlayerView: View {
                                 .foregroundStyle(Trla.ink)
                                 .frame(width: 34, height: 34)
                                 .background(
-                                    LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.80)],
+                                    LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.78)],
                                                    startPoint: .topLeading,
                                                    endPoint: .bottomTrailing),
                                     in: Circle()
                                 )
-                                .overlay(Circle().strokeBorder(Trla.w(0.22), lineWidth: 0.7))
-                                .shadow(color: Trla.accent.opacity(0.38), radius: 9, y: 3)
+                                .overlay {
+                                    // 玻璃球高光：上亮下透，跟底栏同一套材质语言
+                                    Circle()
+                                        .fill(
+                                            LinearGradient(
+                                                stops: [
+                                                    .init(color: Color.white.opacity(0.42), location: 0.00),
+                                                    .init(color: Color.white.opacity(0.05), location: 0.52),
+                                                    .init(color: Color.white.opacity(0.00), location: 1.00)
+                                                ],
+                                                startPoint: .top, endPoint: .bottom
+                                            )
+                                        )
+                                }
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.36), lineWidth: 0.8))
+                                .shadow(color: Trla.accent.opacity(0.42), radius: 10, y: 3)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -82,9 +96,9 @@ struct MiniPlayerView: View {
                     .padding(.horizontal, 11)
                     .padding(.vertical, 8)
                 }
-                .glassPanel(radius: 20)
+                .glassPanel(radius: 22)
                 .padding(.horizontal, 14)
-                .padding(.bottom, 5)
+                .padding(.bottom, 6)
             }
             .buttonStyle(.plain)
             .contextMenu {
@@ -164,6 +178,8 @@ struct NowPlayingView: View {
     @State private var posterRequest: LyricPosterRequest?
     /// 循环模式菜单：点循环按钮弹出，选完即收（不轮换，不用记顺序）
     @State private var showRepeatMenu = false
+    /// 主题菜单：系统 Menu 展开会盖住封面右上角一大块，改成自己画的小浮层
+    @State private var showThemeMenu = false
     /// 底部一行回执（「已打开随机播放」这种）
     @State private var toastText: String?
     @State private var toastWork: DispatchWorkItem?
@@ -259,6 +275,16 @@ struct NowPlayingView: View {
                     .padding(.top, 96)
                     .transition(.opacity)
                     .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            // 放在整页这一层而不是 header 里：header 只有 46pt 高，
+            // 浮层一旦超出它的边界就点不动了
+            if showThemeMenu {
+                themeMenuPanel
+                    .padding(.trailing, 18)
+                    .padding(.top, 52)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .topTrailing)))
             }
         }
         .preferredColorScheme(.dark)
@@ -358,26 +384,62 @@ struct NowPlayingView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
+            // 每档自己的底色：深海 / 紫夜 / 纯黑，这是三档最根本的差别
+            LinearGradient(colors: theme.baseGradient, startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+
             OceanVisualizer(theme: theme,
                             paletteOverride: theme == .coverMatch ? coverPalette : nil,
                             isAnimating: player.isPlaying,
                             energy: energy)
                 .ignoresSafeArea()
-                .opacity(0.55)
+                .opacity(theme.visualizerOpacity)
 
             if let song {
                 CoverArt(song: song, size: 460, corner: 60)
                     .blur(radius: 110)
-                    .opacity(0.42)
+                    .opacity(theme.coverWash)
                     .ignoresSafeArea()
             }
 
-            LinearGradient(colors: [Color.black.opacity(0.30),
+            // 银河绽放的星核：一颗暖白光落在上三分之一，给出"正在爆开"的焦点
+            if theme == .galaxyBloom {
+                RadialGradient(
+                    stops: [
+                        .init(color: Color(red: 1.00, green: 0.90, blue: 0.72).opacity(0.26), location: 0.00),
+                        .init(color: Color(red: 1.00, green: 0.55, blue: 0.75).opacity(0.10), location: 0.45),
+                        .init(color: .clear, location: 1.00)
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.34),
+                    startRadius: 6, endRadius: 300
+                )
+                .blendMode(.plusLighter)
+                .ignoresSafeArea()
+            }
+
+            // 宇宙之海的海面：底部一层冷蓝，越往下越沉，像站在深水边
+            if theme == .cosmicOcean {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.45),
+                        .init(color: Color(red: 0.02, green: 0.20, blue: 0.52).opacity(0.34), location: 0.80),
+                        .init(color: Color(red: 0.01, green: 0.08, blue: 0.26).opacity(0.62), location: 1.00)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .ignoresSafeArea()
+            }
+
+            LinearGradient(colors: [Color.black.opacity(theme.veilTop),
                                     Color.black.opacity(0.05),
-                                    Color.black.opacity(0.55)],
+                                    Color.black.opacity(theme.veilBottom)],
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
         }
+        .animation(.easeInOut(duration: 0.45), value: themeRaw)
+        // 点空白处（两行之间的空隙、封面外的余地）就把弹出的小菜单收回去
+        .contentShape(Rectangle())
+        .onTapGesture { closePopups() }
     }
 
     // MARK: 顶栏
@@ -451,7 +513,7 @@ struct NowPlayingView: View {
 
     private var header: some View {
         HStack {
-            CircleIconButton(icon: "chevron.down", size: 38) { dismiss() }
+            CircleIconButton(icon: "chevron.down", size: 38, opaque: true) { dismiss() }
 
             Spacer()
 
@@ -467,27 +529,91 @@ struct NowPlayingView: View {
 
             Spacer()
 
-            Menu {
-                ForEach(VisualizerTheme.allCases) { item in
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.4)) { themeRaw = item.rawValue }
-                    } label: {
-                        Label(item.rawValue, systemImage: item == theme ? "checkmark" : "sparkles")
-                    }
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                withAnimation(.easeOut(duration: 0.16)) {
+                    showThemeMenu.toggle()
+                    if showThemeMenu { showRepeatMenu = false }
                 }
             } label: {
                 ZStack {
-                    Circle().fill(Trla.w(0.08))
-                        .overlay(Circle().strokeBorder(Trla.w(0.10), lineWidth: 0.8))
+                    // 同上：压在动画背景上，实色底才不会跟着背景一起呼吸
+                    Circle().fill(Trla.bg1)
+                        .overlay(
+                            Circle().strokeBorder(
+                                showThemeMenu ? Trla.accent.opacity(0.48) : Color.white.opacity(0.14),
+                                lineWidth: 0.9
+                            )
+                        )
                     Image(systemName: "sparkles")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Trla.ink2)
+                        .foregroundStyle(showThemeMenu ? Trla.accent : Trla.ink2)
                 }
                 .frame(width: 38, height: 38)
             }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 18)
         .padding(.top, 8)
+    }
+
+    /// 主题三档的小浮层。原来用系统 Menu，展开会盖住封面右上角一大块；
+    /// 自己画就窄得多，只占右上一条
+    private var themeMenuPanel: some View {
+        VStack(spacing: 0) {
+            ForEach(VisualizerTheme.allCases) { item in
+                Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    withAnimation(.easeInOut(duration: 0.4)) { themeRaw = item.rawValue }
+                    withAnimation(.easeOut(duration: 0.14)) { showThemeMenu = false }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: item == theme ? "checkmark" : "sparkles")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(width: 16)
+                            .foregroundStyle(item == theme ? Trla.accent : Trla.ink3)
+                        Text(item.rawValue)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(item == theme ? Trla.accent : Trla.ink2)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 38)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 6)
+        .frame(width: 140)
+        .background {
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(Trla.bg1)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.white.opacity(0.12), location: 0.00),
+                                    .init(color: Color.white.opacity(0.03), location: 0.40),
+                                    .init(color: Color.white.opacity(0.00), location: 1.00)
+                                ],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(colors: [Color.white.opacity(0.26),
+                                                    Color.white.opacity(0.04)],
+                                           startPoint: .top, endPoint: .bottom),
+                            lineWidth: 0.9
+                        )
+                )
+                .shadow(color: .black.opacity(0.44), radius: 16, y: 8)
+        }
     }
 
     // MARK: 封面
@@ -752,28 +878,44 @@ struct NowPlayingView: View {
             .padding(.vertical, 14)
             .background {
                 RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .fill(
-                        LinearGradient(colors: [Trla.w(0.085), Trla.w(0.032)],
-                                       startPoint: .top, endPoint: .bottom)
+                    // 底色必须不透明：这板子压在每秒 20 帧的呼吸背景上，
+                    // 半透明会跟着底下的动画一起明暗，看起来就是没停过的闪。
+                    // 玻璃的通透感改由下面几层静态高光和边缘光给，观感几乎一样，但只采样一次。
+                    .fill(Trla.bg1)
+                    .overlay(
+                        // 玻璃反光：上亮下透，纯静态，不跟背景走
+                        RoundedRectangle(cornerRadius: 30, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: Color.white.opacity(0.12), location: 0.00),
+                                        .init(color: Color.white.opacity(0.035), location: 0.38),
+                                        .init(color: Color.white.opacity(0.00), location: 1.00)
+                                    ],
+                                    startPoint: .top, endPoint: .bottom
+                                )
+                            )
                     )
                     .overlay(
                         // 顶部一层很淡的品牌色，让面板不是纯灰
                         RoundedRectangle(cornerRadius: 30, style: .continuous)
                             .fill(
-                                LinearGradient(colors: [Trla.accent.opacity(0.12), Color.clear],
+                                LinearGradient(colors: [Trla.accent.opacity(0.13), Color.clear],
                                                startPoint: .top,
                                                endPoint: .center)
                             )
                     )
                     .overlay(
+                        // 顶亮底暗的一条边，玻璃的厚度就是这条线
                         RoundedRectangle(cornerRadius: 30, style: .continuous)
                             .strokeBorder(
-                                LinearGradient(colors: [Trla.w(0.20), Trla.w(0.03)],
+                                LinearGradient(colors: [Color.white.opacity(0.28),
+                                                        Color.white.opacity(0.035)],
                                                startPoint: .top, endPoint: .bottom),
-                                lineWidth: 0.8
+                                lineWidth: 0.9
                             )
                     )
-                    .shadow(color: .black.opacity(0.34), radius: 22, y: 12)
+                    .shadow(color: .black.opacity(0.36), radius: 22, y: 12)
             }
 
             // 模式菜单：靠 offset 浮到面板上方。offset 不参与布局，所以能画到面板外面
@@ -824,13 +966,32 @@ struct NowPlayingView: View {
         .padding(.vertical, 8)
         .frame(width: 190)
         .background {
+            // 和下面那块控制面板同一套材质：不透明底 + 静态反光 + 顶亮底暗的边
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(Trla.bg1)
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Trla.w(0.10), lineWidth: 0.8)
+                        .fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.white.opacity(0.12), location: 0.00),
+                                    .init(color: Color.white.opacity(0.03), location: 0.40),
+                                    .init(color: Color.white.opacity(0.00), location: 1.00)
+                                ],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        )
                 )
-                .shadow(color: .black.opacity(0.42), radius: 18, y: 8)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(colors: [Color.white.opacity(0.26),
+                                                    Color.white.opacity(0.04)],
+                                           startPoint: .top, endPoint: .bottom),
+                            lineWidth: 0.9
+                        )
+                )
+                .shadow(color: .black.opacity(0.44), radius: 18, y: 8)
         }
     }
 
@@ -845,6 +1006,16 @@ struct NowPlayingView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
     }
 
+    /// 收回所有弹出的小菜单。放在每个「会离开菜单」的动作里显式调用，
+    /// 比在整页挂一个点击手势可靠——那种写法会把按钮自己的点击一起吃掉
+    private func closePopups() {
+        guard showRepeatMenu || showThemeMenu else { return }
+        withAnimation(.easeOut(duration: 0.16)) {
+            showRepeatMenu = false
+            showThemeMenu = false
+        }
+    }
+
     // MARK: 进度
 
     private var progressArea: some View {
@@ -852,9 +1023,13 @@ struct NowPlayingView: View {
         // 不该跟「上一首/下一首」混在一行里——那种混排让人分不清哪个是切歌哪个是改模式。
         PlaybackProgressArea(
             duration: player.duration,
-            onSeek: { ratio in player.seek(to: ratio * max(player.duration, 1)) },
+            onSeek: { ratio in
+                closePopups()
+                player.seek(to: ratio * max(player.duration, 1))
+            },
             isShuffle: player.isShuffle,
             onShuffle: {
+                closePopups()
                 player.isShuffle.toggle()
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 showToast(player.isShuffle ? "已打开随机播放" : "已关闭随机播放")
@@ -863,7 +1038,11 @@ struct NowPlayingView: View {
             repeatActive: player.repeatMode != .off,
             onRepeat: {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                withAnimation(.easeOut(duration: 0.16)) { showRepeatMenu.toggle() }
+                withAnimation(.easeOut(duration: 0.16)) {
+                    showRepeatMenu.toggle()
+                    // 两个小菜单互斥，开一个就关另一个
+                    if showRepeatMenu { showThemeMenu = false }
+                }
             }
         )
     }
@@ -875,6 +1054,7 @@ struct NowPlayingView: View {
             Spacer(minLength: 0)
 
             Button {
+                closePopups()
                 player.previous()
             } label: {
                 Image(systemName: "backward.fill")
@@ -887,6 +1067,7 @@ struct NowPlayingView: View {
             Spacer(minLength: 0)
 
             Button {
+                closePopups()
                 player.togglePlayPause()
             } label: {
                 ZStack {
@@ -906,6 +1087,7 @@ struct NowPlayingView: View {
             Spacer(minLength: 0)
 
             Button {
+                closePopups()
                 player.next()
             } label: {
                 Image(systemName: "forward.fill")
@@ -929,31 +1111,55 @@ struct NowPlayingView: View {
         return "\(rate)x"
     }
 
+    /// 底部小圆钮的底板：压在这块会呼吸的背景上，圆底必须实色，
+    /// 激活时换成淡强调色玻璃，描边跟着变色
+    @ViewBuilder
+    private func barCircle<Content: View>(active: Bool = false,
+                                          @ViewBuilder content: () -> Content) -> some View {
+        ZStack {
+            Circle()
+                .fill(active ? Trla.accent.opacity(0.15) : Trla.bg1)
+                .overlay(
+                    Circle().strokeBorder(
+                        active ? Trla.accent.opacity(0.38) : Color.white.opacity(0.12),
+                        lineWidth: 0.9
+                    )
+                )
+            content()
+        }
+        .frame(width: 42, height: 42)
+        .contentShape(Circle())
+    }
+
     private var bottomBar: some View {
         HStack(spacing: 0) {
             Button {
                 guard let song else { return }
+                closePopups()
                 library.ensureSong(song)
                 library.toggleLike(song.id)
             } label: {
-                Image(systemName: isLiked ? "heart.fill" : "heart")
-                    .font(.system(size: 18))
-                    .foregroundStyle(isLiked ? Trla.accent : Trla.ink3)
-                    .frame(width: 46, height: 42)
+                barCircle(active: isLiked) {
+                    Image(systemName: isLiked ? "heart.fill" : "heart")
+                        .font(.system(size: 16.5))
+                        .foregroundStyle(isLiked ? Trla.accent : Trla.ink3)
+                }
             }
             .buttonStyle(.plain)
 
             Spacer(minLength: 0)
 
             Button {
+                closePopups()
                 withAnimation(.snappy(duration: 0.28)) {
                     mode = (mode == .cover ? .lyrics : .cover)
                 }
             } label: {
-                Image(systemName: mode == .cover ? "text.alignleft" : "photo")
-                    .font(.system(size: 18))
-                    .foregroundStyle(mode == .lyrics ? Trla.accent : Trla.ink3)
-                    .frame(width: 46, height: 42)
+                barCircle(active: mode == .lyrics) {
+                    Image(systemName: mode == .cover ? "text.alignleft" : "photo")
+                        .font(.system(size: 16.5))
+                        .foregroundStyle(mode == .lyrics ? Trla.accent : Trla.ink3)
+                }
             }
             .buttonStyle(.plain)
 
@@ -974,39 +1180,43 @@ struct NowPlayingView: View {
                 Divider()
                 Button("恢复正常 1x") { player.setRate(1.0) }
             } label: {
-                Text(rateText(player.playbackRate))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(abs(player.playbackRate - 1.0) < 0.01 ? Trla.ink3 : Trla.accent)
-                    .frame(width: 46, height: 42)
-                    .contentShape(Rectangle())
+                barCircle(active: abs(player.playbackRate - 1.0) > 0.01) {
+                    Text(rateText(player.playbackRate))
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(abs(player.playbackRate - 1.0) < 0.01 ? Trla.ink3 : Trla.accent)
+                }
             }
 
             Spacer(minLength: 0)
 
             Button {
                 guard let song else { return }
+                closePopups()
                 library.ensureSong(song)
                 DownloadManager.shared.enqueue(song)
             } label: {
-                downloadIcon
-                    .frame(width: 46, height: 42)
+                barCircle {
+                    downloadIcon
+                }
             }
             .buttonStyle(.plain)
 
             Spacer(minLength: 0)
 
             Button {
+                closePopups()
                 showQueue = true
             } label: {
-                Image(systemName: "list.bullet")
-                    .font(.system(size: 18))
-                    .foregroundStyle(Trla.ink3)
-                    .frame(width: 46, height: 42)
+                barCircle {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 16.5))
+                        .foregroundStyle(Trla.ink3)
+                }
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 32)
-        .padding(.top, 6)
+        .padding(.horizontal, 26)
+        .padding(.top, 8)
     }
 
     private var isLiked: Bool {

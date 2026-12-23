@@ -6,6 +6,10 @@ struct SourceScript: Identifiable, Hashable {
     let id: String          // 文件名
     var name: String        // 脚本 @name
     var isEnabled: Bool
+    /// 脚本自报的版本（@version），用来显示和判断「更新」
+    var version: String? = nil
+    /// 来源直链：从链接导入的、或内置脚本自带仓库地址，有它才谈得上「更新」
+    var sourceURL: String? = nil
 }
 
 /// 脚本声明的一个源能力
@@ -24,6 +28,11 @@ final class SourceEngine: ObservableObject {
     @Published private(set) var scripts: [SourceScript] = []
     @Published private(set) var capabilities: [SourceCapability] = []
     @Published private(set) var isLoaded = false
+
+    /// 播放失败时自动换平台重搜（音源页的开关，默认开）
+    @Published var autoSwitchSource: Bool = (UserDefaults.standard.object(forKey: "trla.autoSwitchSource") as? Bool) ?? true {
+        didSet { UserDefaults.standard.set(autoSwitchSource, forKey: "trla.autoSwitchSource") }
+    }
     @Published var lastMessage: String?
 
     private var sandboxes: [String: JSSandbox] = [:]
@@ -50,23 +59,90 @@ final class SourceEngine: ObservableObject {
 
     // MARK: - 内置脚本
 
-    /// 内置脚本：首启写入沙盒一次，用户手动删掉后不再强行塞回去
+    /// 内置脚本：跟着 App 一起装进沙盒。
+    /// 墨澜是官方开源聚合源（github.com/baiji6/molanyinyueyuan，MIT），
+    /// 仓库有新版时这里换上新的 js 即可，用户侧不用手动导入。
     private static let bundledScripts: [(resource: String, fileName: String)] = [
-        ("feichangdao", "feichangdao.js"),
-        ("bundled-source", "doubao-aggregate.js")
+        ("molan-source", "molan-source.js")
     ]
 
-    private static let bundledInstalledKey = "trla.bundledScripts.v2"
+    /// 内置脚本默认绑定的来源仓库（用于「更新」：去仓库里挑版本号最大的 .js）
+    private static let bundledSourceURLs: [String: String] = [
+        "molan-source.js": "https://github.com/baiji6/molanyinyueyuan"
+    ]
 
-    private func installBundledScriptIfNeeded() {
-        guard !UserDefaults.standard.bool(forKey: Self.bundledInstalledKey) else { return }
-        for item in Self.bundledScripts {
-            let target = sourcesDir.appendingPathComponent(item.fileName)
-            if !FileManager.default.fileExists(atPath: target.path),
-               let bundled = Bundle.main.url(forResource: item.resource, withExtension: "js") {
-                try? FileManager.default.copyItem(at: bundled, to: target)
+    /// 已经下线的内置脚本：升级时从沙盒里清掉，免得留一个跑不动的源占位
+    private static let retiredScriptNames = ["feichangdao.js"]
+
+    private static let bundledInstalledKey = "trla.bundledScripts.v3"
+
+    /// 从脚本头部读 @version，读不到就认作 nil（不参与「谁更新」的比较）
+    static func version(ofScriptAt url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        // 版本号只在前几行，读 4KB 足够，不用把 200KB 的脚本整个读进来
+        let head = handle.readData(ofLength: 4096)
+        guard let text = String(data: head, encoding: .utf8) else { return nil }
+        return version(inText: text)
+    }
+
+    static func version(inText text: String) -> String? {
+        let pattern = "@version\\s+([0-9][0-9A-Za-z._-]*)"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let scan = text.count > 4096 ? String(text.prefix(4096)) : text
+        let range = NSRange(location: 0, length: (scan as NSString).length)
+        guard let match = regex.firstMatch(in: scan, range: range), match.numberOfRanges > 1 else { return nil }
+        return (scan as NSString).substring(with: match.range(at: 1))
+    }
+
+    /// 版本比较：a 比 b 新返回正数，相等 0，旧负数。按点分段逐段比数字，非数字段按字符串比
+    static func compareVersion(_ a: String, _ b: String) -> Int {
+        let left = a.split(whereSeparator: { $0 == "." || $0 == "-" || $0 == "_" }).map(String.init)
+        let right = b.split(whereSeparator: { $0 == "." || $0 == "-" || $0 == "_" }).map(String.init)
+        for i in 0..<max(left.count, right.count) {
+            let l = i < left.count ? left[i] : "0"
+            let r = i < right.count ? right[i] : "0"
+            if let ln = Int(l), let rn = Int(r) {
+                if ln != rn { return ln > rn ? 1 : -1 }
+            } else if l != r {
+                return l > r ? 1 : -1
             }
         }
+        return 0
+    }
+
+    private func installBundledScriptIfNeeded() {
+        // 1. 清掉已下线的内置脚本（非常刀实测全挂，留着只会让人以为有得选）
+        for name in Self.retiredScriptNames {
+            let target = sourcesDir.appendingPathComponent(name)
+            try? FileManager.default.removeItem(at: target)
+            disabledIDs.remove(name)
+        }
+
+        let installedBefore = UserDefaults.standard.bool(forKey: Self.bundledInstalledKey)
+
+        for item in Self.bundledScripts {
+            let target = sourcesDir.appendingPathComponent(item.fileName)
+            guard let bundled = Bundle.main.url(forResource: item.resource, withExtension: "js") else { continue }
+            let bundleVersion = Self.version(ofScriptAt: bundled)
+
+            if FileManager.default.fileExists(atPath: target.path) {
+                // 已经在沙盒里：只有 bundle 明确更新才覆盖。
+                // 用户点过「更新」装到比 App 内置更新的版本时，不能被这次启动又打回旧版；
+                // 版本读不出来也不动他现有的。
+                let localVersion = Self.version(ofScriptAt: target)
+                guard let b = bundleVersion,
+                      let l = localVersion,
+                      Self.compareVersion(b, l) > 0 else { continue }
+            } else if installedBefore {
+                // 装过一次、沙盒里却没有 = 用户自己删掉了，不再强塞
+                continue
+            }
+
+            try? FileManager.default.removeItem(at: target)
+            try? FileManager.default.copyItem(at: bundled, to: target)
+        }
+
         UserDefaults.standard.set(true, forKey: Self.bundledInstalledKey)
     }
 
@@ -81,6 +157,7 @@ final class SourceEngine: ObservableObject {
         let files = (try? FileManager.default.contentsOfDirectory(at: sourcesDir,
                                                                  includingPropertiesForKeys: nil,
                                                                  options: [.skipsHiddenFiles])) ?? []
+        let bound = storedSourceURLs
         scripts = files
             .filter { $0.pathExtension.lowercased() == "js" }
             .map { url in
@@ -88,7 +165,9 @@ final class SourceEngine: ObservableObject {
                 let name = readScriptName(url) ?? url.deletingPathExtension().lastPathComponent
                 return SourceScript(id: fileName,
                                     name: name,
-                                    isEnabled: !disabledIDs.contains(fileName))
+                                    isEnabled: !disabledIDs.contains(fileName),
+                                    version: Self.version(ofScriptAt: url),
+                                    sourceURL: bound[fileName] ?? Self.bundledSourceURLs[fileName])
             }
             .sorted { $0.name < $1.name }
     }
@@ -145,6 +224,220 @@ final class SourceEngine: ObservableObject {
         Diagnostics.log("脚本", "可用脚本 \(loadedCount) 个，平台 \(platforms.isEmpty ? "无" : platforms)")
     }
 
+    // MARK: - 来源链接与「更新」
+
+    private static let sourceURLsKey = "trla.script.sourceURLs"
+
+    private var storedSourceURLs: [String: String] {
+        (UserDefaults.standard.dictionary(forKey: Self.sourceURLsKey) as? [String: String]) ?? [:]
+    }
+
+    func sourceURL(for scriptID: String) -> String? {
+        if let stored = storedSourceURLs[scriptID], !stored.isEmpty { return stored }
+        return Self.bundledSourceURLs[scriptID]
+    }
+
+    /// 绑定 / 解绑来源。粘 GitHub 页面地址也行，会换成 raw。
+    @discardableResult
+    func bindSourceURL(_ address: String?, for scriptID: String) -> String? {
+        var map = storedSourceURLs
+        let trimmed = address?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            map.removeValue(forKey: scriptID)
+            lastMessage = "已解除链接绑定"
+        } else {
+            map[scriptID] = Self.normalizeGitHubURL(trimmed)
+            lastMessage = "已绑定来源，可以点更新了"
+        }
+        UserDefaults.standard.set(map, forKey: Self.sourceURLsKey)
+        reloadScriptList()
+        return map[scriptID]
+    }
+
+    /// GitHub 页面地址 → raw 直链。
+    /// 从浏览器地址栏复制的基本都是 /blob/ 页面，直接下载只会拿到一整页 HTML。
+    static func normalizeGitHubURL(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("github.com/") { text = "https://" + text }
+        guard text.contains("github.com") else { return text }
+        guard let range = text.range(of: "github.com/") else { return text }
+        let body = text[range.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let parts = body.split(separator: "/").map(String.init)
+        guard parts.count >= 2 else { return text }
+        let owner = parts[0]
+        let repo = parts[1]
+        if parts.count >= 5, parts[2] == "blob" || parts[2] == "raw" {
+            let branch = parts[3]
+            let path = parts.dropFirst(4).joined(separator: "/")
+            return "https://raw.githubusercontent.com/\(owner)/\(repo)/\(branch)/\(path)"
+        }
+        if parts.count >= 3, parts[2] == "tree" {
+            return "https://github.com/\(owner)/\(repo)"
+        }
+        return text
+    }
+
+    private enum SourceTarget {
+        case file(URL)
+        case repo(owner: String, repo: String, branch: String)
+    }
+
+    private static func parseSourceTarget(_ address: String) -> SourceTarget? {
+        let normalized = normalizeGitHubURL(address)
+        if normalized.lowercased().hasSuffix(".js"), let url = URL(string: normalized) {
+            return .file(url)
+        }
+        if normalized.contains("github.com/"), let range = normalized.range(of: "github.com/") {
+            let body = normalized[range.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let parts = body.split(separator: "/").map(String.init)
+            if parts.count >= 2 {
+                let branch = parts.count >= 4 && parts[2] == "tree" ? parts[3] : "main"
+                return .repo(owner: parts[0], repo: parts[1], branch: branch)
+            }
+        }
+        if let url = URL(string: normalized) { return .file(url) }
+        return nil
+    }
+
+    /// 更新一个脚本：去它绑定的来源拉最新版，只升不降
+    func updateScript(_ script: SourceScript, completion: @escaping (Bool, String) -> Void) {
+        guard let source = sourceURL(for: script.id), !source.isEmpty else {
+            completion(false, "这个源没绑定链接，先点右边的链条填一次")
+            return
+        }
+        guard let target = Self.parseSourceTarget(source) else {
+            completion(false, "链接看不懂，需要仓库地址或 .js 直链")
+            return
+        }
+        switch target {
+        case .file(let url):
+            fetchScript(from: url) { [weak self] text, error in
+                guard let self else { return }
+                if let error { completion(false, error); return }
+                guard let text else { completion(false, "下载到空内容"); return }
+                self.applyUpdate(text: text, to: script, completion: completion)
+            }
+        case .repo(let owner, let repo, let branch):
+            fetchNewestFileInRepo(owner: owner, repo: repo, branch: branch) { [weak self] url, error in
+                guard let self else { return }
+                if let error { completion(false, error); return }
+                guard let url else { completion(false, "仓库里没找到 .js"); return }
+                self.fetchScript(from: url) { text, error in
+                    if let error { completion(false, error); return }
+                    guard let text else { completion(false, "下载到空内容"); return }
+                    self.applyUpdate(text: text, to: script, completion: completion)
+                }
+            }
+        }
+    }
+
+    private func applyUpdate(text: String,
+                             to script: SourceScript,
+                             completion: @escaping (Bool, String) -> Void) {
+        guard let newVersion = Self.version(inText: text) else {
+            completion(false, "这份脚本头部没有版本号，不敢直接覆盖")
+            return
+        }
+        if let local = script.version {
+            let cmp = Self.compareVersion(newVersion, local)
+            if cmp == 0 {
+                completion(true, "已经是最新（v\(local)）")
+                return
+            }
+            if cmp < 0 {
+                completion(true, "本地 v\(local) 比来源 v\(newVersion) 新，没覆盖")
+                return
+            }
+        }
+        guard installScript(text: text, fileName: script.id) else {
+            completion(false, lastMessage ?? "写入失败")
+            return
+        }
+        completion(true, "已更新到 v\(newVersion)")
+    }
+
+    private func fetchScript(from url: URL, completion: @escaping (String?, String?) -> Void) {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 25
+        request.setValue("Trla/1.0", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: request) { data, _, error in
+            DispatchQueue.main.async {
+                if let error {
+                    completion(nil, "下载失败：\(error.localizedDescription)")
+                    return
+                }
+                guard let data, let text = String(data: data, encoding: .utf8), !text.isEmpty else {
+                    completion(nil, "下载到空内容")
+                    return
+                }
+                guard text.contains("lx.on") || text.contains("globalThis.lx") || text.contains("@name") else {
+                    completion(nil, "这不像洛雪音源脚本")
+                    return
+                }
+                completion(text, nil)
+            }
+        }.resume()
+    }
+
+    /// 仓库根地址更新时，去文件列表里挑版本号最大的那个 .js
+    private func fetchNewestFileInRepo(owner: String,
+                                       repo: String,
+                                       branch: String,
+                                       completion: @escaping (URL?, String?) -> Void) {
+        guard let url = URL(string: "https://api.github.com/repos/\(owner)/\(repo)/contents/?ref=\(branch)") else {
+            completion(nil, "仓库地址异常")
+            return
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 25
+        request.setValue("Trla/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            DispatchQueue.main.async {
+                if let error {
+                    completion(nil, "查仓库失败：\(error.localizedDescription)")
+                    return
+                }
+                if let http = response as? HTTPURLResponse, http.statusCode == 403 {
+                    completion(nil, "GitHub 限流了，过一会儿再点")
+                    return
+                }
+                guard let data,
+                      let object = try? JSONSerialization.jsonObject(with: data),
+                      let list = object as? [[String: Any]] else {
+                    completion(nil, "仓库列表解析失败")
+                    return
+                }
+                var bestVersion = ""
+                var bestURL: URL?
+                for item in list {
+                    guard let name = item["name"] as? String, name.lowercased().hasSuffix(".js"),
+                          let download = item["download_url"] as? String,
+                          let fileURL = URL(string: download) else { continue }
+                    let version = Self.versionInName(name) ?? ""
+                    if bestURL == nil || Self.compareVersion(version, bestVersion) > 0 {
+                        bestVersion = version
+                        bestURL = fileURL
+                    }
+                }
+                guard let bestURL else {
+                    completion(nil, "仓库里没有 .js 文件")
+                    return
+                }
+                completion(bestURL, nil)
+            }
+        }.resume()
+    }
+
+    /// 从文件名里抽版本号：「墨澜音乐源v2.4.0.js」→ 2.4.0
+    static func versionInName(_ name: String) -> String? {
+        let pattern = "v?([0-9]+(?:\\.[0-9]+){1,3})"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(location: 0, length: (name as NSString).length)
+        guard let match = regex.firstMatch(in: name, range: range), match.numberOfRanges > 1 else { return nil }
+        return (name as NSString).substring(with: match.range(at: 1))
+    }
+
     // MARK: - 开关与导入
 
     func setEnabled(_ enabled: Bool, for script: SourceScript) {
@@ -186,16 +479,37 @@ final class SourceEngine: ObservableObject {
         return installScript(text: text, fileName: fileName)
     }
 
-    /// 从网络链接下载脚本并安装
+    /// 从网络链接导入脚本。GitHub 页面地址会自动换成 raw；
+    /// 给的是仓库根地址时，去仓库里挑版本号最大的那个 .js。
     func importScriptFromURL(_ address: String, completion: @escaping (Bool, String?) -> Void) {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            completion(false, "链接无效，需要 http/https 开头")
+        let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else {
+            completion(false, "链接是空的")
             return
         }
+        let normalized = Self.normalizeGitHubURL(raw)
+        guard let target = Self.parseSourceTarget(normalized) else {
+            completion(false, "链接无效，需要仓库地址或 .js 直链")
+            return
+        }
+        switch target {
+        case .file(let url):
+            downloadAndInstall(url: url, source: normalized, completion: completion)
+        case .repo(let owner, let repo, let branch):
+            fetchNewestFileInRepo(owner: owner, repo: repo, branch: branch) { [weak self] url, error in
+                guard let self else { return }
+                guard let url else {
+                    completion(false, error ?? "仓库里没有 .js")
+                    return
+                }
+                self.downloadAndInstall(url: url, source: normalized, completion: completion)
+            }
+        }
+    }
 
+    private func downloadAndInstall(url: URL,
+                                    source: String,
+                                    completion: @escaping (Bool, String?) -> Void) {
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
@@ -220,12 +534,21 @@ final class SourceEngine: ObservableObject {
                     return
                 }
 
-                var fileName = url.lastPathComponent
+                var fileName = (url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent)
                 if fileName.isEmpty || !fileName.lowercased().hasSuffix(".js") {
                     let base = fileName.isEmpty ? "remote-source" : (fileName as NSString).deletingPathExtension
                     fileName = base + ".js"
                 }
+
+                // 同一个脚本（@name 相同）已经在库里，就覆盖那一份，不生成第二份
+                let incomingName = self.readScriptName(text) ?? ""
+                if !incomingName.isEmpty,
+                   let existing = self.scripts.first(where: { $0.name == incomingName }) {
+                    fileName = existing.id
+                }
+
                 if self.installScript(text: text, fileName: fileName) {
+                    self.bindSourceURL(source, for: fileName)
                     completion(true, nil)
                 } else {
                     completion(false, self.lastMessage ?? "保存失败")
@@ -277,18 +600,25 @@ final class SourceEngine: ObservableObject {
         Array(Set(capabilities.map { $0.key })).sorted()
     }
 
-    /// 解析播放地址：原平台 → 酷我 → 原平台降档 → 酷我降档 → QQ → 酷狗
-    /// 只跑有必要的几次，避免一次点播等太久
+    /// 解析播放地址。
+    /// 自动切换开着时跑满兜底链：原平台 → 酷我 → 原平台降档 → 酷我/QQ/酷狗；
+    /// 关掉就只试原平台（两个档），不跨源，结果也更「所见即所得」。
     func resolveMusicURL(source: String,
                          musicInfo: [String: Any],
                          quality: String = "320k",
                          completion: @escaping (String?, String?) -> Void) {
         let topGrade = quality == "flac" ? "flac" : "320k"
-        var attempts: [(String, String)] = [(source, topGrade), ("kw", topGrade), (source, "128k")]
-        for key in ["kw", "tx", "kg"] where key != source {
-            attempts.append((key, "128k"))
+        var attempts: [(String, String)] = [(source, topGrade)]
+        if autoSwitchSource {
+            attempts.append(("kw", topGrade))
+            attempts.append((source, "128k"))
+            for key in ["kw", "tx", "kg"] where key != source {
+                attempts.append((key, "128k"))
+            }
+            if source != "tx" { attempts.append(("tx", topGrade)) }
+        } else {
+            attempts.append((source, "128k"))
         }
-        if source != "tx" { attempts.append(("tx", topGrade)) }
 
         var seen = Set<String>()
         var unique: [(String, String)] = []
@@ -415,7 +745,7 @@ final class SourceEngine: ObservableObject {
 
     /// 实测可用率高的脚本，优先尝试
     private var preferredIDs: Set<String> {
-        ["feichangdao.js"]
+        ["molan-source.js"]
     }
 
     private func attempt(_ list: [JSSandbox],

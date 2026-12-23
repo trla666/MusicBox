@@ -26,6 +26,8 @@ struct DiscoverView: View {
     @State private var isLoadingGuess = false
     @State private var recommend: [MusicSearchService.PlaylistSummary] = []
     @State private var toplists: [MusicSearchService.PlaylistSummary] = []
+    /// 每日推荐大卡的封面
+    @State private var heroImage: UIImage?
 
     @State private var showTags = false
     @State private var showHistory = false
@@ -57,9 +59,8 @@ struct DiscoverView: View {
                 if !sourceEngine.isLoaded {
                     sourceGuideCard
                 }
-                filterBar
-                squareList
-                recommendSection
+                dailyHero
+                squareSection
                 toplistSection
                 newSongsSection
                 Color.clear.frame(height: 8)
@@ -147,7 +148,7 @@ struct DiscoverView: View {
     private var titleBar: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("歌单广场")
+                Text("首页")
                     .font(.system(size: 33, weight: .bold))
                     .foregroundStyle(Trla.ink)
 
@@ -180,11 +181,160 @@ struct DiscoverView: View {
                 .buttonStyle(.plain)
             }
 
-            Text("\(category) · 每天换一批 · 共 \(square.count) 个")
+            Text("一天一换，先从今天这张听起")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Trla.w(0.34))
         }
         .padding(.horizontal, 18)
+    }
+
+    // MARK: - 每日推荐大卡（发现页主角）
+
+    /// 大卡用推荐接口的第一张；推荐还没回来时先用广场第一张顶着
+    private var heroPlaylist: MusicSearchService.PlaylistSummary? {
+        recommend.first ?? square.first
+    }
+
+    @ViewBuilder
+    private var dailyHero: some View {
+        if let item = heroPlaylist {
+            Button {
+                openedPlaylist = item
+            } label: {
+                ZStack(alignment: .bottomLeading) {
+                    heroCover(url: item.cover)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 380)
+                        .clipped()
+
+                    LinearGradient(colors: [Color.black.opacity(0.06),
+                                            Color.black.opacity(0.20),
+                                            Color.black.opacity(0.82)],
+                                   startPoint: .top, endPoint: .bottom)
+
+                    VStack(alignment: .leading, spacing: 11) {
+                        Text("每日推荐")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.18), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
+
+                        Text(item.name)
+                            .font(.system(size: 25, weight: .bold))
+                            .foregroundStyle(Color.white)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+
+                        HStack(spacing: 12) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("播放全部")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                            }
+                            .foregroundStyle(Color.black.opacity(0.9))
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 9.5)
+                            .background(Color.white, in: Capsule())
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(heroMeta(item))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color.white.opacity(0.74))
+                                if !item.creator.isEmpty {
+                                    Text(item.creator)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(Color.white.opacity(0.5))
+                                        .lineLimit(1)
+                                }
+                            }
+
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .padding(18)
+                }
+                .frame(height: 380)
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.8)
+                )
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 18)
+            .task(id: item.cover) { loadHeroCover(item.cover) }
+        } else if isLoadingSquare || !hasLoaded {
+            SkeletonPulse {
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .fill(Trla.w(0.06))
+                    .frame(height: 380)
+                    .padding(.horizontal, 18)
+            }
+        }
+    }
+
+    private func heroCover(url: String) -> some View {
+        ZStack {
+            Trla.w(0.07)
+            if let heroImage {
+                Image(uiImage: heroImage)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "music.note")
+                    .font(.system(size: 46, weight: .light))
+                    .foregroundStyle(Trla.w(0.16))
+            }
+        }
+    }
+
+    private func loadHeroCover(_ url: String) {
+        guard !url.isEmpty else { return }
+        if let hit = CoverCache.shared.cached(url) {
+            heroImage = hit
+            return
+        }
+        CoverCache.shared.load(url) { loaded in
+            if let loaded { heroImage = loaded }
+        }
+    }
+
+    private func heroMeta(_ item: MusicSearchService.PlaylistSummary) -> String {
+        var parts: [String] = []
+        if item.trackCount > 0 { parts.append("\(item.trackCount) 首") }
+        if item.playCount > 0 { parts.append(formatPlayCount(item.playCount)) }
+        return parts.isEmpty ? "歌单" : parts.joined(separator: " · ")
+    }
+
+    private func formatPlayCount(_ value: Int) -> String {
+        if value >= 100_000_000 {
+            return String(format: "%.1f 亿播放", Double(value) / 100_000_000)
+        }
+        if value >= 10_000 {
+            return String(format: "%.1f 万播放", Double(value) / 10_000)
+        }
+        return "\(value) 播放"
+    }
+
+    /// 歌单广场：标题 + 分类/排序 + 列表
+    private var squareSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                SectionHeader(text: "歌单广场")
+                Spacer()
+                Text("\(category) · \(sort == "hot" ? "最多人听" : "最新上架")")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Trla.w(0.3))
+            }
+            .padding(.horizontal, 18)
+
+            filterBar
+            squareList
+        }
     }
 
     /// 音源菜单（从顶部沉到筛选行，跟分类并排，顶部腾出空间）
@@ -336,44 +486,6 @@ struct DiscoverView: View {
     }
 
     // MARK: - 新歌速递
-
-    /// 推荐歌单（只有网易云有这套接口）
-    @ViewBuilder
-    private var recommendSection: some View {
-        if sourcePlatform == .netease, !recommend.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    SectionHeader(text: "为你推荐")
-                    Spacer()
-                    Button {
-                        loadRecommend()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Trla.ink3)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.trailing, 20)
-                }
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(recommend) { item in
-                            Button {
-                                openedPlaylist = item
-                            } label: {
-                                PlaylistCard(playlist: item, width: 132)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 2)
-                }
-                .scrollClipDisabled()
-            }
-        }
-    }
 
     /// 排行榜（飙升榜 / 新歌榜 / 热歌榜…）
     @ViewBuilder
