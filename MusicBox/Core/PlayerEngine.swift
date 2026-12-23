@@ -726,7 +726,7 @@ final class PlayerEngine: ObservableObject {
                                done: @escaping (String?, String?) -> Void) {
         guard GdStudioService.shared.isReady,
               let mid = song.songmid, !mid.isEmpty,
-              mid.allSatisfy(\.isNumber) else {
+              mid.allSatisfy { $0.isNumber } else {
             // 关着 / 冷却中 / 这条 ID 不是网易云的纯数字 id：直接按老顺序走
             resolveWyScriptThenKuwo(song, done: done)
             return
