@@ -18,6 +18,7 @@ final class PlayCache {
     /// 顶满之后反反复复淘汰再重下，等于白费流量。15G 能装下上千首。
     static let defaultLimitMB = 15 * 1024
     static let limitKey = "trla.playCache.limitMB"
+    static let lastTierKey = "trla.playCache.lastTierMB"
 
     /// 低于这个大小基本是错误页 / 试听碎片，存了也是废的
     private static let minValidBytes = 24 * 1024
@@ -38,12 +39,21 @@ final class PlayCache {
         (UserDefaults.standard.object(forKey: Self.limitKey) as? Int) ?? Self.defaultLimitMB
     }
 
+    /// 关掉之后再打开时要恢复的那一档。放在单独 key 里，
+    /// 这样「0 = 关闭」和「原来选的是 15 GB」两件事互不覆盖（老板 2026-12-25 提的）。
+    var lastTierMB: Int {
+        let value = UserDefaults.standard.integer(forKey: Self.lastTierKey)
+        return value > 0 ? value : Self.defaultLimitMB
+    }
+
     /// 设置页改上限：先落盘，再立刻按新上限淘汰一轮，
     /// 不然调小了要等下一首才开始生效，看着像没反应。
     func setLimitMB(_ value: Int) {
         let clamped = max(0, min(value, 30 * 1024))
         UserDefaults.standard.set(clamped, forKey: Self.limitKey)
         if clamped == 0 { return }
+        // 关的时候别把这个值盖掉，不然再打开只能回到默认 15 GB
+        UserDefaults.standard.set(clamped, forKey: Self.lastTierKey)
         enforceLimit()
     }
 

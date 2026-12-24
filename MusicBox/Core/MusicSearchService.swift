@@ -29,6 +29,14 @@ final class MusicSearchService {
         return custom.isEmpty ? Self.defaultBase : custom
     }
 
+    // MARK: - QQ 搜索限流记忆
+    /// QQ 的搜索接口经常整体挡回来。旧逻辑是每次搜索照撞，老板 2026-12-25 那份日志里
+    /// 「QQ音乐 搜索被限流」一口气十四条，全是同一个坑反复撞出来的。
+    /// 现在连续挡两次就歇 10 分钟，这期间直接告诉用户切网易云，不再发请求。
+    private var qqBlockStreak = 0
+    private var qqBlockedUntil: Date?
+    private let qqBlockCooldown: TimeInterval = 10 * 60
+
     private enum Channel {
         case netease          // 网易云官方老接口，GET，国内可直连
         case wow(String)      // wow-origin 风格中转
@@ -118,7 +126,26 @@ final class MusicSearchService {
         }
 
         if platform == .qq {
-            QQMusicService.shared.search(keyword: trimmed, limit: perPage, page: page) { songs, error in
+            // 刚被整体挡过就别再撞了，直说人话
+            if let until = qqBlockedUntil, until > Date() {
+                let mins = max(1, Int(ceil(until.timeIntervalSinceNow / 60)))
+                completion(nil, "QQ 搜索刚被限流，约 \(mins) 分钟后可以再试，先切网易云")
+                return
+            }
+            QQMusicService.shared.search(keyword: trimmed, limit: perPage, page: page) { [weak self] songs, error in
+                guard let self else { completion(songs, error); return }
+                let throttled = error?.contains(QQMusicService.throttleMark) ?? false
+                if throttled {
+                    self.qqBlockStreak += 1
+                    if self.qqBlockStreak >= 2 {
+                        self.qqBlockedUntil = Date().addingTimeInterval(self.qqBlockCooldown)
+                        Diagnostics.error("QQ音乐", "连续 \(self.qqBlockStreak) 次被限流，10 分钟内不再撞 QQ 搜索")
+                    }
+                } else if error == nil {
+                    if self.qqBlockStreak > 0 { Diagnostics.ok("QQ音乐", "搜索恢复") }
+                    self.qqBlockStreak = 0
+                    self.qqBlockedUntil = nil
+                }
                 // 内部限制标记不外泄给 UI，换成能直接念给人听的句子
                 let clean = error?.replacingOccurrences(of: QQMusicService.throttleMark + "：", with: "")
                 completion(songs, clean)

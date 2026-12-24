@@ -54,7 +54,7 @@ final class GdStudioService {
     private static let base = "https://music-api.gdstudio.xyz/api.php"
     private static let enabledKey = "trla.gd.enabled"
     private static let streamTTL: TimeInterval = 20 * 60
-    private static let cooldown: TimeInterval = 8 * 60
+    private static let cooldown: TimeInterval = 3 * 60
     private static let minGap: TimeInterval = 0.45
 
     private let queue = DispatchQueue(label: "trla.gdstudio", qos: .utility)
@@ -286,7 +286,7 @@ final class GdStudioService {
         if streak >= 2 { coolingUntil = Date().addingTimeInterval(Self.cooldown) }
         lock.unlock()
         if streak >= 2 {
-            Diagnostics.error("GD", "连续失败 \(streak) 次，冷却 8 分钟，这段时间走洛雪脚本")
+            Diagnostics.error("GD", "连续失败 \(streak) 次，冷却 \(Int(Self.cooldown / 60)) 分钟，这段时间走洛雪脚本")
         }
     }
 

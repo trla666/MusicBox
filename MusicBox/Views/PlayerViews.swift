@@ -1815,20 +1815,6 @@ struct QueueSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressableRow(scale: 0.992, dim: 0.94))
-
-            // 常驻的 ⋯：收藏 / 喜欢 / 下载这些不该只能靠长按猜，
-            // 也不该只有正在播的那一行能弹（老板 2026-12-24 指出的问题）
-            Menu {
-                menuItems(song)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Trla.ink4)
-                    .frame(width: 34, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableRow(scale: 0.94, dim: 0.9))
-            .padding(.trailing, 4)
         }
         .frame(height: 64)
         .liquidGlass(radius: 16, tint: isCurrent ? Trla.accent : nil)
@@ -1837,7 +1823,7 @@ struct QueueSheet: View {
         }
     }
 
-    /// 队列行的操作：长按和右侧 ⋯ 用的是同一份，改一处两处都变
+    /// 队列行的操作：长按弹出（老板 2026-12-25 要求去掉行尾那个 ⋯，只留长按）
     @ViewBuilder
     private func menuItems(_ song: Song) -> some View {
         Button {

@@ -648,12 +648,17 @@ final class PlayerEngine: ObservableObject {
 
     /// 插到当前曲目后面，实现「下一首播放」
     func playNext(_ song: Song) {
-        guard song.id != currentSong?.id,
-              let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
-        let item = queue.remove(at: index)
-        let anchor = queue.firstIndex(where: { $0.id == currentSong?.id }) ?? -1
-        queue.insert(item, at: min(anchor + 1, queue.count))
-        scheduleSave()
+        guard song.id != currentSong?.id else { return }
+        // 队列里已经有同一条录音（可能是别的平台的同一首）→ 把它挪过来，不再插第二条
+        if let same = queue.first(where: { $0.id != currentSong?.id && isSameRecording($0, song) }) {
+            queue.removeAll { $0.id == same.id }
+            let anchor = queue.firstIndex(where: { $0.id == currentSong?.id }) ?? -1
+            queue.insert(same, at: min(anchor + 1, queue.count))
+            scheduleSave()
+            return
+        }
+        // 队列里没有这首 → 直接插到下一首（旧逻辑在这里是静默 return，点了没反应）
+        insertNext(song)
     }
 
     func removeFromQueue(_ song: Song) {
@@ -678,6 +683,9 @@ final class PlayerEngine: ObservableObject {
     /// 批量塞进队列尾部（搜索结果「加入队列」用），已在队列里的跳过
     /// 插到当前这首后面：下一首就放它，队列其它歌顺延
     func insertNext(_ song: Song) {
+        // 同曲（跨源的同一首 / 带版本后缀的同一条）先清掉，否则队列里会出现两个版本，
+        // 一会儿播 QQ 的一会儿播酷我的，听起来就是「怎么又放了一遍」
+        queue.removeAll { $0.id != currentSong?.id && isSameRecording($0, song) }
         queue.removeAll { $0.id == song.id }
         if let current = currentSong,
            let index = queue.firstIndex(where: { $0.id == current.id }) {
@@ -690,12 +698,62 @@ final class PlayerEngine: ObservableObject {
 
     func appendToQueue(_ songs: [Song]) {
         guard !songs.isEmpty else { return }
-        var known = Set(queue.map(\.id))
-        for song in songs where !known.contains(song.id) {
+        var added = 0
+        for song in songs {
+            // 跨源同一首也算重复：同一首歌在网易云和 QQ 各有各的 ID，只比 ID 拦不住
+            if queue.contains(where: { isSameRecording($0, song) }) { continue }
             queue.append(song)
-            known.insert(song.id)
+            added += 1
         }
-        scheduleSave()
+        if added > 0 { scheduleSave() }
+    }
+
+    // MARK: - 同曲判定（跨源去重）
+
+    /// 判断两首歌是不是「同一条录音」。
+    ///
+    /// 只比 `song.id` 不够：同一首歌在网易云、QQ、酷我各有各的 ID，
+    /// 歌名还会带 `(Single Version)`、`(Live)`、`- Remastered`、`（好运魔法）` 这类后缀。
+    /// 老板 2026-12-25 说「电台听着总感觉在重复，有时候歌名又不一样」，就是这里漏的。
+    ///
+    /// 判据三条：歌名主体相同 + 歌手能对上 + 时长差不超过 6 秒。
+    /// 时长是最后一道闸：《晴天》4:29 和《晴天 (Live)》4:52 会被判成两条，各留一份。
+    func isSameRecording(_ a: Song, _ b: Song) -> Bool {
+        if a.id == b.id { return true }
+
+        let ta = Self.titleCore(a.title)
+        let tb = Self.titleCore(b.title)
+        guard !ta.isEmpty, ta == tb else { return false }
+
+        let aa = Self.artistCore(a.artist)
+        let ab = Self.artistCore(b.artist)
+        if !aa.isEmpty, !ab.isEmpty, aa != ab {
+            // 一边是「周杰伦」另一边是「周杰伦/费玉清」这种多歌手写法，算同一批人
+            guard aa.contains(ab) || ab.contains(aa) else { return false }
+        }
+
+        if a.duration > 0, b.duration > 0, abs(a.duration - b.duration) > 6 { return false }
+        return true
+    }
+
+    /// 歌名「主体」：砍掉括号内容、feat. 之后、常见版本后缀，只留字母数字汉字，转小写
+    static func titleCore(_ raw: String) -> String {
+        var s = raw
+        s = s.replacingOccurrences(of: #"[\(（\[【].*?[\)）\]】]"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\b(feat|ft)\.?\s.*$"#, with: " ", options: [.regularExpression, .caseInsensitive])
+        s = s.replacingOccurrences(
+            of: #"\s*[-–—]\s*(single|album|original)?\s*(version|mix|edit|remaster(ed)?|live|demo|acoustic|explicit)\s*$"#,
+            with: " ", options: [.regularExpression, .caseInsensitive]
+        )
+        s = s.replacingOccurrences(of: #"[^\p{L}\p{N}]"#, with: "", options: .regularExpression)
+        return s.lowercased()
+    }
+
+    static func artistCore(_ raw: String) -> String {
+        var s = raw
+        s = s.replacingOccurrences(of: #"[\(（\[【].*?[\)）\]】]"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"[^\p{L}\p{N}]"#, with: "", options: .regularExpression)
+        return s.lowercased()
     }
 
     /// 自动换源重试：把过期/失效的直链清掉，重新走一遍三级链路
@@ -1050,11 +1108,11 @@ final class PlayerEngine: ObservableObject {
             done(url, error)
         }
 
-        // 原源脚本内部要轮询好几个后端，实测首解 0.6~6 秒；慢过 4.5 秒说明今天这条路不顺，
+        // 原源脚本内部要轮询好几个后端，实测首解 0.6~3 秒；慢过 3 秒说明今天这条路不顺，
         // 别让用户盯着转圈 —— 同时让酷我按歌名去抢，原源的更准，它先到就还是它赢
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             guard let self, !settled else { return }
-            Diagnostics.log("第0级", "4.5 秒没出声，酷我并行开抢")
+            Diagnostics.log("第0级", "3 秒没出声，酷我并行开抢")
             self.resolveStep2(song, sourceKey: sourceKey) { url, error in
                 if let url, !url.isEmpty {
                     settle(url, nil)
@@ -1264,6 +1322,17 @@ final class PlayerEngine: ObservableObject {
     private func probe(_ url: String?, seconds: Double, knownSize: Int = 0,
                        completion: @escaping (Bool) -> Void) {
         guard let url, !url.isEmpty, let link = URL(string: url) else {
+            completion(false)
+            return
+        }
+
+        // 先看地址本身合不合法：不是 http/https、或者主机名为空，
+        // URLSession 会直接甩 NSURLErrorUnsupportedURL(-1002)。
+        // 旧逻辑把它当「验链失败」写进日志，一份日志里三十多条「HTTP 0 不支持的URL」全是这么来的——
+        // 看着像音源坏了，其实是我们把一个非法地址递给了播放器。这里提前判掉，只留一行灰日志。
+        guard let scheme = link.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = link.host, !host.isEmpty else {
+            Diagnostics.log("验链", "地址不是 http(s)，直接判失败：\(url.prefix(60))")
             completion(false)
             return
         }
@@ -1652,27 +1721,28 @@ final class PlayerEngine: ObservableObject {
             self.isRadioLoading = false
             self.radioMessage = nil
 
-            let existing = Set(self.queue.map { $0.id })
+            // 同曲判定要跨源比，不能只比 ID：QQ 的《Last Christmas》和酷我的《Last Christmas》
+            // ID 完全不同，拿 Set<String> 拦不住，听感就是「怎么又放了一遍」
+            let existingSongs = self.queue
             // 刚听过的也别再推：从队列里滑走的歌会重新命中，听感就是「漫游在原地打转」
-            let recentPlayed = Set(LibraryStore.shared.historySongs.prefix(40).map { $0.id })
+            let recentSongs = Array(LibraryStore.shared.historySongs.prefix(40))
 
             func pick(careAboutRecent: Bool, artistCap: Int = 2) -> [Song] {
-                var seenIDs = Set<String>()
                 var artistCount: [String: Int] = [:]
                 var picks: [Song] = []
 
                 // 按点赞喂出来的歌手热度打散：赞过的歌手整体靠前，但内部还是乱的
                 for song in FMStore.shared.ranked(collected) {
                     guard picks.count < 8 else { break }
-                    guard !existing.contains(song.id), !seenIDs.contains(song.id) else { continue }
+                    if existingSongs.contains(where: { self.isSameRecording($0, song) }) { continue }
+                    if picks.contains(where: { self.isSameRecording($0, song) }) { continue }
                     // 点过不喜欢的这首永远不再推（只排这一首，不碰歌手）
                     guard !FMStore.shared.isDisliked(song.id) else { continue }
-                    guard !(song.title == seed.title && song.artist == seed.artist) else { continue }
-                    if careAboutRecent, recentPlayed.contains(song.id) { continue }
+                    guard !self.isSameRecording(song, seed) else { continue }
+                    if careAboutRecent, recentSongs.contains(where: { self.isSameRecording($0, song) }) { continue }
                     let key = song.artist.isEmpty ? "未知歌手" : song.artist
                     guard artistCount[key, default: 0] < artistCap else { continue }
                     artistCount[key, default: 0] += 1
-                    seenIDs.insert(song.id)
                     picks.append(song)
                 }
                 return picks
@@ -1773,13 +1843,13 @@ final class PlayerEngine: ObservableObject {
             self.isRadioLoading = false
             self.radioMessage = nil
 
-            var seenIDs = Set<String>()
             var artistCount: [String: Int] = [:]
             var picks: [Song] = []
 
             for song in FMStore.shared.ranked(FMStore.shared.filterDisliked(collected)) {
                 guard picks.count < 20 else { break }
-                guard seenIDs.insert(song.id).inserted else { continue }
+                // 开台这批也不能有同一条录音的两个版本（跨源 ID 不同，只比 ID 拦不住）
+                if picks.contains(where: { self.isSameRecording($0, song) }) { continue }
                 let key = song.artist.isEmpty ? "未知歌手" : song.artist
                 guard artistCount[key, default: 0] < 3 else { continue }
                 artistCount[key, default: 0] += 1

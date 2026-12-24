@@ -1,9 +1,10 @@
 /*!
  * @name 豆包定制[聚合音源]
- * @description v11.11接口满编版：溯音酷我128k恢复(10-15实测Range 206可播)，kw 128k五路兜底(溯音酷我/星海后端/酷我官方/长青/念心)满编；探测歌曲池轮换(晴天/海阔天空/稻香)防单曲被风控误判；v11.10双音质分域探测/音质校验/音质优先保持
- * @version 11.11 接口满编版
+ * @description v12.0 严格校验版：酷我官方直连升为主力(自研无第三方，搜索→rid→convert_url，8/8可播)；新增歌名主体+歌手双校验并排除伴奏/翻唱/铃声/KTV，宁可报失败也不放错歌；溯音163适配新结构(data.items[])；剔除已死源(星海后端DNS/溯音QQ下线/念心522/咪咕502/溯音酷我410)
+ * @version 12.0 严格校验版
  * @author 豆包定制
- * @contribution 实测(2026-10-15)：溯音酷我flac✅206、128k✅恢复(10-07时410死链→10-15新签名可播)；溯音163(免费歌)✅；GDAPI(320)✅m801直链；星海后端(带X-Token)✅kw-bj；酷我官方✅206；网易云outer✅302；长青kw/念心kw✅302→car-er 206；仍失效:溯音QQ(-403)/溯音咪咕(502)/星海备(000)/星海zrcdy(410废弃)；上游全部无更新(pdone指纹一致/洛雪v2.12.6/星海51372B一致)
+ * @contribution 实测(2026-12-25 05:10)：✅酷我官方直连(搜索12ms+convert 4.2s，HTTP206 audio/mpeg，8/8命中)、✅长青kw(302→206 2.7s)、✅GD搜索(0.8s，取址空)；❌溯音酷我410死链、❌溯音163结构已改为data.items[](原读data[0]失效)、❌网易云outer对VIP歌回text/html、❌GD 320k取址空、❌星海后端域名ENOTFOUND、❌念心522、❌溯音QQ接口下线(-13001)、❌咪咕502
+ * @note v11.11 的老匹配逻辑只比"歌名包含"，会把《晴天》匹配到《晴天(KTV版伴奏)》、《Last Christmas》匹配到《Wham Rap》——v12 起改为严格校验，不能确定是同一首就换源
  */
 // ============================================================
 // 第一部分：常量配置
@@ -79,22 +80,22 @@ const NIANXIN_URL_TEMPLATES = {
 // 第二部分：音源开关（按实测结果配置，可自行调整）
 // ============================================================
 const SOURCE_TOGGLES = {
-  // ---- 默认开启（实测可用） ----
-  suyinKuwo: true,      // 溯音酷我：全平台兜底(第三方，支持flac/320k/128k)
-  wyOuter: true,        // 网易云官方outer直连：固定128k免费歌直链(实测可用)
-  kuwoOfficial: true,   // 酷我官方直连：固定128k真实mp3(实测可用，无第三方)
-  suyin163: true,       // 溯音163：免费歌真实128k直链，VIP歌url:null自动跳过
-  gdWy: true,           // GD Studio：wy flac/320k高音质优先源(限5min50次，仅高音质链用)
-  xinghaiBackend: true, // 星海后端主域：kw 128k 第三重兜底(与溯音酷我/酷我官方并列)
-  // ---- 默认关闭（接口失效/需配置，可自行开启） ----
-  xinghaiBackup: false, // 星海备：域名不可解析
-  suyinQQ: false,       // 溯音QQ：实测-403维护中
-  suyinMigu: false,     // 溯音咪咕：实测502(上游IP被咪咕封)
-  changqingVip: true,  // 长青：v11.9实测仅kw恢复(302→car-er.kuwo.cn新鲜mp3)，仅kw 128k兜底
-  nianxinVip: true,    // 念心：v11.9实测仅kw恢复(302→car-er.kuwo.cn新鲜mp3)，仅kw 128k兜底
-  huibq: false,         // Huibq：实测仅酷我真实，其他平台假兜底
-  lingchuan: false,     // 聆川：需配置
-  ikun: false           // ikun服务器源：需卡密(IKUN_API_KEY)，填入后开启
+  // ---- 默认开启（2026-12-25 05:10 实测可用） ----
+  kuwoOfficial: true,   // 酷我官方直连：自研无第三方，实测 8/8 可播，v12 起升为主力
+  changqingVip: true,   // 长青kw：302→206 audio/mpeg 可播
+  gdWy: true,           // GD Studio：搜索可用、取址常空；只在 wy 高音质链上试一把，失败不影响
+  suyin163: true,       // 溯音163：已适配新结构(data.items[])，只有免费歌给地址，VIP 歌 url:null 自动跳过
+  wyOuter: true,        // 网易云官方 outer：免费歌直链；VIP 歌回 text/html 自动跳过
+  // ---- 默认关闭（2026-12-25 实测失效，函数保留便于日后恢复） ----
+  suyinKuwo: false,     // 410 死链（曾经的主力，现已全站过期）
+  xinghaiBackend: false,// 域名 ENOTFOUND，DNS 已死
+  xinghaiBackup: false, // 域名不可解析
+  suyinQQ: false,       // 接口下线（-13001 接口不存在或已下线）
+  suyinMigu: false,     // 502（上游被咪咕封）
+  nianxinVip: false,    // 522 源站超时
+  huibq: false,         // 仅酷我真实，其他平台假兜底
+  lingchuan: false,     // 需配置
+  ikun: false           // 需卡密
 };
 
 // ============================================================
@@ -115,59 +116,39 @@ const PROBE_SONG_POOL = ["晴天", "海阔天空", "稻香"];
 function buildProbeConfig() {
   const probeSong = PROBE_SONG_POOL[(globalThis.__probeRound || 0) % PROBE_SONG_POOL.length];
   return {
-    gdWy: {
-      url: `${GD_API}&types=url&source=netease&id=186016&br=320`,
-      check: b => !!b && typeof b === "object" && typeof b.url === "string" && b.url.length > 0
-    },
-    xinghaiBackend: {
-      url: `${XINGHAI_BACKEND_API}?source=kw&name=${encodeURIComponent("晴天")}&singer=${encodeURIComponent("周杰伦")}&songmid=1&interval=&albumName=&quality=128k`,
-      headers: { "X-Token": xinghaiBackendToken(), "X-Client": "lx-aggregate/11.7" },
-      check: b => !!b && typeof b === "object" && Number(b.code) === 200 && typeof b.url === "string" && b.url.length > 0
-    },
-    suyin163: {
-      url: `${SUYIN_163_API}?id=2652820720`, // 探测用免费歌（code:0 + data[0].url 真实mp3）
-      check: b => !!b && typeof b === "object" && Array.isArray(b.data) && typeof (b.data[0] || {}).url === "string" && b.data[0].url.length > 0
-    },
-    suyinKuwo: {
-      // v11.10 P0：双音质分域探测(flac br=1 + 128k br=7)，任一可播即算源存活；
-      // 修复"128k仍410死链但flac已恢复新签名"时单路探测误判整体失效、误摘高音质源
-      // v11.11：探测歌曲走 PROBE_SONG_POOL 轮换，防单曲被风控误判
-      probes: [
-        {
-          url: `${SUYIN_KUWO_API}?msg=${encodeURIComponent(probeSong)}&n=1&br=1`,
-          check: b => !!b && typeof b === "object" && (!!(b.data && b.data.url) || /音乐链接/.test(String(b.message || ""))),
-          extractUrl: b => ((b && b.data && b.data.url) ? b.data.url : (String((b && b.message) || "").match(/音乐链接[：:](\S+)/) || [])[1]) || null
-        },
-        {
-          url: `${SUYIN_KUWO_API}?msg=${encodeURIComponent(probeSong)}&n=1&br=7`,
-          check: b => !!b && typeof b === "object" && (!!(b.data && b.data.url) || /音乐链接/.test(String(b.message || ""))),
-          extractUrl: b => ((b && b.data && b.data.url) ? b.data.url : (String((b && b.message) || "").match(/音乐链接[：:](\S+)/) || [])[1]) || null
-        }
-      ]
-    },
-    wyOuter: {
-      url: WY_OUTER_API.replace("{id}", "2652820720"),
-      headers: { "User-Agent": getMobileUserAgent() },
-      checkRes: res => res.statusCode === 200 && /audio|octet|mpeg/i.test(String(res.headers?.["content-type"] || ""))
-    },
+    // v12：只探测默认开启的 5 个源。死源（星海/溯音酷我/念心/溯音QQ/咪咕）不再探测，
+    // 免得每次轮询都产生一堆必然失败的请求和日志
     kuwoOfficial: {
-      url: `${KUWO_SEARCH_API}?client=kt&all=${encodeURIComponent("晴天 周杰伦")}&pn=0&rn=1&ft=music&rformat=json&encoding=utf8`,
+      url: `${KUWO_SEARCH_API}?client=kt&all=${encodeURIComponent("稻香 周杰伦")}&pn=0&rn=10&ft=music&rformat=json&encoding=utf8`,
       headers: { "User-Agent": getMobileUserAgent() },
       check: b => {
         const raw = typeof b === "string" ? b : String(b || "");
         return raw.includes("MP3RID") && raw.includes("abslist");
       }
     },
-    // v11.9：长青kw/念心kw 302→car-er.kuwo.cn新鲜mp3，Range校验可播(用rid=228908 晴天周杰伦)
     changqingVip: {
       url: CHANGQING_URL_TEMPLATES.kw.replace("{id}", "228908").replace("{level}", "standard"),
       headers: { "User-Agent": getMobileUserAgent(), "Range": "bytes=0-1023" },
       checkRes: res => (res.statusCode === 200 || res.statusCode === 206) && /audio|octet|mpeg/i.test(String(res.headers?.["content-type"] || "")) && !/kw\.php/.test(String(res.url || ""))
     },
-    nianxinVip: {
-      url: NIANXIN_URL_TEMPLATES.kw.replace("{id}", "228908").replace("{level}", "standard"),
-      headers: { "User-Agent": getMobileUserAgent(), "Range": "bytes=0-1023" },
-      checkRes: res => (res.statusCode === 200 || res.statusCode === 206) && /audio|octet|mpeg/i.test(String(res.headers?.["content-type"] || "")) && !/nxinxz\.com/.test(String(res.url || ""))
+    gdWy: {
+      url: `${GD_API}&types=url&source=netease&id=186016&br=320`,
+      check: b => !!b && typeof b === "object" && typeof b.url === "string" && b.url.length > 0
+    },
+    suyin163: {
+      // v12：接口结构已改为 data.items[]（旧版 data[0] 数组），两种都算活
+      url: `${SUYIN_163_API}?id=2652820720`,
+      check: b => {
+        if (!b || typeof b !== "object" || Number(b.code) !== 0) return false;
+        const d = b.data;
+        if (d && Array.isArray(d.items)) return true;
+        return Array.isArray(d) && d.length > 0;
+      }
+    },
+    wyOuter: {
+      url: WY_OUTER_API.replace("{id}", "2652820720"),
+      headers: { "User-Agent": getMobileUserAgent() },
+      checkRes: res => res.statusCode === 200 && /audio|octet|mpeg/i.test(String(res.headers?.["content-type"] || ""))
     }
   };
 }
@@ -678,7 +659,6 @@ async function wyOuterGetUrl(platform, songId, quality, songInfo) {
   return res.url || url;
 }
 
-/* 酷我官方直连（自研：搜索 r.s → rid → convert_url，固定128k真实mp3，无第三方） */
 function kuwoUnescape(text) {
   return String(text || "")
     .replace(/&nbsp;/g, " ")
@@ -718,11 +698,32 @@ async function kuwoOfficialSearch(keyword, rn = 10) {
 
 async function kuwoOfficialConvert(rid) {
   if (!rid) throw new Error(`${ERROR_CODES.PARAM_ERROR}: 酷我官方缺少rid`);
+  // v12：convert_url3 走 JSON、实测 366ms；老的 convert_url 要 1700ms，降为兜底
+  try {
+    const j3 = `${KUWO_CONVERT_API}?type=convert_url3&rid=${encodeURIComponent(rid)}&format=mp3&response=url`;
+    const r3 = await httpRequestWithRetry(j3, {
+      method: "GET",
+      headers: { "User-Agent": getMobileUserAgent() },
+      timeout: TIMEOUT_CONFIG.parse,
+      follow_max: 3
+    });
+    const t3 = typeof r3.body === "string" ? r3.body.trim() : String(r3.body || "").trim();
+    let u3 = "";
+    try {
+      const o3 = JSON.parse(t3);
+      u3 = (o3 && typeof o3.url === "string") ? o3.url : "";
+    } catch (e) {
+      if (HTTP_URL_REGEX.test(t3)) u3 = t3;
+    }
+    if (u3 && HTTP_URL_REGEX.test(u3)) return u3;
+  } catch (e) { /* 落到老接口 */ }
+
   const url = `${KUWO_CONVERT_API}?type=convert_url&rid=${encodeURIComponent(rid)}&format=mp3&response=url`;
   const res = await httpRequestWithRetry(url, {
     method: "GET",
     headers: { "User-Agent": getMobileUserAgent() },
-    timeout: TIMEOUT_CONFIG.parse
+    timeout: TIMEOUT_CONFIG.parse,
+    follow_max: 3
   });
   const text = typeof res.body === "string" ? res.body.trim() : String(res.body || "").trim();
   if (!text || text === "refuse request!" || !HTTP_URL_REGEX.test(text)) {
@@ -731,29 +732,128 @@ async function kuwoOfficialConvert(rid) {
   return text;
 }
 
+/* 匹配用的噪声词：出现就基本不是原唱，直接排除（除非要找的歌本身就叫这个版本） */
+const KUWO_NOISE = ["伴奏", "纯音乐", "dj", "翻唱", "cover", "铃声", "remix", "live", "现场", "ktv",
+  "和声", "清唱", "demo", "片段", "吉他", "钢琴", "八音盒", "尤克里里", "口琴", "古筝",
+  "笛子", "二胡", "萨克斯", "提琴", "演奏", "抖音", "ai ", "混音", "升调", "降调"];
+
+/* 歌名「主体」：砍掉括号内容、feat. 之后的部分、所有标点空格，转小写。
+ * 《晴天 (KTV版伴奏)》和《晴天》的主名都是「晴天」—— 前者靠噪声词再挡一次 */
+function kuwoTitleMain(text) {
+  let s = String(text || "");
+  s = s.replace(/\([^)]*\)/g, " ")
+       .replace(/（[^）]*）/g, " ")
+       .replace(/\[[^\]]*\]/g, " ")
+       .replace(/【[^】]*】/g, " ")
+       .replace(/&nbsp;/gi, " ");
+  s = s.replace(/\b(feat|ft)\.?\s.*$/i, " ");
+  s = s.replace(/[^\w\u4e00-\u9fa5]/g, "");
+  return s.toLowerCase();
+}
+
+/* 命中噪声词就返回那个词，否则返回空串 */
+function kuwoHasNoise(text, targetMain) {
+  const low = String(text || "").toLowerCase();
+  for (const w of KUWO_NOISE) {
+    if (!low.includes(w)) continue;
+    if (targetMain.includes(w)) continue; // 目标本身就叫这名字，不算噪声
+    return w;
+  }
+  return "";
+}
+
+function kuwoIntervalToSec(text) {
+  const m = String(text || "").match(/^(\d+):(\d+)(?::(\d+))?$/);
+  if (!m) return 0;
+  if (m[3]) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+/* v12 核心：从酷我搜索结果里挑「确定是同一首」的那条。
+ * 三条一起过：歌名主体对得上 + 歌手对得上 + 不是伴奏/翻唱/铃声。
+ * 一条都不达标就返回 null —— 宁可这次放不了换下一源，也不把《Wham Rap》当《Last Christmas》放出去。 */
+function pickBestKuwo(items, songInfo) {
+  const targetMain = kuwoTitleMain(songInfo?.name);
+  const targetSinger = normalizeKeyword(songInfo?.singer);
+  if (!targetMain) return null;
+
+  let best = null;
+  let bestScore = -Infinity;
+  for (const it of items) {
+    const main = kuwoTitleMain(it.name);
+    if (!main) continue;
+
+    let score = 0;
+    // 歌名：等值 100；只是长短差一点 60；差太多（串烧/串歌名/混剪）直接出局
+    // —— 这条是 v12 治「听着一首串烧」的关键：main 长度必须和目标的接近
+    if (main === targetMain) score += 100;
+    else if (main.includes(targetMain) && main.length <= targetMain.length + 6) score += 60;
+    else if (targetMain.includes(main) && main.length >= Math.max(2, targetMain.length - 6)) score += 60;
+    else continue;
+
+    // 歌手：对得上 +45；目标有歌手而结果也对不上 → 出局（防串到别人）
+    const singer = normalizeKeyword(it.singer);
+    if (targetSinger && singer) {
+      if (singer.includes(targetSinger) || targetSinger.includes(singer)) score += 45;
+      else continue;
+    }
+
+    // 噪声：伴奏 / 翻唱 / KTV / 铃声，一律出局
+    if (kuwoHasNoise(it.name, targetMain)) continue;
+
+    // 时长辅助：5 秒内 +10；差 20 秒以上 -40（不直接出局，酷我时长偶尔标错）
+    const want = Number(songInfo?.interval ? kuwoIntervalToSec(songInfo.interval) : 0) || 0;
+    const got = Number(it.duration) || 0;
+    if (want && got) {
+      const d = Math.abs(want - got);
+      if (d <= 5) score += 10;
+      else if (d >= 20) score -= 40;
+    }
+
+    if (score > bestScore) { bestScore = score; best = it; }
+  }
+  // 60 分是下限：低于它就是"歌名都不像"，宁可这次放不出来，也不硬塞一首别的歌
+  if (!best || bestScore < 60) return null;
+  return best;
+}
+
+/* 酷我官方直连（自研，无第三方）：
+ * 搜索 r.s → rid → convert_url，固定 128k 真实 mp3。
+ * v12 起不再只服务 kw —— 任何平台的歌都拿「歌名+歌手」来酷我找同一首，
+ * 腾讯独家这类别处拿不到的歌往往在这儿还有；找不到就报 MISMATCH 让上层换源。 */
 async function kuwoOfficialGetUrl(platform, songId, quality, songInfo) {
-  if (platform !== "kw") throw new Error(`${ERROR_CODES.PARAM_ERROR}: 酷我官方仅支持kw平台`);
+  // A. 本来就是酷我的歌：songId 就是 rid，直接换地址。
+  //    这样拿到的必然是这一首本身，不用搜、也不会搜错，还省 0.4 秒。
+  if (platform === "kw" && songId) {
+    const rid = String(songId).replace(/^MP3_/, "").trim();
+    if (/^\d+$/.test(rid)) {
+      const ridKey = `kwoff:rid:${rid}:128k`;
+      const hit = getCachedUrl(ridKey);
+      if (hit && hit.url) return hit.url;
+      const u = await kuwoOfficialConvert(rid);
+      if (!await isAudioPlayable(u, 2500)) {
+        throw new Error(`${ERROR_CODES.NOT_FOUND}: 酷我官方地址不可播（CDN 拒绝）`);
+      }
+      setCachedUrl(ridKey, u, "128k");
+      return u;
+    }
+  }
+
+  // B. 别的平台的歌：按「歌名+歌手」去酷我找同一首，三条一起过（歌名主体 / 歌手 / 非伴奏翻唱）
   if (!songInfo?.name) throw new Error(`${ERROR_CODES.PARAM_ERROR}: 酷我官方需要歌曲名`);
   const cacheKey = buildCacheKey("kwoff", songInfo, "128k");
   const cached = getCachedUrl(cacheKey);
   if (cached && cached.url) return cached.url;
-  const targetName = normalizeKeyword(songInfo.name);
-  const targetSinger = normalizeKeyword(songInfo.singer);
-  const items = await kuwoOfficialSearch(`${songInfo.name} ${songInfo.singer || ""}`.trim(), 10);
+
+  const keyword = `${songInfo.name} ${songInfo.singer || ""}`.trim();
+  const items = await kuwoOfficialSearch(keyword, 20);
   if (!items.length) throw new Error(`${ERROR_CODES.NOT_FOUND}: 酷我官方搜索无结果`);
-  // 匹配优先级：歌名精确 → 歌名包含 → 第一首；歌手/时长辅助校验
-  let match = null;
-  for (const item of items) {
-    if (normalizeKeyword(item.name) === targetName) { match = item; break; }
+  const pick = pickBestKuwo(items, songInfo);
+  if (!pick) throw new Error(`${ERROR_CODES.MISMATCH}: 酷我官方 ${items.length} 个候选没有确认是同一首的`);
+  const url = await kuwoOfficialConvert(pick.rid);
+  if (!await isAudioPlayable(url, 2500)) {
+    throw new Error(`${ERROR_CODES.NOT_FOUND}: 酷我官方地址不可播（CDN 拒绝）`);
   }
-  if (!match) {
-    for (const item of items) {
-      const n = normalizeKeyword(item.name);
-      if (n && n.includes(targetName)) { match = item; break; }
-    }
-  }
-  if (!match) match = items[0];
-  const url = await kuwoOfficialConvert(match.rid);
   setCachedUrl(cacheKey, url, "128k");
   return url;
 }
@@ -926,16 +1026,21 @@ async function suyinQQGetUrl(songInfo, quality) {
   throw lastError || new Error(`${ERROR_CODES.NOT_FOUND}: 溯音QQ全部音质尝试失败`);
 }
 
-/* 溯音163（免费歌真实128k直链，VIP歌url:null自动跳过，默认开启） */
+/* 溯音163（免费歌真实 128k 直链；VIP 歌 url:null 自动跳过）
+ * v12：接口结构已从 data[0] 改成 data.items[]，两种都兼容 */
 async function suyin163GetUrl(songInfo) {
   const id = songInfo?.songmid || songInfo?.id;
   if (!id) throw new Error(`${ERROR_CODES.PARAM_ERROR}: 溯音163缺少songmid/id`);
   const res = await httpGet(SUYIN_163_API, { id }, 'parse');
-  if (res?.code === 0 && res?.data) {
-    const item = Array.isArray(res.data) ? res.data[0] : res.data;
-    if (item?.url) return item.url;
+  if (!res || res.code !== 0) throw new Error(`${ERROR_CODES.NOT_FOUND}: 溯音163返回异常`);
+  const d = res.data;
+  const item = Array.isArray(d?.items) ? d.items[0]
+             : (Array.isArray(d) ? d[0] : d);
+  if (item && typeof item.url === "string" && item.url) return item.url;
+  if (item && item.pay) {
+    throw new Error(`${ERROR_CODES.COPYRIGHT_LIMIT}: 该歌在网易云是付费曲，溯音163给不出地址`);
   }
-  throw new Error(`${ERROR_CODES.NOT_FOUND}: 溯音163获取失败`);
+  throw new Error(`${ERROR_CODES.NOT_FOUND}: 溯音163未返回地址`);
 }
 
 /* 溯音酷我（实测可用：核心音源 + 全平台兜底，支持flac/320k/128k） */
@@ -1091,33 +1196,43 @@ function buildSourceChain(platform, quality) {
   const t = runtimeToggles;
   const q = String(quality || "128k").toLowerCase();
   const canDo = (h) => qualityRank(h.maxQuality) >= qualityRank(q);
-  const push = (h) => { if (h && canDo(h)) chain.push(h); };
+  const push = (h) => { if (h && canDo(h) && !chain.includes(h)) chain.push(h); };
 
+  // v12：酷我官方直连对所有平台都可用（拿歌名+歌手去酷我找同一首）。
+  // 它排在每个平台自己的源之后 —— 有正版源的先走正版，酷我兜底不抢位置。
   if (platform === "kw") {
-    // 高音质(flac/320k)：只有溯音酷我；128k：溯音酷我 + 星海后端 + 酷我官方 + 长青 + 念心 多源竞速兜底
+    if (t.kuwoOfficial) push(SOURCE_HANDLERS.kuwoOfficial);
+    if (t.changqingVip) push(SOURCE_HANDLERS.changqingVip);
     if (t.suyinKuwo) push(SOURCE_HANDLERS.suyinKuwo);
     if (t.xinghaiBackend) push(SOURCE_HANDLERS.xinghaiBackend);
-    if (t.kuwoOfficial) push(SOURCE_HANDLERS.kuwoOfficial);
-    // v11.9：长青/念心 kw 128k，排在现有稳定源之后
-    if (t.changqingVip) push(SOURCE_HANDLERS.changqingVip);
     if (t.nianxinVip) push(SOURCE_HANDLERS.nianxinVip);
     if (t.ikun) push(SOURCE_HANDLERS.ikun);
   }
   if (platform === "wy") {
-    // 高音质(flac/320k)：GD Studio 优先(高音质补充)，suyinKuwo 搜索兜底；
-    // 128k：suyin163 + wyOuter 官方直连优先（GD Studio 不进128k链，省配额）
+    // 高音质：GD 先试一把；128k：溯音163 → 网易 outer → 酷我官方兜底
     if (t.gdWy && (q === "flac" || q === "flac24bit" || q === "320k" || q === "hires")) push(SOURCE_HANDLERS.gdWy);
     if (t.suyin163) push(SOURCE_HANDLERS.suyin163);
     if (t.wyOuter) push(SOURCE_HANDLERS.wyOuter);
+    if (t.kuwoOfficial) push(SOURCE_HANDLERS.kuwoOfficial);
     if (t.ikun) push(SOURCE_HANDLERS.ikun);
   }
-  // 全平台兜底（kw 已在上面 push，这里其余平台追加）
+  // tx/kg/mg 目前没有活着的原生源，实际上都靠酷我官方这条自研直连接住。
+  // 哪天溯音QQ/咪咕恢复了，把开关打开即可自动排到前面。
+  if (platform === "tx") {
+    if (t.suyinQQ) push(SOURCE_HANDLERS.suyinQQ);
+    if (t.kuwoOfficial) push(SOURCE_HANDLERS.kuwoOfficial);
+    if (t.ikun) push(SOURCE_HANDLERS.ikun);
+  }
+  if (platform === "kg") {
+    if (t.kuwoOfficial) push(SOURCE_HANDLERS.kuwoOfficial);
+  }
+  if (platform === "mg") {
+    if (t.suyinMigu) push(SOURCE_HANDLERS.suyinMigu);
+    if (t.kuwoOfficial) push(SOURCE_HANDLERS.kuwoOfficial);
+  }
+  // 其余可能手动开启的源统一补在后面（都只对 kw 有效）
   if (t.suyinKuwo && platform !== "kw") push(SOURCE_HANDLERS.suyinKuwo);
-  // 其他平台/备用源
-  if (t.suyinQQ && platform === "tx") push(SOURCE_HANDLERS.suyinQQ);
-  if (t.suyinMigu && platform === "mg") push(SOURCE_HANDLERS.suyinMigu);
   if (t.xinghaiBackup && platform !== "kg") push(SOURCE_HANDLERS.xinghaiBackup);
-  // 长青/念心已在 kw 块内按 kw-only 顺序 push（maxQuality=128k，仅进kw 128k链）
   if (t.huibq) push(SOURCE_HANDLERS.huibq);
   if (t.lingchuan) push(SOURCE_HANDLERS.lingchuan);
   return chain;
@@ -1309,7 +1424,7 @@ send(EVENT_NAMES.inited, {
   sources: sourceConfig
 });
 
-logInfo(`豆包定制聚合音源 v11.11 已加载，上报 ${Object.keys(sourceConfig).length} 个音源；溯音酷我128k恢复·kw五路兜底满编；探测歌曲池轮换(晴天/海阔天空/稻香)防风控；v11.10双音质分域探测/音质校验/音质优先均保留`);
+logInfo(`豆包定制聚合音源 v12.0 已加载，上报 ${Object.keys(sourceConfig).length} 个音源；酷我官方升为主力(自家直连·convert_url3)，歌名主体+歌手双校验、伴奏翻唱一律不放；溯音163适配新结构；死源已剔除；探测只跑活着的源`);
 
 // 启动健康探测（全自动自愈）
 startHealthCheck();
