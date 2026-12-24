@@ -20,10 +20,9 @@ final class SourceHealthChecker: ObservableObject {
 
     @Published private(set) var items: [Item] = [
         Item(id: "wy", name: "网易云 · 搜索", note: "首页与搜索主力"),
-        Item(id: "kw", name: "酷我 · 搜索", note: "跨源换链的基础"),
-        Item(id: "kg", name: "酷狗 · 搜索", note: "只搜不播，播放仍换酷我"),
+        Item(id: "kg", name: "酷狗 · 搜索", note: "只搜不播，播放自动换网易云"),
         Item(id: "tx", name: "QQ 音乐 · 搜索", note: "只搜不播，接口可能被收紧"),
-        Item(id: "kwurl", name: "酷我 · 直链", note: "能不能真出声，全看这一条"),
+        Item(id: "kwurl", name: "跨源兜底 · 直链", note: "最后一道兜底能不能出声（带歌名/时长核对）"),
         Item(id: "lyric", name: "网易云 · 歌词", note: "滚动歌词与歌词卡"),
     ]
 
@@ -114,17 +113,6 @@ final class SourceHealthChecker: ObservableObject {
                 DispatchQueue.main.async {
                     if let songs, !songs.isEmpty {
                         finish(.ok, "\(songs.count) 首", seed: songs.first?.songmid)
-                    } else {
-                        finish(.fail, message ?? "没有结果")
-                    }
-                }
-            }
-
-        case "kw":
-            MusicSearchService.shared.search(keyword: keyword, limit: 5, offset: 0, platform: .kuwo) { songs, message in
-                DispatchQueue.main.async {
-                    if let songs, !songs.isEmpty {
-                        finish(.ok, "\(songs.count) 首")
                     } else {
                         finish(.fail, message ?? "没有结果")
                     }

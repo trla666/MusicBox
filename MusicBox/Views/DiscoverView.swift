@@ -42,7 +42,6 @@ struct DiscoverView: View {
         case .netease: return "网易云音乐"
         case .qq: return "QQ音乐"
         case .kg: return "酷狗音乐"
-        case .kuwo: return "酷我音乐"
         }
     }
 
@@ -58,7 +57,6 @@ struct DiscoverView: View {
     private let sourceOptions: [SourceOption] = [        .init(name: "网易云音乐", platform: .netease, hint: "曲库全、带封面"),
         .init(name: "QQ音乐", platform: .qq, hint: "中文歌最全、能听无损"),
         .init(name: "酷狗音乐", platform: .kg, hint: "能搜，播放自动换网易云"),
-        .init(name: "酷我音乐", platform: .kuwo, hint: "取地址最稳"),
         .init(name: "咪咕音乐", platform: nil, hint: "接口要 App 签名"),
         .init(name: "千千音乐", platform: nil, hint: "接口要签名，暂接不了"),
         .init(name: "Apple Music", platform: nil, hint: "需要 MusicKit 授权")
@@ -141,7 +139,7 @@ struct DiscoverView: View {
                     Text("还没导入音源脚本")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Trla.ink)
-                    Text("不导也能靠酷我兜底，导了才是完整曲库")
+                    Text("不导也能播网易云，导了才有完整曲库和跨源兜底")
                         .font(.system(size: 11))
                         .foregroundStyle(Trla.ink3)
                         .lineLimit(2)

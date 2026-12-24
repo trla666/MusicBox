@@ -1,6 +1,6 @@
 /*!
  * @name 豆包定制[聚合音源]
- * @description v12.1 严格校验版（v12.1 补：时长差 5 秒直接出局、歌手长度约束防冒充）：酷我官方直连升为主力(自研无第三方，搜索→rid→convert_url，8/8可播)；新增歌名主体+歌手双校验并排除伴奏/翻唱/铃声/KTV，宁可报失败也不放错歌；溯音163适配新结构(data.items[])；剔除已死源(星海后端DNS/溯音QQ下线/念心522/咪咕502/溯音酷我410)
+ * @description v12.2 严格校验版（v12.2 补：按 rid 直取前先核对歌名/歌手/时长，挡住 KTV 伴奏冒充）：酷我官方直连升为主力(自研无第三方，搜索→rid→convert_url，8/8可播)；新增歌名主体+歌手双校验并排除伴奏/翻唱/铃声/KTV，宁可报失败也不放错歌；溯音163适配新结构(data.items[])；剔除已死源(星海后端DNS/溯音QQ下线/念心522/咪咕502/溯音酷我410)
  * @version 12.0 严格校验版
  * @author 豆包定制
  * @contribution 实测(2026-12-25 05:10)：✅酷我官方直连(搜索12ms+convert 4.2s，HTTP206 audio/mpeg，8/8命中)、✅长青kw(302→206 2.7s)、✅GD搜索(0.8s，取址空)；❌溯音酷我410死链、❌溯音163结构已改为data.items[](原读data[0]失效)、❌网易云outer对VIP歌回text/html、❌GD 320k取址空、❌星海后端域名ENOTFOUND、❌念心522、❌溯音QQ接口下线(-13001)、❌咪咕502
@@ -825,19 +825,74 @@ function pickBestKuwo(items, songInfo) {
   return best;
 }
 
+/* v12.2：按 rid 直取之前先核对「这个 rid 到底是哪首歌」。
+ * 酷我的 rid 只是「这首歌在酷我库里的编号」，它证明不了这是原唱：
+ * 搜「晴天 周杰伦」，第一条 rid=51685512 名字是《晴天 (KTV版伴奏)》，时长 4:29，
+ * 跟正片一秒不差 —— 只看 ID 和时长根本分不出来，老板 2026-12-25 听着就是它。
+ * 做法：拿「歌名 + 歌手」再搜一次，这个 rid 如果落在候选里，
+ * 就用 pickBestKuwo 那同一套判据（歌名主体 / 歌手 / 噪声词 / 时长）判它自己，
+ * 过不了就报 MISMATCH 让上层换源，宁可这次没声音。 */
+async function assertKuwoRidMatches(rid, songInfo) {
+  const name = String(songInfo?.name || "").trim();
+  if (!name) return;                       // 没有歌名，无从核对，不拦
+  if (kuwoHasNoise(name, "")) return;      // 目标名自己就写着「伴奏 / 片段」，他要的就是这个
+  let items = [];
+  try {
+    items = await kuwoOfficialSearch(`${name} ${songInfo?.singer || ""}`.trim(), 20);
+  } catch (e) {
+    return;                                // 核对用的搜索挂了，不能连坐播放
+  }
+  if (!items || !items.length) return;
+  const hit = items.find((it) => String(it.rid) === String(rid));
+  if (!hit) return;                        // 前 20 条里没有它，无法证伪，放行
+
+  // 逐条给出「为什么不是这首」，别丢一个光秃秃的 false 让上层猜
+  const targetMain = kuwoTitleMain(name);
+  const main = kuwoTitleMain(hit.name);
+  const noise = kuwoHasNoise(hit.name, targetMain);
+  const targetSinger = normalizeKeyword(songInfo?.singer);
+  const singer = normalizeKeyword(hit.singer);
+  const want = Number(songInfo?.interval ? kuwoIntervalToSec(songInfo.interval) : 0) || 0;
+  const got = Number(hit.duration) || 0;
+  const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}`;
+
+  if (noise) {
+    throw new Error(`${ERROR_CODES.MISMATCH}: 酷我这条是「${hit.name}」，带「${noise}」，不是原唱`);
+  }
+  const nameOk = main === targetMain
+    || (main.includes(targetMain) && main.length <= targetMain.length + 6)
+    || (targetMain.includes(main) && main.length >= Math.max(2, targetMain.length - 6));
+  if (!nameOk) {
+    throw new Error(`${ERROR_CODES.MISMATCH}: 酷我这条是「${hit.name}」，不是《${name}》`);
+  }
+  if (targetSinger && singer) {
+    const singerOk = singer === targetSinger
+      || (singer.includes(targetSinger) && singer.length <= targetSinger.length + 6)
+      || (targetSinger.includes(singer) && singer.length >= targetSinger.length - 6);
+    if (!singerOk) {
+      throw new Error(`${ERROR_CODES.MISMATCH}: 酷我这条写的是「${hit.singer}」，不是 ${songInfo.singer}`);
+    }
+  }
+  if (want && got && Math.abs(want - got) > 5) {
+    throw new Error(`${ERROR_CODES.MISMATCH}: 酷我这条只有 ${mmss(got)}（正片 ${mmss(want)}），是片段或剪辑版`);
+  }
+}
+
 /* 酷我官方直连（自研，无第三方）：
  * 搜索 r.s → rid → convert_url，固定 128k 真实 mp3。
  * v12 起不再只服务 kw —— 任何平台的歌都拿「歌名+歌手」来酷我找同一首，
  * 腾讯独家这类别处拿不到的歌往往在这儿还有；找不到就报 MISMATCH 让上层换源。 */
 async function kuwoOfficialGetUrl(platform, songId, quality, songInfo) {
   // A. 本来就是酷我的歌：songId 就是 rid，直接换地址。
-  //    这样拿到的必然是这一首本身，不用搜、也不会搜错，还省 0.4 秒。
+  //    v12.2：换之前先核对这个 rid 是哪首歌（见 assertKuwoRidMatches）。
+  //    缓存键加了 rid2 前缀，老版本按 ID 直接放行过的缓存自动失效，会重核一遍。
   if (platform === "kw" && songId) {
     const rid = String(songId).replace(/^MP3_/, "").trim();
     if (/^\d+$/.test(rid)) {
-      const ridKey = `kwoff:rid:${rid}:128k`;
+      const ridKey = `kwoff:rid2:${rid}:128k`;
       const hit = getCachedUrl(ridKey);
       if (hit && hit.url) return hit.url;
+      await assertKuwoRidMatches(rid, songInfo);
       const u = await kuwoOfficialConvert(rid);
       if (!await isAudioPlayable(u, 2500)) {
         throw new Error(`${ERROR_CODES.NOT_FOUND}: 酷我官方地址不可播（CDN 拒绝）`);
@@ -1432,7 +1487,7 @@ send(EVENT_NAMES.inited, {
   sources: sourceConfig
 });
 
-logInfo(`豆包定制聚合音源 v12.1 已加载，上报 ${Object.keys(sourceConfig).length} 个音源；酷我官方升为主力(自家直连·convert_url3)，歌名主体+歌手双校验、伴奏翻唱一律不放；溯音163适配新结构；死源已剔除；探测只跑活着的源`);
+logInfo(`豆包定制聚合音源 v12.2 已加载，上报 ${Object.keys(sourceConfig).length} 个音源；酷我官方升为主力(自家直连·convert_url3)，歌名主体+歌手双校验、伴奏翻唱一律不放；溯音163适配新结构；死源已剔除；探测只跑活着的源`);
 
 // 启动健康探测（全自动自愈）
 startHealthCheck();

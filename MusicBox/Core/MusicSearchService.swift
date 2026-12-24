@@ -61,11 +61,16 @@ final class MusicSearchService {
 
     /// 可选的在线搜索平台。
     /// 实测：QQ 音乐 `client_search_cp` 可用（只搜不播）；酷狗 / 咪咕 / 千千 公开接口已失效。
+    /// 2026-12-25：酷我作为「音乐平台」整个下掉了。
+    /// 老板的原话是「什么玩意啊，把它砍掉」——它的曲库里周杰伦全是 KTV 伴奏、演唱会串烧、
+    /// DJ 版和片段，搜「晴天」第一条就是 4:29 的 KTV 伴奏，跟正片时长一字不差。
+    /// 注意：这里下掉的是「能搜酷我、能列酷我榜单」这个入口，
+    /// 酷我 CDN 作为跨平台取地址的最后一道兜底仍然保留（脚本里带严格核对），
+    /// 所以老数据里的酷我歌照样能显示来源、能播。
     enum Platform: String, CaseIterable, Identifiable {
         case netease
         case qq
         case kg
-        case kuwo
 
         var id: String { rawValue }
 
@@ -74,7 +79,6 @@ final class MusicSearchService {
             case .netease: return "网易云"
             case .qq: return "QQ音乐"
             case .kg: return "酷狗"
-            case .kuwo: return "酷我"
             }
         }
 
@@ -85,7 +89,6 @@ final class MusicSearchService {
             case .netease: return "曲库全、带封面"
             case .qq: return "中文歌最全、能听无损"
             case .kg: return "能搜，播放换网易云"
-            case .kuwo: return "取地址最稳、能直接播"
             }
         }
 
@@ -119,11 +122,6 @@ final class MusicSearchService {
         // 会落回第 1 页，翻页拿到的全是重复结果（去重后一条不新增，像卡死）
         let perPage = 20
         let page = offset / perPage + 1
-
-        if platform == .kuwo {
-            KuwoService.shared.search(keyword: trimmed, limit: perPage, page: page, completion: completion)
-            return
-        }
 
         if platform == .qq {
             // 刚被整体挡过就别再撞了，直说人话
