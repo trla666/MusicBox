@@ -2561,7 +2561,9 @@ struct SettingsPageView: View {
     /// GD 音乐台开关（网易云正版源），和 GdStudioService.isEnabled 共用同一个 key
     @AppStorage("trla.gd.enabled") private var gdEnabled = true
     @AppStorage(TrlaAppearance.defaultsKey) private var appearanceRaw = TrlaAppearance.dark.rawValue
-    @AppStorage(CacheStore.limitKey) private var cacheLimitMB = CacheStore.defaultLimit.rawValue
+    /// 当前选中的缓存档位。用 @State 而不是直接读 UserDefaults：
+    /// 点完档位要立刻换高亮，靠 UserDefaults 的变更通知不一定能刷新视图。
+    @State private var cacheTierMB = CacheStore.limitMB
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -3096,11 +3098,11 @@ struct SettingsPageView: View {
 
             HStack(spacing: 8) {
                 ForEach(CacheStore.Limit.allCases) { item in
-                    let selected = CacheStore.limitMB == item.rawValue
+                    let selected = cacheTierMB == item.rawValue
                     Button {
                         UISelectionFeedbackGenerator().selectionChanged()
                         CacheStore.limitMB = item.rawValue
-                        cacheLimitMB = item.rawValue
+                        cacheTierMB = item.rawValue
                     } label: {
                         Text(item.label)
                             .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
@@ -3125,6 +3127,7 @@ struct SettingsPageView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
+        .onAppear { cacheTierMB = CacheStore.limitMB }
     }
 
     private var playCacheLabel: String {
