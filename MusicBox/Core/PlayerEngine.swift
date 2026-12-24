@@ -1747,6 +1747,10 @@ final class PlayerEngine: ObservableObject {
                 restored.insert(current, at: 0)
             }
             queue = restored
+        } else if let current = currentSong {
+            // 开台前手里本来就空（比如直接从 FM 页冷开台）：
+            // 只留正在放的这首，别把关台后的队列继续挂在电台那批歌上
+            queue = [current]
         }
         stashedQueue = []
         scheduleSave()
