@@ -3054,7 +3054,8 @@ struct SettingsPageView: View {
                     title: "边播边存的歌",
                     detail: playCacheOn
                         ? "\(CacheStore.human(CacheStore.playCacheBytes)) / \(playCacheLabel) · 下次直接本地放"
-                        : "已关闭 · 不占空间，也不偷偷下歌")
+                        : "已关闭 · 不占空间，也不偷偷下歌",
+                    chevron: false)
             }
             .tint(Trla.accent)
             .onChange(of: playCacheOn) { _, on in
