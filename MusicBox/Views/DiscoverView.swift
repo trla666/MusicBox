@@ -907,12 +907,9 @@ struct DiscoverView: View {
 
                 LazyVStack(spacing: 4) {
                     ForEach(library.songs) { song in
-                        Button {
-                            playSong(song)
-                        } label: {
-                            SongRowView(song: song, followPlayer: true)
-                        }
-                        .buttonStyle(PressableRow(scale: 0.994, dim: 0.94))
+                        SongRowView(song: song,
+                                    followPlayer: true,
+                                    onTap: { playSong(song) })
                     }
                 }
                 .padding(.horizontal, 10)
@@ -1276,14 +1273,12 @@ struct RecentPlaySheet: View {
                     ScrollView(showsIndicators: false) {
                         LazyVStack(spacing: 4) {
                             ForEach(library.historySongs) { song in
-                                Button {
-                                    player.togglePlay(song, queue: library.historySongs)
-                                } label: {
-                                    SongRowView(song: song,
-                                                isCurrent: player.currentSong?.id == song.id,
-                                                isPlaying: player.isPlaying && player.currentSong?.id == song.id)
-                                }
-                                .buttonStyle(PressableRow(scale: 0.994, dim: 0.94))
+                                SongRowView(song: song,
+                                            isCurrent: player.currentSong?.id == song.id,
+                                            isPlaying: player.isPlaying && player.currentSong?.id == song.id,
+                                            onTap: {
+                                                player.togglePlay(song, queue: library.historySongs)
+                                            })
                             }
                         }
                         .padding(.horizontal, 10)
@@ -1488,6 +1483,9 @@ struct SongRowView: View {
         } message: {
             Text("本地音频文件会被删掉，同时从收藏、歌单和队列里移除。")
         }
+        // 只有传了 onTap 才接管轻点：这样列表不用再拿 Button 把整行包起来
+        // （外层一包 Button，行里的长按菜单就被吞了，只有正在播的那行还能弹）
+        .modifier(TapIfPresent(action: onTap))
     }
 
     /// 删歌要一处做完：库、文件、队列、下载记录，漏一处下首就会去点一个不存在的地址
@@ -1531,5 +1529,25 @@ struct SongRowView: View {
         guard song.duration > 0 else { return "--:--" }
         let total = Int(song.duration)
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// 传了点击回调才接管轻点，没传就一点不改。
+///
+/// 存在的原因：列表以前靠外面套一个 `Button` 处理点击，可 `Button` 会把长按吃掉——
+/// 结果只有「正在播」那行能弹出菜单，别的行长按毫无反应。改成行自己处理轻点后，
+/// 长按菜单就回到每一行都能用了。
+private struct TapIfPresent: ViewModifier {
+    let action: (() -> Void)?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let action {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture(perform: action)
+        } else {
+            content
+        }
     }
 }

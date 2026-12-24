@@ -93,15 +93,15 @@ final class PlayCache {
 
     // MARK: - 写
 
-    /// 播放链路拿到地址后调它。已经在缓存里、已下载、或关了这项就直接返回。
-    func store(songID: String, remoteURL: String, duration: Double = 0) {
+    /// 播放链路听够一半之后才调它。已经在缓存里、已下载、或关了这项就直接返回。
+    func store(songID: String, remoteURL: String, duration: Double = 0, lossless: Bool = false) {
         guard limitMB > 0 else { return }
         guard cachedFile(songID: songID) == nil else { return }
         guard let url = URL(string: remoteURL),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else { return }
 
-        let cap = Self.sizeCap(duration: duration)
+        let cap = Self.sizeCap(duration: duration, lossless: lossless)
         queue.async { [weak self] in
             guard let self else { return }
             guard self.running < Self.maxConcurrent else { return }
@@ -110,57 +110,59 @@ final class PlayCache {
         }
     }
 
-    /// 一首歌该有多大：320kbps 约 40KB/s，正常体积不会超过「时长 × 40KB × 2」。
+    /// 一首歌该有多大：320kbps 约 40KB/s，无损最高 1624kbps 约 200KB/s，各留一倍余量。
     /// 酷我 CDN 偶尔对某些地址吐几十 MB 的整档或错误体（日志里 4 分钟的歌存了 63MB），
     /// 照存就是白吃存储，还挤掉真正能用的缓存。
-    private static func sizeCap(duration: Double) -> Int {
-        let hardCap = 64 * 1024 * 1024
+    private static func sizeCap(duration: Double, lossless: Bool = false) -> Int {
+        let hardCap = lossless ? 128 * 1024 * 1024 : 64 * 1024 * 1024
         guard duration > 0 else { return hardCap }
-        let bytes = Int(duration * 40 * 1024 * 2)
+        let perSecond = lossless ? 200 * 1024 : 40 * 1024
+        let bytes = Int(duration * Double(perSecond) * 2)
         return min(max(bytes, 4 * 1024 * 1024), hardCap)
     }
 
+    /// 流式落盘：先量后下，超上限就地掐断。
+    ///
+    /// 以前是 `downloadTask` 整首下完再量体积，日志里《发如雪》34.5 MB、《晴天》52.8 MB
+    /// 两份都是下完了才被丢的——87 MB 流量白烧。现在服务器报的长度超了就直接不下，
+    /// 没报长度就边写边数，一超立刻断，最多白花一个 cap 的零头。
     private func download(songID: String, from url: URL, capBytes: Int) {
-        let request = URLRequest(url: url, timeoutInterval: 30)
-        Net.session.downloadTask(with: request) { [weak self] tmp, response, error in
+        let key = Self.sanitize(songID)
+        let tmp = dir.appendingPathComponent("\(key).part")
+
+        let sink = CappedSink(tmpURL: tmp, capBytes: capBytes) { [weak self] result in
             guard let self else { return }
-            defer {
-                self.queue.async { self.running = max(0, self.running - 1) }
-            }
+            self.queue.async { self.running = max(0, self.running - 1) }
 
-            guard error == nil,
-                  let tmp,
-                  let http = response as? HTTPURLResponse,
-                  http.statusCode < 300 else { return }
-
-            let size = (try? tmp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            guard size >= Self.minValidBytes, size <= capBytes else {
+            switch result {
+            case .failure(let reason):
                 try? FileManager.default.removeItem(at: tmp)
-                if size > capBytes {
-                    Diagnostics.error("播放缓存", "体积异常丢弃 \(songID) \(CacheStore.human(size))（上限 \(CacheStore.human(capBytes))）")
-                }
-                return
-            }
+                Diagnostics.error("播放缓存", "\(reason) \(songID)")
 
-            // 扩展名决定 AVPlayer 认不认这个本地文件，必须留对
-            let ext = Self.extensionFor(url: url, mime: http.mimeType)
-            let key = Self.sanitize(songID)
-            let target = self.dir.appendingPathComponent("\(key).\(ext)")
-
-            self.queue.async {
-                try? FileManager.default.removeItem(at: target)
-                do {
-                    try FileManager.default.moveItem(at: tmp, to: target)
-                    self.lock.lock()
-                    self.index[key] = target
-                    self.lock.unlock()
-                    Diagnostics.log("播放缓存", "已存 \(songID) \(CacheStore.human(size))")
-                    self.enforceLimit()
-                } catch {
+            case .success(let size, let mime):
+                guard size >= Self.minValidBytes else {
                     try? FileManager.default.removeItem(at: tmp)
+                    return
+                }
+                // 扩展名决定 AVPlayer 认不认这个本地文件，必须留对
+                let ext = Self.extensionFor(url: url, mime: mime)
+                let target = self.dir.appendingPathComponent("\(key).\(ext)")
+                self.queue.async {
+                    try? FileManager.default.removeItem(at: target)
+                    do {
+                        try FileManager.default.moveItem(at: tmp, to: target)
+                        self.lock.lock()
+                        self.index[key] = target
+                        self.lock.unlock()
+                        Diagnostics.log("播放缓存", "已存 \(songID) \(CacheStore.human(size))")
+                        self.enforceLimit()
+                    } catch {
+                        try? FileManager.default.removeItem(at: tmp)
+                    }
                 }
             }
-        }.resume()
+        }
+        sink.start(url: url)
     }
 
     // MARK: - 删
@@ -287,5 +289,104 @@ final class PlayCache {
         case "audio/wav", "audio/x-wav": return "wav"
         default: return "m4a"
         }
+    }
+}
+
+/// 边收边写、盯着体积的落盘器。
+///
+/// 两处省流量：响应头里报了长度、且超上限——一个字节都不下；
+/// 没报长度（chunked）就边写边数，一过上限立刻 cancel、删掉临时文件。
+private final class CappedSink: NSObject, URLSessionDataDelegate {
+
+    enum Result {
+        case success(Int, String?)
+        case failure(String)
+    }
+
+    private let tmpURL: URL
+    private let cap: Int
+    private let done: (Result) -> Void
+
+    private var session: URLSession?
+    private var task: URLSessionDataTask?
+    private var handle: FileHandle?
+    private var received = 0
+    private var status = 0
+    private var mime: String?
+    private var finished = false
+
+    init(tmpURL: URL, capBytes: Int, done: @escaping (Result) -> Void) {
+        self.tmpURL = tmpURL
+        self.cap = capBytes
+        self.done = done
+    }
+
+    func start(url: URL) {
+        FileManager.default.createFile(atPath: tmpURL.path, contents: nil)
+        handle = try? FileHandle(forWritingTo: tmpURL)
+
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 300
+        config.httpMaximumConnectionsPerHost = 1
+        let s = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        session = s
+        let t = s.dataTask(with: URLRequest(url: url, timeoutInterval: 30))
+        task = t
+        t.resume()
+    }
+
+    func urlSession(_ session: URLSession,
+                    dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        mime = response.mimeType
+
+        guard status > 0, status < 300 else {
+            finish(.failure("取缓存失败 HTTP \(status)，未下载"))
+            completionHandler(.cancel)
+            return
+        }
+
+        // 先量后下：报头里有长度就直接判，省掉整首白下
+        let expected = response.expectedContentLength
+        if expected > 0, expected > Int64(cap) {
+            finish(.failure("体积 \(CacheStore.human(Int(expected))) 超上限（\(CacheStore.human(cap))），未下载"))
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard !finished else { return }
+        received += data.count
+        if received > cap {
+            finish(.failure("体积超上限（\(CacheStore.human(cap))），已掐断"))
+            task?.cancel()
+            return
+        }
+        handle?.write(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard !finished else { return }
+        if let error {
+            finish(.failure("取缓存中断 \(error.localizedDescription)"))
+            return
+        }
+        finish(.success(received, mime))
+    }
+
+    private func finish(_ result: Result) {
+        guard !finished else { return }
+        finished = true
+        try? handle?.close()
+        handle = nil
+        session?.finishTasksAndInvalidate()
+        session = nil
+        task = nil
+        done(result)
     }
 }

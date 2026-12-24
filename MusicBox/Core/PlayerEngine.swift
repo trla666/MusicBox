@@ -60,6 +60,13 @@ final class PlayerEngine: ObservableObject {
     /// 正在跟 GD 并行竞速：这期间降级链里就别再重复打一遍 GD 了
     private var gdRaceActive = false
 
+    /// 等听够了再落边的缓存任务。
+    ///
+    /// 边播边存是**另一条连接**再下一次整首：播放流一份流量、缓存下载又是一份。
+    /// 切歌快的时候，听二十秒就跳走的歌根本没有存的必要，那份就是纯白烧。
+    /// 所以先记在这儿，听到一定比例才真正开下；中途切走，这项直接作废。
+    private var pendingCache: (songID: String, url: String, duration: Double, need: Double)?
+
     /// 歌词整体偏移（秒）。LRC 时间轴不准时，用它把歌词整体前后挪
     @Published private(set) var lyricOffset: Double = UserDefaults.standard.double(forKey: "trla.lyricOffset")
 
@@ -376,6 +383,18 @@ final class PlayerEngine: ObservableObject {
 
             // 体检：每 0.25 秒看一次「到底还在不在出声」
             self.checkPlaybackHealth(time)
+
+            // 听够了就把这一首存下来（存过一次 pendingCache 就清空）
+            if let pending = self.pendingCache,
+               self.currentSong?.id == pending.songID,
+               self.currentTime >= pending.need,
+               self.duration > 0 || self.currentTime >= 45 {
+                self.pendingCache = nil
+                PlayCache.shared.store(songID: pending.songID,
+                                       remoteURL: pending.url,
+                                       duration: pending.duration,
+                                       lossless: self.effectiveQuality == "flac")
+            }
         }
 
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)
@@ -875,22 +894,51 @@ final class PlayerEngine: ObservableObject {
         let wantFLAC = effectiveQuality == "flac"
         Diagnostics.log("GD级", "网易云 id=\(mid)《\(song.title)》要 \(wantFLAC ? "无损" : "320k")")
 
+        var delivered = false
+
+        // 1.8 秒还没回来，就先按老链路出声（128k），GD 到了再原地换成 320k。
+        // 日志里最慢那次 4.3 秒，用户就一直等——等不如先响。
+        let deadline = DispatchWorkItem { [weak self] in
+            guard let self, !delivered else { return }
+            delivered = true
+            // 老链路里还有一手「再问 GD」，这边已经问过了，别再打一遍
+            self.gdRaceActive = true
+            Diagnostics.log("GD级", "1.8 秒没回来，先按老链路出声，GD 到了再换")
+            self.resolveWyScriptThenKuwo(song, done: done)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: deadline)
+
         GdStudioService.shared.stream(neteaseID: mid, preferFLAC: wantFLAC) { [weak self] stream, failure in
             guard let self else { return }
             guard let stream else {
+                deadline.cancel()
+                guard !delivered else { return }
+                delivered = true
+                self.gdRaceActive = false
                 Diagnostics.log("GD级", "没成（\(failure?.rawValue ?? "-")），退网易云脚本")
                 self.resolveWyScriptThenKuwo(song, done: done)
                 return
             }
             self.probe(stream.url, seconds: song.duration, knownSize: stream.size) { ok in
                 guard ok else {
+                    deadline.cancel()
+                    guard !delivered else { return }
+                    delivered = true
+                    self.gdRaceActive = false
                     Diagnostics.error("GD级", "地址验不过（可能就是占位音），退网易云脚本")
                     self.resolveWyScriptThenKuwo(song, done: done)
                     return
                 }
                 Diagnostics.ok("GD级", "命中 \(stream.br)kbps / \(stream.size) 字节")
-                self.pendingServedBy = "GD音乐台"
-                done(stream.url, nil)
+                self.gdRaceActive = false
+                if delivered {
+                    // 已经先响了，正版晚到就地换掉
+                    self.hotSwapToGd(stream.url, songID: song.id, br: stream.br)
+                } else {
+                    delivered = true
+                    self.pendingServedBy = "GD音乐台"
+                    done(stream.url, nil)
+                }
             }
         }
     }
@@ -1311,16 +1359,31 @@ final class PlayerEngine: ObservableObject {
         LibraryStore.shared.recordPlay(song)
         refreshNowPlaying()
 
-        // 边播边存：命中缓存就记一次访问时间（淘汰按最久没听），
-        // 没命中就把这条流存下来，下次直接本地秒开。
+        // 边播边存：命中缓存就记一次访问时间（淘汰按最久没听）；
+        // 没命中先记一笔，等听到一定比例再真下——只看开头二十秒就切走的歌不值得存整首。
         // 已下载的歌不走这里——它本来就有本地文件，不该再存一份。
         if song.localFile == nil {
             if PlayCache.shared.cachedFile(songID: song.id) != nil {
                 PlayCache.shared.touch(songID: song.id)
+                pendingCache = nil
             } else if let remote = song.remoteURL {
-                PlayCache.shared.store(songID: song.id, remoteURL: remote, duration: song.duration)
+                pendingCache = (song.id, remote, song.duration, cacheStoreThreshold(duration: song.duration))
+            } else {
+                pendingCache = nil
             }
+        } else {
+            pendingCache = nil
         }
+    }
+
+    /// 听到多少秒才值得存整首。
+    ///
+    /// 缓存是另开一条连接把整首再下一次，播放流已经花过一份流量了。
+    /// Wi-Fi 下听一半就算值；蜂窝下要求听到八成，切歌快的人基本就不会触发。
+    private func cacheStoreThreshold(duration: Double) -> Double {
+        let ratio = NetworkCondition.shared.isExpensive ? 0.8 : 0.5
+        guard duration > 0 else { return 45 }
+        return max(30, duration * ratio)
     }
 
     /// 解析出直链后把队列里的占位替换掉，避免下次播放重复解析
@@ -1341,9 +1404,10 @@ final class PlayerEngine: ObservableObject {
                 Diagnostics.log("热切", "已经换歌，放弃")
                 return
             }
-            guard let asset = player.currentItem?.asset as? AVURLAsset,
-                  asset.url.absoluteString.contains("kuwo.cn") else {
-                Diagnostics.log("热切", "当前不是借壳地址，不动")
+            // 只要还在播一首在线流就允许换：以前只认酷我借壳那份，
+            // 现在超时兜底先播的 128k 也在同一个位置，一样该被正版替掉
+            guard let asset = player.currentItem?.asset as? AVURLAsset, !asset.url.isFileURL else {
+                Diagnostics.log("热切", "当前不是在线流，不动")
                 return
             }
             let at = currentTime
@@ -1369,7 +1433,9 @@ final class PlayerEngine: ObservableObject {
                 replaceInQueue(song)
                 // 缓存里那份是借壳的，删掉换成正版，别让下次接着播盗版
                 PlayCache.shared.remove(songID: songID)
-                PlayCache.shared.store(songID: songID, remoteURL: url, duration: song.duration)
+                PlayCache.shared.store(songID: songID, remoteURL: url,
+                                       duration: song.duration,
+                                       lossless: effectiveQuality == "flac")
             }
 
             resolvedVia = "GD音乐台 · 网易云"

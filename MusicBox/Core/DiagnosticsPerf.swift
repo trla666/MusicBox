@@ -18,6 +18,8 @@ final class DiagnosticsPerf: NSObject {
 
     /// 卡顿阈值：主线程一次没能刷新超过这个时长就算「卡了」
     private static let hitchMS: Double = 150
+    /// 超过这个间隔就不算帧，算「停顿」（锁屏 / 切后台 / 系统弹窗把 display link 停了）
+    private static let pauseMS: Double = 1000
 
     private(set) var isRecording = UserDefaults.standard.bool(forKey: DiagnosticsPerf.recordingKey)
     private(set) var startedAt: Date?
@@ -27,6 +29,7 @@ final class DiagnosticsPerf: NSObject {
     private var slowFrames = 0     // > 30ms，掉到 30fps 以内
     private var badFrames = 0      // > 50ms，明显顿一下
     private var hitches = 0        // > 150ms，够得上卡顿
+    private var pauses = 0         // > 1000ms，是停下来没采，不算卡顿
     private var worstHitchMS = 0
     private var worstHitchPage = ""
 
@@ -115,6 +118,16 @@ final class DiagnosticsPerf: NSObject {
         guard lastTick > 0 else { return }
         let ms = (now - lastTick) * 1000
         guard ms > 0 else { return }
+
+        // 锁屏 / 切后台 / 系统弹窗 / 来电时 CADisplayLink 会停下来，
+        // 回前台第一帧的间隔可能是几十秒。那是「停顿」，不是「卡顿」——
+        // 0.86.4 的实机日志里就这么记出过一次「最重卡顿 80744ms」，纯属误报。
+        if ms > Self.pauseMS {
+            lock.lock()
+            pauses += 1
+            lock.unlock()
+            return
+        }
 
         lock.lock()
         frames += 1
@@ -249,6 +262,7 @@ final class DiagnosticsPerf: NSObject {
         let nSlow = slowFrames
         let nBad = badFrames
         let nHitch = hitches
+        let nPause = pauses
         let worstHitch = worstHitchMS
         let worstHitchAt = worstHitchPage
         let nGesture = gestureCount
@@ -277,7 +291,8 @@ final class DiagnosticsPerf: NSObject {
             let janky = Double(nSlow + nBad) / Double(nFrames) * 100
             lines.append("帧 \(nFrames) 帧 · 卡顿 \(nHitch) 次（最重 \(worstHitch)ms"
                          + (worstHitchAt.isEmpty ? "" : "，在\(worstHitchAt)") + "）· "
-                         + "30ms 以上的帧 \(String(format: "%.1f", janky))%")
+                         + "30ms 以上的帧 \(String(format: "%.1f", janky))%"
+                         + (nPause > 0 ? " · 停顿 \(nPause) 次（锁屏/切后台，不算卡）" : ""))
         } else {
             lines.append("这一轮没采到帧（打开记录后一次都没到前台）")
         }
@@ -303,6 +318,7 @@ final class DiagnosticsPerf: NSObject {
         slowFrames = 0
         badFrames = 0
         hitches = 0
+        pauses = 0
         worstHitchMS = 0
         worstHitchPage = ""
         gestureCount = 0

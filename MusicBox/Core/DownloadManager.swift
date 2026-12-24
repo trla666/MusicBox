@@ -2,6 +2,7 @@ import Foundation
 import Combine
 import UIKit
 import ImageIO
+import AVFoundation
 
 /// 离线下载：音频落盘 + 封面 + 歌词 + 元数据入歌库
 final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
@@ -31,6 +32,10 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
         var id: String { song.id }
         var song: Song
         var phase: Phase
+        /// 这次下载打算用的档位（flac / 320k / 128k），来自 `PlayerEngine.effectiveQuality`
+        var quality: String = ""
+        /// 落盘后实测出来的码率，例「318kbps」。看不出来源和档位的时候就看这个
+        var measured: String = ""
     }
 
     @Published private(set) var items: [DownloadItem] = []
@@ -85,7 +90,10 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
         if items.contains(where: { $0.song.id == song.id && $0.phase.isActive }) { return }
 
         items.removeAll { $0.song.id == song.id }
-        items.append(DownloadItem(song: song, phase: .waiting))
+        // 记下这次按哪个档位下的：下载页要把它标出来，不然一首歌到底是 320 还是借壳来的 128 没人知道
+        items.append(DownloadItem(song: song,
+                                  phase: .waiting,
+                                  quality: PlayerEngine.shared.effectiveQuality))
         pumpWaiting()
     }
 
@@ -256,12 +264,55 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
             return
         }
 
+        // 成品校验：音源有时候回的不是歌，是十几秒的「酷我音乐登录状态已过期」提示音，
+        // 或者一百来 KB 的占位文件——HTTP 200、时长还跟原曲对得上，不查就会一直躺在下载目录里。
+        if let reason = Self.validate(file: dest, song: song) {
+            try? FileManager.default.removeItem(at: dest)
+            Diagnostics.log("下载", "成品校验不过《\(song.title)》\(reason)，已丢弃")
+            update(songID, phase: .failed("下到的不是这首歌（\(reason)），已丢弃"))
+            return
+        }
+
         song.localFile = fileName
         LibraryStore.shared.upsert(song)
-        update(songID, song: song, phase: .finished)
+        update(songID, song: song, phase: .finished, measured: Self.measureText(file: dest, song: song))
 
         fetchCoverIfNeeded(songID: songID)
         fetchLyricIfNeeded(songID: songID)
+    }
+
+    /// 落盘后验一遍：字节数、时长、真实码率、跟前端时长对不对得上。
+    /// 返回 nil 就是合格，否则返回一句人话原因。
+    private static func validate(file: URL, song: Song) -> String? {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: file.path)
+        let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+        guard size > 30_000 else { return "只有 \(size) 字节，是占位文件" }
+
+        let seconds = CMTimeGetSeconds(AVURLAsset(url: file).duration)
+        guard seconds.isFinite, seconds > 1 else { return "读不出时长，文件大概坏了" }
+        if seconds < 20 { return "只有 \(Int(seconds)) 秒，是试听片段" }
+
+        let kbps = Double(size) * 8 / seconds / 1000
+        guard kbps >= 64 else { return String(format: "码率只有 %.0fkbps，是占位音", kbps) }
+
+        // 平台给的时长和真实时长差太多，说明下到的是别的东西（串歌、剪辑版）
+        if song.duration > 30 {
+            let diff = abs(seconds - song.duration)
+            guard diff < max(15, song.duration * 0.15) else {
+                return "时长对不上（\(Int(seconds))s / 应为 \(Int(song.duration))s）"
+            }
+        }
+        return nil
+    }
+
+    /// 实测码率，写进下载项里给人看
+    private static func measureText(file: URL, song: Song) -> String {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: file.path)
+        let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+        let seconds = CMTimeGetSeconds(AVURLAsset(url: file).duration)
+        guard seconds.isFinite, seconds > 1, size > 0 else { return CacheStore.human(size) }
+        let kbps = Int(Double(size) * 8 / seconds / 1000)
+        return "\(kbps)kbps"
     }
 
     private func fileExtension(for song: Song) -> String {
@@ -293,22 +344,92 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
 
     private func fetchCoverIfNeeded(songID: String) {
         guard let song = LibraryStore.shared.song(withID: songID),
-              song.coverFile == nil,
-              let coverURL = song.coverURL,
-              let url = URL(string: coverURL) else { return }
+              song.coverFile == nil else { return }
 
+        if let coverURL = song.coverURL, let url = URL(string: coverURL) {
+            fetchCoverData(from: url, songID: songID) { [weak self] ok in
+                // 音源那张图拉不动（404 / 防盗链）也别空着，退到 iTunes 兜一张
+                if !ok { self?.fetchCoverFromITunes(songID: songID) }
+            }
+            return
+        }
+        // 音源压根没给封面：冷门歌、纯音乐、翻唱特别常见
+        fetchCoverFromITunes(songID: songID)
+    }
+
+    /// 把一张封面写成 600×600 的 JPEG 落到本地
+    private func fetchCoverData(from url: URL,
+                                songID: String,
+                                then done: ((Bool) -> Void)? = nil) {
         URLSession.shared.dataTask(with: url) { data, _, _ in
-            guard let data, !data.isEmpty else { return }
+            guard let data, !data.isEmpty else {
+                DispatchQueue.main.async { done?(false) }
+                return
+            }
             let payload = Self.compressCover(data)
             DispatchQueue.main.async {
-                guard var current = LibraryStore.shared.song(withID: songID) else { return }
+                guard var current = LibraryStore.shared.song(withID: songID) else {
+                    done?(false)
+                    return
+                }
                 try? FileManager.default.createDirectory(at: AppPaths.coverDir,
                                                         withIntermediateDirectories: true)
                 let name = songID + ".jpg"
                 let path = AppPaths.coverDir.appendingPathComponent(name)
-                try? payload.write(to: path, options: .atomic)
+                do {
+                    try payload.write(to: path, options: .atomic)
+                } catch {
+                    done?(false)
+                    return
+                }
                 current.coverFile = name
                 LibraryStore.shared.upsert(current)
+                done?(true)
+            }
+        }.resume()
+    }
+
+    /// 兜底封面：按「歌手 + 歌名」问 iTunes。
+    ///
+    /// 它给的是 100×100 的封面地址，把路径里那段换成 600×600 就是大图，
+    /// 正好对上我们落盘的 600 尺寸，不用再压。
+    /// 名字必须对得上才用——同名不同人的歌太多了，贴错封面比空着更难看。
+    private func fetchCoverFromITunes(songID: String) {
+        guard let song = LibraryStore.shared.song(withID: songID), song.coverFile == nil else { return }
+        let artist = song.artist.trimmingCharacters(in: .whitespaces)
+        guard !artist.isEmpty, artist != "未知歌手" else { return }
+
+        var comps = URLComponents(string: "https://itunes.apple.com/search")
+        comps?.queryItems = [
+            URLQueryItem(name: "term", value: "\(artist) \(song.title)"),
+            URLQueryItem(name: "entity", value: "song"),
+            URLQueryItem(name: "limit", value: "3"),
+            URLQueryItem(name: "country", value: "cn")
+        ]
+        guard let url = comps?.url else { return }
+
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let results = json["results"] as? [[String: Any]] else { return }
+
+            let wantTitle = song.title.lowercased()
+            let wantArtist = artist.lowercased()
+            for item in results {
+                let track = (item["trackName"] as? String ?? "").lowercased()
+                let who = (item["artistName"] as? String ?? "").lowercased()
+                guard !track.isEmpty, !who.isEmpty else { continue }
+                let nameOK = track.contains(wantTitle) || wantTitle.contains(track)
+                let whoOK = who.contains(wantArtist) || wantArtist.contains(who)
+                guard nameOK, whoOK,
+                      let art = item["artworkUrl100"] as? String,
+                      let big = URL(string: art.replacingOccurrences(of: "100x100bb", with: "600x600bb"))
+                else { continue }
+                DispatchQueue.main.async {
+                    Diagnostics.log("封面", "iTunes 兜底《\(song.title)》")
+                }
+                self?.fetchCoverData(from: big, songID: songID)
+                return
             }
         }.resume()
     }
@@ -335,12 +456,13 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
 
     // MARK: - 状态
 
-    private func update(_ songID: String, song: Song? = nil, phase: Phase) {
+    private func update(_ songID: String, song: Song? = nil, phase: Phase, measured: String? = nil) {
         if let index = items.firstIndex(where: { $0.song.id == songID }) {
             if let song { items[index].song = song }
+            if let measured { items[index].measured = measured }
             items[index].phase = phase
         } else if let song {
-            items.append(DownloadItem(song: song, phase: phase))
+            items.append(DownloadItem(song: song, phase: phase, measured: measured ?? ""))
         }
     }
 }

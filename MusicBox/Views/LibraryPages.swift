@@ -24,7 +24,11 @@ struct LocalSongsView: View {
                     ScrollView(showsIndicators: false) {
                         LazyVStack(spacing: 4) {
                             ForEach(library.songs) { song in
-                                SongRowView(song: song, followPlayer: true)
+                                SongRowView(song: song,
+                                            followPlayer: true,
+                                            onTap: {
+                                                PlayerEngine.shared.togglePlay(song, queue: library.songs)
+                                            })
                             }
                         }
                         .padding(.horizontal, 10)
@@ -272,12 +276,11 @@ struct LikedView: View {
                 } else {
                     LazyVStack(spacing: 4) {
                         ForEach(library.likedSongs) { song in
-                            Button {
-                                PlayerEngine.shared.togglePlay(song, queue: library.likedSongs)
-                            } label: {
-                                SongRowView(song: song, followPlayer: true)
-                            }
-                            .buttonStyle(PressableRow())
+                            SongRowView(song: song,
+                                        followPlayer: true,
+                                        onTap: {
+                                            PlayerEngine.shared.togglePlay(song, queue: library.likedSongs)
+                                        })
                         }
                     }
                     .padding(.horizontal, 10)
@@ -793,20 +796,20 @@ struct PlaylistDetailView: View {
                             .transition(.opacity)
                     } else {
                         ForEach(songs) { song in
-                            Button {
-                                if isSelecting {
-                                    toggleSelect(song.id)
-                                } else {
-                                    PlayerEngine.shared.togglePlay(song, queue: songs)
-                                }
-                            } label: {
-                                SongRowView(song: song,
-                                            removalPlaylistID: isLikedList ? nil : playlistID,
-                                            isSelecting: isSelecting,
-                                            isSelected: selection.contains(song.id),
-                                            followPlayer: true)
-                            }
-                            .buttonStyle(PressableRow(scale: 0.994, dim: 0.94))
+                            // 点击交给行自己处理，不用 Button 包——
+                            // Button 会把长按吞掉，没在播的行就弹不出菜单了
+                            SongRowView(song: song,
+                                        removalPlaylistID: isLikedList ? nil : playlistID,
+                                        isSelecting: isSelecting,
+                                        isSelected: selection.contains(song.id),
+                                        followPlayer: true,
+                                        onTap: {
+                                            if isSelecting {
+                                                toggleSelect(song.id)
+                                            } else {
+                                                PlayerEngine.shared.togglePlay(song, queue: songs)
+                                            }
+                                        })
                         }
                     }
                 }
@@ -1192,21 +1195,20 @@ struct DownloadsView: View {
                     } else if !shownSongs.isEmpty {
                         LazyVStack(spacing: 4) {
                             ForEach(shownSongs) { song in
-                                Button {
-                                    if selecting {
-                                        toggle(song.id)
-                                    } else {
-                                        PlayerEngine.shared.togglePlay(song, queue: shownSongs)
-                                    }
-                                } label: {
-                                    SongRowView(song: song,
-                                                isSelecting: selecting,
-                                                isSelected: selection.contains(song.id),
-                                                followPlayer: !selecting)
-                                }
-                                .buttonStyle(PressableRow())
-                                // 行的长按菜单由 SongRowView 自带（含"删除歌曲"），
-                                // 这里再挂一层会把自带的那套顶掉，删掉这层
+                                // 行的长按菜单由 SongRowView 自带（含"删除歌曲"）。
+                                // 以前外面套 Button 处理点击，长按就被 Button 吃了；
+                                // 现在点击也交给行自己（onTap），长按菜单才留得住
+                                SongRowView(song: song,
+                                            isSelecting: selecting,
+                                            isSelected: selection.contains(song.id),
+                                            followPlayer: !selecting,
+                                            onTap: {
+                                                if selecting {
+                                                    toggle(song.id)
+                                                } else {
+                                                    PlayerEngine.shared.togglePlay(song, queue: shownSongs)
+                                                }
+                                            })
                             }
                         }
                         .padding(.horizontal, 10)
@@ -1578,7 +1580,7 @@ struct DownloadsView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Trla.w(0.4))
                     .lineLimit(1)
-                statusView(item.phase)
+                statusView(item)
             }
 
             Spacer(minLength: 8)
@@ -1608,10 +1610,10 @@ struct DownloadsView: View {
     }
 
     @ViewBuilder
-    private func statusView(_ phase: DownloadManager.Phase) -> some View {
-        switch phase {
+    private func statusView(_ item: DownloadManager.DownloadItem) -> some View {
+        switch item.phase {
         case .waiting:
-            statusText("排队中", color: Trla.w(0.35))
+            statusText(item.quality.isEmpty ? "排队中" : "排队中 · 按 \(item.quality)", color: Trla.w(0.35))
         case .resolving:
             statusText("正在向音源要地址…", color: Trla.w(0.35))
         case .downloading(let progress):
@@ -1623,10 +1625,26 @@ struct DownloadsView: View {
                 Text("\(Int(progress * 100))%")
                     .font(.system(size: 10))
                     .foregroundStyle(Trla.w(0.4))
+                if !item.quality.isEmpty {
+                    Text("· \(item.quality)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Trla.w(0.3))
+                }
             }
             .padding(.top, 2)
         case .finished:
-            statusText("已下载", color: Color.green.opacity(0.7))
+            HStack(spacing: 6) {
+                statusText("已下载", color: Color.green.opacity(0.7))
+                // 下完了报一下实测码率：要的是 320k 但实际掉到 128k，一眼就看得出来
+                if !item.measured.isEmpty {
+                    Text(item.quality.isEmpty || item.quality == "flac"
+                         ? "· \(item.measured)"
+                         : "· \(item.measured) · 要的是 \(item.quality)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Trla.w(0.35))
+                        .lineLimit(1)
+                }
+            }
         case .failed(let message):
             HStack(spacing: 5) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -2172,12 +2190,11 @@ struct SearchPageView: View {
     private func songList(_ songs: [Song]) -> some View {
         LazyVStack(spacing: 4) {
             ForEach(songs) { song in
-                Button {
-                    PlayerEngine.shared.togglePlay(song, queue: mergedQueue)
-                } label: {
-                    SongRowView(song: song, followPlayer: true)
-                }
-                .buttonStyle(PressableRow())
+                SongRowView(song: song,
+                            followPlayer: true,
+                            onTap: {
+                                PlayerEngine.shared.togglePlay(song, queue: mergedQueue)
+                            })
             }
         }
         .padding(.horizontal, 10)

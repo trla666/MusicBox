@@ -354,19 +354,20 @@ struct OnlinePlaylistView: View {
     private var songList: some View {
         LazyVStack(spacing: 2) {
             ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
-                Button {
-                    PlayerEngine.shared.togglePlay(song, queue: songs)
-                } label: {
-                    HStack(spacing: 10) {
-                        Text("\(index + 1)")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Trla.w(0.34))
-                            .frame(width: 26, alignment: .trailing)
+                // 不再用 Button 把整行包起来：Button 会把长按吃掉，
+                // 结果只有正在播的那行能弹菜单，别的行长按毫无反应（老板 2026-12-24 指出）
+                HStack(spacing: 10) {
+                    Text("\(index + 1)")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Trla.w(0.34))
+                        .frame(width: 26, alignment: .trailing)
 
-                        SongRowView(song: song, followPlayer: true)
-                    }
+                    SongRowView(song: song, followPlayer: true)
                 }
-                .buttonStyle(PressableRow())
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    PlayerEngine.shared.togglePlay(song, queue: songs)
+                }
             }
 
             if topicID != nil { moreRow }

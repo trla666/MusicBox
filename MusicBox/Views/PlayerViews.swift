@@ -878,7 +878,12 @@ struct NowPlayingView: View {
                             // 照实写「本地文件」还是「本地缓存」，别把边播边存的那份说成下载过的
                             metaChip(icon: "iphone", text: via)
                         } else {
-                            metaChip(icon: "waveform", text: qualityBadge(player.preferredQuality))
+                            // 标的是「这一次真正用的档位」而不是设置里那个偏好值：
+                            // 蜂窝省流量开着时实际走 128k，标签还写 320K 就是骗人，
+                            // 听着不对也找不出原因
+                            metaChip(icon: "waveform",
+                                     text: qualityBadge(player.effectiveQuality)
+                                        + (player.effectiveQuality != player.preferredQuality ? " · 省流量" : ""))
                             if let via = player.resolvedVia {
                                 metaChip(icon: "dot.radiowaves.left.and.right", text: shortSource(via))
                             }
@@ -1674,6 +1679,13 @@ struct QueueSheet: View {
     /// 正在被拖的那首。DropDelegate 拿不到拖拽源，只能从这里读。
     @State private var draggingID: String?
 
+    /// 行内 ⋯ 里的二级页面
+    @State private var addingSong: Song?
+    @State private var infoSong: Song?
+    @State private var commentsSong: Song?
+    /// 喜欢 / 不喜欢是 FM 的口味账本，跟「收藏」不是一回事
+    @ObservedObject private var fm = FMStore.shared
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -1724,6 +1736,21 @@ struct QueueSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(item: $addingSong) { song in
+            AddToPlaylistSheet(song: song)
+                .environmentObject(library)
+                .swipeBackToDismiss()
+        }
+        .sheet(item: $infoSong) { song in
+            SongInfoSheet(song: song)
+                .environmentObject(library)
+                .environmentObject(player)
+                .swipeBackToDismiss()
+        }
+        .sheet(item: $commentsSong) { song in
+            CommentSheet(song: song)
+                .swipeBackToDismiss()
+        }
     }
 
     private func remove(_ song: Song) {
@@ -1741,82 +1768,144 @@ struct QueueSheet: View {
     private func row(_ song: Song, number: Int) -> some View {
         let isCurrent = song.id == player.currentSong?.id
 
-        Button {
-            player.togglePlay(song, queue: player.queue)
-        } label: {
-            HStack(spacing: 10) {
-                // 序号：当前在播那首换成声波，其余显示两位等宽编号
-                Group {
-                    if isCurrent {
-                        Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Trla.accent)
-                            .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
-                    } else {
-                        Text("\(number)")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(Trla.ink4)
+        HStack(spacing: 2) {
+            Button {
+                player.togglePlay(song, queue: player.queue)
+            } label: {
+                HStack(spacing: 10) {
+                    // 序号：当前在播那首换成声波，其余显示两位等宽编号
+                    Group {
+                        if isCurrent {
+                            Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Trla.accent)
+                                .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                        } else {
+                            Text("\(number)")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(Trla.ink4)
+                        }
                     }
+                    .frame(width: 24)
+
+                    CoverArt(song: song, size: 44, corner: 10)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(song.title)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(isCurrent ? Trla.accent : Trla.ink)
+                            .lineLimit(1)
+                        Text(song.artist)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Trla.ink3)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    Text(Self.shortDuration(song.duration))
+                        .font(.system(size: 11, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Trla.ink4)
                 }
-                .frame(width: 24)
+                .padding(.leading, 9)
+                .padding(.vertical, 6)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.94))
 
-                CoverArt(song: song, size: 44, corner: 10)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(song.title)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(isCurrent ? Trla.accent : Trla.ink)
-                        .lineLimit(1)
-                    Text(song.artist)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Trla.ink3)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 6)
-
-                Text(Self.shortDuration(song.duration))
-                    .font(.system(size: 11, design: .rounded))
-                    .monospacedDigit()
+            // 常驻的 ⋯：收藏 / 喜欢 / 下载这些不该只能靠长按猜，
+            // 也不该只有正在播的那一行能弹（老板 2026-12-24 指出的问题）
+            Menu {
+                menuItems(song)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Trla.ink4)
+                    .frame(width: 34, height: 44)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .frame(height: 64)
-            .liquidGlass(radius: 16, tint: isCurrent ? Trla.accent : nil)
-            .contentShape(Rectangle())
+            .buttonStyle(PressableRow(scale: 0.94, dim: 0.9))
+            .padding(.trailing, 4)
         }
-        .buttonStyle(PressableRow(scale: 0.992, dim: 0.94))
+        .frame(height: 64)
+        .liquidGlass(radius: 16, tint: isCurrent ? Trla.accent : nil)
         .contextMenu {
-            Button {
-                player.playNext(song)
-            } label: {
-                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-            }
-            Button {
-                library.ensureSong(song)
-                library.toggleLike(song.id)
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            } label: {
-                Label(library.isLiked(song.id) ? "取消收藏" : "收藏",
-                      systemImage: library.isLiked(song.id) ? "heart.slash" : "heart")
-            }
-            Button {
-                DownloadManager.shared.enqueue(song)
-            } label: {
-                Label("下载这首", systemImage: "arrow.down.circle")
-            }
-            Button {
-                UIPasteboard.general.string = "\(song.title) - \(song.artist)"
-            } label: {
-                Label("复制歌名", systemImage: "doc.on.doc")
-            }
-            Button(role: .destructive) {
-                remove(song)
-            } label: {
-                Label("从队列移除", systemImage: "trash")
-            }
+            menuItems(song)
+        }
+    }
+
+    /// 队列行的操作：长按和右侧 ⋯ 用的是同一份，改一处两处都变
+    @ViewBuilder
+    private func menuItems(_ song: Song) -> some View {
+        Button {
+            player.playNext(song)
+        } label: {
+            Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+        }
+
+        // 喜欢 / 不喜欢是喂 FM 推荐的账本，跟「收藏」不是一回事：
+        // 收藏进我的歌单，喜欢只影响以后推什么
+        Button {
+            fm.toggleLike(song)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } label: {
+            Label(fm.isLiked(song.id) ? "取消喜欢" : "喜欢（多推这类）",
+                  systemImage: fm.isLiked(song.id) ? "hand.thumbsup.fill" : "hand.thumbsup")
+        }
+        Button {
+            fm.toggleDislike(song)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } label: {
+            Label(fm.isDisliked(song.id) ? "取消不喜欢" : "不喜欢（少推这类）",
+                  systemImage: fm.isDisliked(song.id) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+        }
+
+        Divider()
+
+        Button {
+            library.ensureSong(song)
+            library.toggleLike(song.id)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } label: {
+            Label(library.isLiked(song.id) ? "取消收藏" : "收藏",
+                  systemImage: library.isLiked(song.id) ? "heart.slash" : "heart")
+        }
+        Button {
+            DownloadManager.shared.enqueue(song)
+        } label: {
+            Label(song.localFile == nil ? "下载这首" : "已下载 · 重新下载",
+                  systemImage: "arrow.down.circle")
+        }
+        Button {
+            addingSong = song
+        } label: {
+            Label("加到歌单", systemImage: "text.badge.plus")
+        }
+        Button {
+            infoSong = song
+        } label: {
+            Label("歌曲信息", systemImage: "info.circle")
+        }
+        Button {
+            commentsSong = song
+        } label: {
+            Label("看评论", systemImage: "bubble.left.and.bubble.right")
+        }
+
+        Divider()
+
+        Button {
+            UIPasteboard.general.string = "\(song.title) - \(song.artist)"
+        } label: {
+            Label("复制歌名", systemImage: "doc.on.doc")
+        }
+        Button(role: .destructive) {
+            remove(song)
+        } label: {
+            Label("从队列移除", systemImage: "trash")
         }
     }
 

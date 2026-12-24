@@ -212,6 +212,16 @@ struct SongInfoSheet: View {
             list.append(("本地文件", "未下载（在线播放）"))
         }
 
+        // 在线歌才谈心质：本地文件不经过音源，这里写「320K」只是偏好不是实况。
+        // 写的是这一次真正会用的档位——蜂窝省流量开着时它就是 128k，别让人对着 320K 猜为什么不好听
+        if song.localFile == nil {
+            let used = player.effectiveQuality
+            let prefer = player.preferredQuality
+            list.append(("音质", used == prefer
+                         ? "\(usedText(used))"
+                         : "\(usedText(used))（偏好 \(usedText(prefer))，省流量压了）"))
+        }
+
         if song.coverFile != nil || song.coverURL != nil {
             list.append(("封面", song.coverFile != nil ? "已缓存到本地" : "在线封面"))
         } else {
@@ -232,6 +242,16 @@ struct SongInfoSheet: View {
         }
 
         return list
+    }
+
+    /// flac / 320k / 128k → 人话
+    private func usedText(_ grade: String) -> String {
+        switch grade {
+        case "flac": return "无损"
+        case "320k": return "320K"
+        case "128k": return "128K"
+        default: return grade
+        }
     }
 
     private var durationText: String {

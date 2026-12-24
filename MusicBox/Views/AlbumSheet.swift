@@ -112,15 +112,13 @@ struct AlbumSheet: View {
 
                             LazyVStack(spacing: 4) {
                                 ForEach(songs) { song in
-                                    Button {
-                                        player.togglePlay(song, queue: songs)
-                                        dismiss()
-                                    } label: {
-                                        SongRowView(song: song,
-                                                    isCurrent: player.currentSong?.id == song.id,
-                                                    isPlaying: player.isPlaying && player.currentSong?.id == song.id)
-                                    }
-                                    .buttonStyle(PressableRow(scale: 0.994, dim: 0.94))
+                                    SongRowView(song: song,
+                                                isCurrent: player.currentSong?.id == song.id,
+                                                isPlaying: player.isPlaying && player.currentSong?.id == song.id,
+                                                onTap: {
+                                                    player.togglePlay(song, queue: songs)
+                                                    dismiss()
+                                                })
                                 }
                             }
                             .padding(.horizontal, 10)
