@@ -62,13 +62,7 @@ struct FMView: View {
             // 首帧 GeometryReader 可能还是 0，扣完边距就是负数，取个下限兜住
             let side = max(min(geo.size.width - 96, 296), 168)
             VStack(spacing: 0) {
-                header
-
-                if player.repeatMode != .radio {
-                    takeoverBar
-                        .padding(.horizontal, 22)
-                        .padding(.top, 10)
-                }
+                header()
 
                 Spacer(minLength: 14)
 
@@ -103,7 +97,9 @@ struct FMView: View {
         }
     }
 
-    private var header: some View {
+    /// 空态那块页面中间本来就有个「开始 FM」大按钮，标题行再挂一颗「开台」就是两个入口
+    /// 抢同一件事，所以空态把胶囊关掉。
+    private func header(showsStatePill: Bool = true) -> some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
@@ -117,19 +113,12 @@ struct FMView: View {
                             .tint(Trla.accent)
                     }
 
-                    if fm.likedCount > 0 {
-                        Text("赞 \(fm.likedCount)")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Trla.accent)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background {
-                                Capsule().fill(Trla.accent.opacity(0.14))
-                            }
+                    if showsStatePill {
+                        fmStatePill
                     }
                 }
 
-                Text("一直推，点了赞就更对味")
+                Text(player.repeatMode == .radio ? "这首是 FM 推的" : "这首不是 FM 推的")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Trla.ink3)
             }
@@ -140,35 +129,33 @@ struct FMView: View {
         .padding(.top, 6)
     }
 
-    /// 当前在放别的歌单时，不硬抢，给一条明确的「接管」入口
-    private var takeoverBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "radio")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Trla.ink2)
-
-            Text("现在放的是别的歌单")
-                .font(.system(size: 12.5))
-                .foregroundStyle(Trla.ink2)
-
-            Spacer()
-
+    /// 开没开台得有个正向标识。原来只在「没开台」时才出一条提示，
+    /// 开着台反而一个字没有——人站在这页根本不知道这首是谁给的。
+    /// 在台里它是状态（已开台），不在台里它直接当按钮用（开台）。
+    @ViewBuilder
+    private var fmStatePill: some View {
+        if player.repeatMode == .radio {
+            Text("已开台")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Trla.accent)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background { Capsule().fill(Trla.accent.opacity(0.14)) }
+        } else {
             Button {
                 UISelectionFeedbackGenerator().selectionChanged()
                 player.startFM()
             } label: {
                 Text("开台")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Trla.bg0)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background { Capsule().fill(Trla.ink) }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Trla.ink)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background { Capsule().fill(Trla.w(0.08)) }
+                    .overlay { Capsule().strokeBorder(Trla.w(0.14), lineWidth: 0.7) }
             }
-            .buttonStyle(PressableIcon(scale: 0.94))
+            .buttonStyle(PressableRow(scale: 0.95, dim: 0.8))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .modifier(GlassPanel(radius: 14))
     }
 
     private func infoBlock(_ song: Song) -> some View {
@@ -352,7 +339,7 @@ struct FMView: View {
 
     private var emptyState: some View {
         VStack(spacing: 0) {
-            header
+            header(showsStatePill: false)
 
             Spacer()
 

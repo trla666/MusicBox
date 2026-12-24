@@ -18,6 +18,8 @@ struct MusicBoxApp: App {
         Diagnostics.log("启动", "App 初始化完成")
         // 网络封面缓存超上限就清一次。只在这里做一次，不设定时任务——省电，也不会听着歌被清。
         CacheStore.enforceLimitIfNeeded()
+        // 边播边存里三个月没再播过的，启动清一遍。常听的每次播都会刷新修改时间，不会被误删。
+        PlayCache.shared.pruneStale(days: 90)
 
         // 静默自检：1.5 秒后跑，只查本地环境，不弹窗，结果进诊断页
         StartupCheck.shared.scheduleQuiet()

@@ -12,7 +12,7 @@ final class PlayerEngine: ObservableObject {
     @Published private(set) var currentSong: Song?
     @Published private(set) var isPlaying = false
     /// 注意：故意不加 @Published。进度走 PlaybackProgress 单独广播，
-    /// 否则 0.25 秒一次的进度会让整个播放页跟着重算（发热、掉帧的老根子）。
+    /// 否则半秒一次的进度会让整个播放页跟着重算（发热、掉帧的老根子）。
     private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var queue: [Song] = []
@@ -64,6 +64,16 @@ final class PlayerEngine: ObservableObject {
     var preferredQuality: String {
         get { UserDefaults.standard.string(forKey: "trla.quality") ?? "320k" }
         set { UserDefaults.standard.set(newValue, forKey: "trla.quality") }
+    }
+
+    /// 这一次取地址真正用的码率。
+    ///
+    /// 蜂窝 / 个人热点 / 系统低数据模式下压到 128k：320k 一首 4 分钟 9.6 MB，
+    /// 128k 只有 3.8 MB。走 Wi-Fi 就按用户选的档位来，一点不压。
+    /// 设置页显示的仍是 `preferredQuality`，别让人以为自己选的档位被改了。
+    var effectiveQuality: String {
+        guard NetworkCondition.shared.shouldSaveData else { return preferredQuality }
+        return "128k"
     }
 
     /// 开启睡眠定时（分钟），到点自动暂停
@@ -298,11 +308,16 @@ final class PlayerEngine: ObservableObject {
     /// 唯一改进度的入口：既更新内部值，也广播给进度条 / 歌词
     private func setTime(_ value: Double) {
         currentTime = value
+        // 屏幕黑着就没人看进度，每秒（现在是每半秒）广播给所有订阅者纯属白耗电。
+        // 亮屏时由 didBecomeActive 补一次同步，进度不会停在旧数字上。
+        guard UIApplication.shared.applicationState == .active else { return }
         PlaybackProgress.shared.update(value)
     }
 
     private func setupObservers() {
-        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
+        // 0.5 秒够用了：歌词按行走，进度条几百毫秒动一格肉眼看不出，
+        // 但主线程唤醒次数直接少一半——锁屏听一下午的差别就在这儿。
+        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             guard let self else { return }
             self.setTime(CMTimeGetSeconds(time))
@@ -350,11 +365,20 @@ final class PlayerEngine: ObservableObject {
                 self?.saveStateNow()
             }
             .store(in: &cancellables)
+
+        // 熄屏期间 UI 是不刷的，回到前台立刻补一次，进度条别停在锁屏前的数字上
+        NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                PlaybackProgress.shared.update(self.currentTime)
+            }
+            .store(in: &cancellables)
     }
 
     // MARK: - 无声自愈
 
-    /// 每 0.25 秒体检一次：「声称在播」和「实际在出声」是不是同一回事。
+    /// 跟着进度回调体检一次：「声称在播」和「实际在出声」是不是同一回事。
     /// 只判断不改状态，真出问题交给 healSilentPlayback。
     private func checkPlaybackHealth(_ time: CMTime) {
         guard isPlaying, let item = player.currentItem else {
@@ -721,7 +745,7 @@ final class PlayerEngine: ObservableObject {
         errorMessage = nil
         resolvedVia = nil
 
-        Diagnostics.log("播放", "点歌《\(song.title)》/ \(song.artist)  源=\(sourceKey)  rid=\(song.songmid ?? "-")  音质=\(preferredQuality)")
+        Diagnostics.log("播放", "点歌《\(song.title)》/ \(song.artist)  源=\(sourceKey)  rid=\(song.songmid ?? "-")  音质=\(effectiveQuality)")
 
         resolveToken += 1
         let token = resolveToken
@@ -788,7 +812,7 @@ final class PlayerEngine: ObservableObject {
             return
         }
 
-        let wantFLAC = preferredQuality == "flac"
+        let wantFLAC = effectiveQuality == "flac"
         Diagnostics.log("GD级", "网易云 id=\(mid)《\(song.title)》要 \(wantFLAC ? "无损" : "320k")")
 
         GdStudioService.shared.stream(neteaseID: mid, preferFLAC: wantFLAC) { [weak self] stream, failure in
@@ -852,7 +876,7 @@ final class PlayerEngine: ObservableObject {
 
         // B 路：GD 音乐台换网易云
         GdStudioService.shared.resolveBySong(title: song.title, artist: song.artist,
-                                             preferFLAC: preferredQuality == "flac") {
+                                             preferFLAC: effectiveQuality == "flac") {
             [weak self] stream, _, failure in
             guard let self else { return }
             guard let stream else {
@@ -991,7 +1015,7 @@ final class PlayerEngine: ObservableObject {
                               done: @escaping (String?, String?) -> Void) {
         if sourceKey == "kw", let rid = song.songmid, !rid.isEmpty {
             Diagnostics.log("第1级", "酷我 rid 换址 rid=\(rid)")
-            KuwoService.shared.resolveByRID(rid, quality: preferredQuality) { [weak self] url, _ in
+            KuwoService.shared.resolveByRID(rid, quality: effectiveQuality) { [weak self] url, _ in
                 guard let self else { return }
                 self.probe(url, seconds: song.duration) { ok in
                     if ok {
@@ -1015,7 +1039,7 @@ final class PlayerEngine: ObservableObject {
         Diagnostics.log("第2级", "按「\(song.title) / \(song.artist)」在酷我匹配")
         KuwoService.shared.resolveBySong(title: song.title,
                                          artist: song.artist,
-                                         quality: preferredQuality) { [weak self] url, _ in
+                                         quality: effectiveQuality) { [weak self] url, _ in
             guard let self else { return }
             self.probe(url, seconds: song.duration) { ok in
                 if ok {
@@ -1047,7 +1071,7 @@ final class PlayerEngine: ObservableObject {
         // 正在跟 GD 竞速的时候跳过 —— 那一路已经在跑了，别再打一遍。
         if GdStudioService.shared.isReady, !gdRaceActive {
             GdStudioService.shared.resolveBySong(title: song.title, artist: song.artist,
-                                                 preferFLAC: preferredQuality == "flac") {
+                                                 preferFLAC: effectiveQuality == "flac") {
                 [weak self] stream, _, failure in
                 guard let self else { return }
                 guard let stream else {
@@ -1104,7 +1128,7 @@ final class PlayerEngine: ObservableObject {
         Diagnostics.log("第3级", "交给音源脚本 source=\(sourceKey)")
         SourceEngine.shared.resolveMusicURL(source: sourceKey,
                                             musicInfo: song.musicInfo(),
-                                            quality: preferredQuality) { [weak self] url, error in
+                                            quality: effectiveQuality) { [weak self] url, error in
             guard let self else { return }
             self.probe(url, seconds: song.duration) { ok in
                 if ok {
@@ -1549,9 +1573,23 @@ final class PlayerEngine: ObservableObject {
             }
 
             self.queue.append(contentsOf: picks)
+            self.trimRadioBacklog()
             Diagnostics.ok("漫游", "续了 \(picks.count) 首，\(Set(picks.map { $0.artist }).count) 个歌手")
             self.play(picks[0])
         }
+    }
+
+    /// 电台这个队列只进不出：挂一整天能堆到几百首，而且每续一批都整份写一次盘。
+    /// 已经播过去的留一小段够「上一首」回退就行，更早的裁掉；
+    /// 当前这首和它后面的候选一首都不动。
+    private func trimRadioBacklog(keepBacklog: Int = 10) {
+        guard repeatMode == .radio,
+              let index = queue.firstIndex(where: { $0.id == currentSong?.id }) else { return }
+        let overflow = index - max(keepBacklog, 0)
+        guard overflow > 0 else { return }
+        queue.removeFirst(overflow)
+        Diagnostics.log("FM", "裁掉 \(overflow) 首已播，队列剩 \(queue.count) 首")
+        scheduleSave()
     }
 
     // MARK: - FM

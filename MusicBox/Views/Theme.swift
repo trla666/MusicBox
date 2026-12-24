@@ -363,19 +363,44 @@ final class CoverCache {
         }
     }
 
+    /// 远程封面的缓存键：列表（缩略图）和大图分两档，正好跟 `tier` 一一对应
+    private func remoteKey(_ address: String, tier: String) -> NSString {
+        "u:\(address)\(tier)\(tier.isEmpty ? "@s" : "@f")" as NSString
+    }
+
     /// 已在内存里的远程封面（同步命中，用于首帧不留白）
     func cached(_ address: String, tier: String = "") -> UIImage? {
-        memory.object(forKey: "u:\(address)\(tier)" as NSString)
+        if let hit = memory.object(forKey: remoteKey(address, tier: tier)) { return hit }
+        // 加尺寸参数之前存的老键，兜一下，升级后首帧不至于白一下
+        return memory.object(forKey: "u:\(address)\(tier)" as NSString)
+    }
+
+    /// 列表里的封面只值一张缩略图，别按原图整张拉。
+    ///
+    /// 网易云图床支持 `?param=边长y边长`，1000×1000 的原图一张一两百 KB，
+    /// 列表滚一屏就是好几 MB。播放页那档（`tier` 非空）保留原图，
+    /// 不为了省几百 KB 把封面糊掉。
+    private func remoteURL(_ address: String, tier: String) -> URL? {
+        guard let url = URL(string: address) else { return nil }
+        guard tier.isEmpty else { return url }
+        guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let host = comps.host, host.contains("music.126.net") else { return url }
+        var items = comps.queryItems ?? []
+        // 已经带了自己的缩放参数就别插手，免得两套参数打架
+        guard !items.contains(where: { $0.name == "param" || $0.name == "thumbnail" }) else { return url }
+        items.append(URLQueryItem(name: "param", value: "300y300"))
+        comps.queryItems = items
+        return comps.url ?? url
     }
 
     /// 拉取远程封面，下完降采样再进内存缓存
     func load(_ address: String, pixel: CGFloat = 320, tier: String = "", completion: @escaping (UIImage?) -> Void) {
-        let key = "u:\(address)\(tier)" as NSString
+        let key = remoteKey(address, tier: tier)
         if let hit = memory.object(forKey: key) {
             completion(hit)
             return
         }
-        guard let url = URL(string: address) else {
+        guard let url = remoteURL(address, tier: tier) else {
             completion(nil)
             return
         }
@@ -470,7 +495,7 @@ struct CoverArt: View {
     private func load() async {
         let pixel = size * 3
         // 大图（播放页 >200pt）单独一档缓存，避免复用到列表里的小缩略图
-            
+
         // 1. 本地落盘的封面优先
         if let file = song.coverFile {
             if let hit = CoverCache.shared.image(forFile: file, tier: tier) {

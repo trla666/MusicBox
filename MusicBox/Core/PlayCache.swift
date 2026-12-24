@@ -188,6 +188,40 @@ final class PlayCache {
         }
     }
 
+    /// 三个月没再播过的边播边存文件直接删掉。
+    ///
+    /// 这块缓存的上限是 15 GB，靠「满了再淘汰」的话，一堆听一次就没再碰的歌会一直占着位置，
+    /// 反倒把最近常听的新曲挤出去。按修改时间清一遍更实在：三个月没碰的，基本就是不会再听了。
+    /// 修改时间在每次播放命中时会被 `touch` 更新，所以「常听的」永远不会被误删。
+    func pruneStale(days: Int = 90) {
+        let cutoff = Date().addingTimeInterval(-Double(days) * 24 * 3600)
+        queue.async { [weak self] in
+            guard let self else { return }
+            let files = (try? FileManager.default.contentsOfDirectory(
+                at: self.dir,
+                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+                options: [.skipsHiddenFiles])) ?? []
+
+            var removed = 0
+            var freed = 0
+            for url in files {
+                guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+                      let modified = values.contentModificationDate,
+                      modified < cutoff else { continue }
+                let name = url.deletingPathExtension().lastPathComponent
+                self.lock.lock()
+                self.index.removeValue(forKey: name)
+                self.lock.unlock()
+                if (try? FileManager.default.removeItem(at: url)) != nil {
+                    removed += 1
+                    freed += values.fileSize ?? 0
+                }
+            }
+            guard removed > 0 else { return }
+            Diagnostics.log("播放缓存", "清理 \(days) 天没播过的 \(removed) 个，腾出 \(CacheStore.human(freed))")
+        }
+    }
+
     /// 超上限就按「最久没听」往后删，删到 80% 为止，避免每存一首都要删一次
     func enforceLimit() {
         let cap = limitMB * 1024 * 1024

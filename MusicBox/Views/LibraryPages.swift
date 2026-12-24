@@ -2562,10 +2562,6 @@ struct SettingsPageView: View {
     @AppStorage("trla.gd.enabled") private var gdEnabled = true
     @AppStorage(TrlaAppearance.defaultsKey) private var appearanceRaw = TrlaAppearance.dark.rawValue
     @AppStorage(CacheStore.limitKey) private var cacheLimitMB = CacheStore.defaultLimit.rawValue
-    /// 滑块的拖动草稿：拖动只改这个，松手才写进 CacheStore
-    @State private var cacheDraftMB: Double = Double(CacheStore.defaultLimit.rawValue)
-    /// 播放缓存拖动条的草稿值（GB），松手才落盘
-    @State private var playCacheDraftGB: Double = 15
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -2836,7 +2832,11 @@ struct SettingsPageView: View {
                     }
                 }
             } label: {
-                row(icon: "waveform", title: "音质偏好", detail: qualityName(player.preferredQuality))
+                row(icon: "waveform",
+                    title: "音质偏好",
+                    // 蜂窝下会自动压到 128k，这里说清楚，免得让人以为设置没生效
+                    detail: qualityName(player.preferredQuality)
+                        + (NetworkCondition.shared.shouldSaveData ? " · 蜂窝下 128k" : ""))
             }
 
             Toggle(isOn: $showMiniLyric) {
@@ -2975,13 +2975,11 @@ struct SettingsPageView: View {
             } label: {
                 row(icon: "play.rectangle.on.rectangle",
                     title: "播放缓存",
-                    detail: "\(CacheStore.human(CacheStore.playCacheBytes)) / \(playCacheLabel) · 听过就存")
+                    detail: "\(CacheStore.human(CacheStore.playCacheBytes)) / \(playCacheLabel) · 三个月没听自动清")
             }
             .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
-            playCacheSlider
-
-            cacheLimitSlider
+            cacheLimitPicker
 
             Button {
                 CacheStore.clearCoverCache()
@@ -3076,92 +3074,57 @@ struct SettingsPageView: View {
         (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
     }
 
-    /// 缓存上限滑块：128 MB 到 10 GB，松手才落盘（拖动过程中不反复写 UserDefaults、不重设 URLCache）
-    private var cacheLimitSlider: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    /// 缓存上限：四档，不给滑块。
+    /// 连续拖动既不好读也不好看，而且手一滑拖到 256 MB，封面就会开始反复淘汰重下——
+    /// 看着像「缓存没生效」，实际是自己把上限调得太紧。四档够用，点一下就落。
+    private var cacheLimitPicker: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "slider.horizontal.3")
+                Image(systemName: "externaldrive")
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(Trla.accent)
                     .frame(width: 20)
-                Text("缓存上限")
+                Text("网络缓存上限")
                     .font(.system(size: 14.5))
                     .foregroundStyle(Trla.ink)
                 Spacer(minLength: 6)
-                Text(CacheStore.label(forMB: Int(cacheDraftMB)))
+                Text(CacheStore.capLabel)
                     .font(.system(size: 13.5, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(Trla.accent)
             }
 
-            Slider(value: $cacheDraftMB,
-                   in: Double(CacheStore.minMB)...Double(CacheStore.maxMB),
-                   step: Double(CacheStore.stepMB),
-                   onEditingChanged: { editing in
-                       guard !editing else { return }
-                       UISelectionFeedbackGenerator().selectionChanged()
-                       let mb = Int(cacheDraftMB)
-                       CacheStore.limitMB = mb
-                       cacheLimitMB = mb
-                   })
-                .tint(Trla.accent)
-
-            HStack {
-                Text("128 MB")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Trla.ink3)
-                Spacer()
-                Text("10 GB")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Trla.ink3)
+            HStack(spacing: 8) {
+                ForEach(CacheStore.Limit.allCases) { item in
+                    let selected = CacheStore.limitMB == item.rawValue
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        CacheStore.limitMB = item.rawValue
+                        cacheLimitMB = item.rawValue
+                    } label: {
+                        Text(item.label)
+                            .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? Trla.accent : Trla.ink2)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background {
+                                Capsule().fill(selected ? Trla.accent.opacity(0.16) : Trla.w(0.07))
+                            }
+                            .overlay {
+                                Capsule().strokeBorder(selected ? Trla.accent.opacity(0.34) : Trla.w(0.10),
+                                                       lineWidth: 0.7)
+                            }
+                    }
+                    .buttonStyle(PressableRow(scale: 0.95, dim: 0.85))
+                }
             }
+
+            Text("封面按列表尺寸存缩略图，512 MB 大约装得下两万多张")
+                .font(.system(size: 11))
+                .foregroundStyle(Trla.ink4)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .onAppear { cacheDraftMB = Double(CacheStore.limitMB) }
-    }
-
-    /// 播放缓存上限：边听边存这块现在默认 15G，手机动辄 256G 起，
-    /// 别让用户只能靠 alert 看数字、想改还得去改源码。
-    private var playCacheSlider: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("播放缓存上限")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Trla.ink2)
-                Spacer()
-                Text(playCacheLabel)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Trla.accent)
-            }
-
-            Slider(value: $playCacheDraftGB,
-                   in: 1...30,
-                   step: 1,
-                   onEditingChanged: { editing in
-                       guard !editing else { return }
-                       UISelectionFeedbackGenerator().selectionChanged()
-                       PlayCache.shared.setLimitMB(Int(playCacheDraftGB) * 1024)
-                   })
-                .tint(Trla.accent)
-
-            HStack {
-                Text("1 GB")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Trla.ink3)
-                Spacer()
-                Text("30 GB")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Trla.ink3)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .onAppear {
-            let mb = PlayCache.shared.limitMB
-            playCacheDraftGB = mb > 0 ? Double(max(1, mb / 1024)) : 1
-        }
     }
 
     private var playCacheLabel: String {

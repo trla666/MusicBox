@@ -78,7 +78,9 @@ final class FMSimilarity {
                 self.finishBuild(nil)
                 return
             }
-            self.fetchPlaylists(Array(ids.prefix(18)), at: 0, acc: [])
+            // 12 张歌单 × 60 首就够铺开风格了。原来是 18 × 120，
+            // 建索引要连下二十来个歌单、上千首歌的元数据，费流量也费时间。
+            self.fetchPlaylists(Array(ids.prefix(12)), at: 0, acc: [])
         }
     }
 
@@ -152,8 +154,8 @@ final class FMSimilarity {
 
         for (index, fetch) in fetches.enumerated() {
             var keys: [String] = []
-            // 每张歌单最多取 120 首，控制索引体积
-            for song in fetch.songs.prefix(120) {
+            // 每张歌单最多取 60 首，控制索引体积（60 首已经足够判断同框了）
+            for song in fetch.songs.prefix(60) {
                 guard !song.title.isEmpty, !song.artist.isEmpty else { continue }
                 let key = Self.key(title: song.title, artist: song.artist)
                 keys.append(key)

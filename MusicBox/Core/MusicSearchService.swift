@@ -389,14 +389,14 @@ final class MusicSearchService {
 
     private func fetchPlaylistViaWow(id: String, completion: @escaping (PlaylistFetch?, String?) -> Void) {
         let channel = Channel.wow(activeWowBase)
-        requestJSON(channel: channel, path: "/playlist/detail?id=\(id)", timeout: 8) { [weak self] root, error in
+        requestJSON(channel: channel, path: "/playlist/detail?id=\(id)", timeout: 8, cacheSeconds: 600) { [weak self] root, error in
             guard let self else { return }
             guard let root else {
                 completion(nil, error ?? "歌单信息获取失败")
                 return
             }
             let name = (root["playlist"] as? [String: Any])?["name"] as? String ?? "网易云歌单"
-            self.requestJSON(channel: channel, path: "/playlist/track/all?id=\(id)&limit=1000&offset=0", timeout: 12) { root2, error2 in
+            self.requestJSON(channel: channel, path: "/playlist/track/all?id=\(id)&limit=1000&offset=0", timeout: 12, cacheSeconds: 600) { root2, error2 in
                 guard let root2 else {
                     completion(nil, error2 ?? "歌曲列表获取失败")
                     return
@@ -416,7 +416,8 @@ final class MusicSearchService {
     private func fetchPlaylistViaNetease(id: String, completion: @escaping (PlaylistFetch?, String?) -> Void) {
         requestJSON(channel: .netease,
                     path: "/api/v6/playlist/detail?id=\(id)&n=1000&s=8",
-                    timeout: 14) { [weak self] root, error in
+                    timeout: 14,
+                    cacheSeconds: 600) { [weak self] root, error in
             guard let self else { return }
             guard let root, let playlist = root["playlist"] as? [String: Any] else {
                 completion(nil, error ?? "歌单获取失败")
@@ -674,9 +675,38 @@ final class MusicSearchService {
 
     // MARK: - 内部
 
+    /// 接口 JSON 的短期缓存。
+    ///
+    /// 全局 `Net.session` 的策略是「一律不走缓存」——对取播放地址是对的（地址有时效），
+    /// 但对歌单详情这种内容几分钟都不会变的东西，来回切一次歌单就要重下几十上百 KB。
+    /// 这里只给显式传了 `cacheSeconds` 的调用吃缓存，其余行为一点不变。
+    private static var jsonCache: [String: (savedAt: Date, json: [String: Any])] = [:]
+    private static let jsonCacheLock = NSLock()
+
+    private static func jsonCacheGet(_ key: String, maxAge: TimeInterval) -> [String: Any]? {
+        guard maxAge > 0 else { return nil }
+        jsonCacheLock.lock()
+        defer { jsonCacheLock.unlock() }
+        guard let hit = jsonCache[key] else { return nil }
+        guard Date().timeIntervalSince(hit.savedAt) <= maxAge else {
+            jsonCache.removeValue(forKey: key)
+            return nil
+        }
+        return hit.json
+    }
+
+    private static func jsonCachePut(_ key: String, _ json: [String: Any]) {
+        jsonCacheLock.lock()
+        defer { jsonCacheLock.unlock() }
+        // 够放几十个歌单就行，别让它悄悄长成内存泄漏
+        if jsonCache.count > 120 { jsonCache.removeAll(keepingCapacity: true) }
+        jsonCache[key] = (Date(), json)
+    }
+
     private func requestJSON(channel: Channel,
                              path: String,
                              timeout: TimeInterval,
+                             cacheSeconds: TimeInterval = 0,
                              completion: @escaping ([String: Any]?, String?) -> Void) {
         let base: String
         switch channel {
@@ -688,6 +718,13 @@ final class MusicSearchService {
 
         guard let url = URL(string: base + path) else {
             completion(nil, "地址无效")
+            return
+        }
+
+        // 歌单这类内容十分钟内不会变，命中就直接回，省一次往返
+        let cacheKey = base + path
+        if let hit = Self.jsonCacheGet(cacheKey, maxAge: cacheSeconds) {
+            completion(hit, nil)
             return
         }
 
@@ -712,6 +749,7 @@ final class MusicSearchService {
                     completion(nil, "返回内容无法解析")
                     return
                 }
+                if cacheSeconds > 0 { Self.jsonCachePut(cacheKey, root) }
                 completion(root, nil)
             }
         }.resume()

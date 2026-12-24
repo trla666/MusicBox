@@ -12,16 +12,12 @@ enum CacheStore {
 
     // MARK: - 上限档位
 
-    /// 常用刻度。设置页是滑块，这些档位只是拖到附近时的手感落点，不再靠「点一下换一档」。
+    /// 固定四档：够用、好读，也不会因为手滑拖到太小的值导致封面反复淘汰重下。
     enum Limit: Int, CaseIterable, Identifiable {
-        case mb128 = 128
         case mb256 = 256
         case mb512 = 512
         case gb1 = 1024
         case gb2 = 2048
-        case gb5 = 5120
-        case gb8 = 8192
-        case gb10 = 10240
 
         var id: Int { rawValue }
 
@@ -33,10 +29,11 @@ enum CacheStore {
     static let limitKey = "trla.cacheLimitMB"
     static let defaultLimit: Limit = .mb512
 
-    /// 滑块范围：128 MB 到 10 GB，每格 128 MB（所以 1/2/5/8/10 GB 都能精确落上）
-    static let minMB = 128
-    static let maxMB = 10 * 1024
-    static let stepMB = 128
+    /// 范围：256 MB 到 2 GB。列表封面按缩略图存，512 MB 已经能装两万多张，
+    /// 再往上加只是白占空间——封面本来就会一直复用。
+    static let minMB = 256
+    static let maxMB = 2 * 1024
+    static let stepMB = 256
 
     static func clampMB(_ mb: Int) -> Int { min(max(mb, minMB), maxMB) }
 
