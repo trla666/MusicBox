@@ -487,10 +487,9 @@ final class PlayerEngine: ObservableObject {
             return .success
         }
 
-        // 锁屏/控制中心的 👍 / 👎。
-        // 系统在「正在播放」里给反馈留了两格，第三方 enable 就显示；
-        // 我们没启用 15 秒快进/快退，那两格本来就空着，正好填进来，不挤掉任何现有按钮。
-        // 图标由 iOS 决定，App 里才能完全自定义。
+        // 锁屏 / 控制中心的反馈位。
+        // like 的 handler 留着（App 内点赞最终也走同一个方法），但锁屏那一格只让 dislike 露面，
+        // 原因见 refreshFeedbackAvailability。图形由 iOS 决定，App 里才能完全自定义。
         center.likeCommand.addTarget { [weak self] _ -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
             Task { @MainActor in self.fmLikeCurrent() }
@@ -506,13 +505,17 @@ final class PlayerEngine: ObservableObject {
         refreshFeedbackAvailability()
     }
 
-    /// FM 模式才让锁屏露出 👍/👎
+    /// 锁屏那一个反馈位留给「不喜欢」，点赞只在 App 内。
+    ///
+    /// 实机才发现：iOS 锁屏这条「正在播放」只给一个反馈位，两颗都 enable 时
+    /// 只渲染 like，而且图形是系统画的一颗星——看着像收藏，跟我们那颗 👍 对不上。
+    /// 老板的用法是「喜欢的会一直听完，不用点；不爱听的才要立刻跳过」，
+    /// 所以把这一格让给 dislike：锁屏一按直接跳下一首并记住这首别再推。
     private func refreshFeedbackAvailability() {
-        // 播放页上这两颗是全模式可见的（老板圈的就是普通歌单里的歌），
-        // 锁屏若只在电台模式下露面，同一首歌 App 里能点、锁屏没有，看着就像坏了。
         let center = MPRemoteCommandCenter.shared()
-        center.likeCommand.isEnabled = true
+        center.likeCommand.isEnabled = false
         center.dislikeCommand.isEnabled = true
+        center.dislikeCommand.localizedTitle = "不喜欢"
         syncFeedbackState()
     }
 
