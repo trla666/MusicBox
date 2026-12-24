@@ -302,21 +302,25 @@ struct LikedView: View {
             SettingsPageView()
                 .environmentObject(library)
                 .environmentObject(PlayerEngine.shared)
+                .swipeBackToDismiss()
         }
         .sheet(isPresented: $showDownloads) {
             DownloadsView()
                 .environmentObject(library)
                 .environmentObject(PlayerEngine.shared)
+                .swipeBackToDismiss()
         }
         .sheet(item: $selectedPlaylist) { playlist in
             PlaylistDetailView(playlistID: playlist.id)
                 .environmentObject(library)
                 .environmentObject(PlayerEngine.shared)
+                .swipeBackToDismiss()
         }
         .sheet(item: $openedSavedPlaylist) { item in
             OnlinePlaylistView(playlistID: item.id, title: item.name, cover: item.cover)
                 .environmentObject(PlayerEngine.shared)
                 .environmentObject(library)
+                .swipeBackToDismiss()
         }
         .alert("导入网易云歌单", isPresented: $showImport) {
             TextField("歌单链接或 id", text: $importText)
@@ -466,6 +470,7 @@ struct LikedView: View {
             LocalSongsView()
                 .environmentObject(library)
                 .environmentObject(PlayerEngine.shared)
+                .swipeBackToDismiss()
         }
     }
 
@@ -1240,6 +1245,7 @@ struct DownloadsView: View {
                 }
             }
             .environmentObject(library)
+            .swipeBackToDismiss()
         }
         .alert("新建文件夹", isPresented: $showNewFolder) {
             TextField("文件夹名", text: $newFolderName)
@@ -1861,6 +1867,7 @@ struct SearchPageView: View {
             OnlinePlaylistView(playlistID: item.id, title: item.name, cover: item.cover)
                 .environmentObject(PlayerEngine.shared)
                 .environmentObject(library)
+                .swipeBackToDismiss()
         }
     }
 
@@ -2564,6 +2571,8 @@ struct SettingsPageView: View {
     /// 当前选中的缓存档位。用 @State 而不是直接读 UserDefaults：
     /// 点完档位要立刻换高亮，靠 UserDefaults 的变更通知不一定能刷新视图。
     @State private var cacheTierMB = CacheStore.limitMB
+    /// 播放缓存上限选中的档位，同上：点完立刻换高亮
+    @State private var playCacheTierMB = PlayCache.shared.limitMB
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -2598,12 +2607,15 @@ struct SettingsPageView: View {
         }
         .sheet(isPresented: $showDiagnostics) {
             NavigationStack { DiagnosticsView() }
+                .swipeBackToDismiss()
         }
         .sheet(isPresented: $showScripts) {
             SourceScriptsView()
+                .swipeBackToDismiss()
         }
         .sheet(isPresented: $showHealth) {
             SourceHealthView(checker: healthChecker)
+                .swipeBackToDismiss()
         }
         .task {
             guard SourceHealthChecker.isStale, !healthChecker.isRunning else { return }
@@ -2612,19 +2624,23 @@ struct SettingsPageView: View {
         }
         .sheet(isPresented: $showChangelog) {
             NavigationStack { ChangelogView() }
+                .swipeBackToDismiss()
         }
         .sheet(isPresented: $showStats) {
             ListeningStatsView()
                 .environmentObject(library)
+                .swipeBackToDismiss()
         }
         .sheet(isPresented: $showLocalSongs) {
             LocalSongsView()
                 .environmentObject(library)
+                .swipeBackToDismiss()
         }
         .sheet(isPresented: $showDownloads) {
             DownloadsView()
                 .environmentObject(library)
                 .environmentObject(player)
+                .swipeBackToDismiss()
         }
         .sheet(isPresented: $showRecentPlay) {
             RecentPlaySheet()
@@ -2660,6 +2676,9 @@ struct SettingsPageView: View {
             Text("留空恢复自动：优先网易云直连，不通再走内置 wow-origin。")
         }
         .alert("存储明细", isPresented: $showStorageDetail) {
+            Button("清空本地封面", role: .destructive) {
+                clearLocalCovers()
+            }
             Button("清空网络缓存", role: .destructive) {
                 CacheStore.clearCoverCache()
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -2673,7 +2692,7 @@ struct SettingsPageView: View {
             网络封面缓存  \(CacheStore.human(CacheStore.coverCacheBytes))（上限 \(CacheStore.capLabel)）
             播放缓存      \(CacheStore.human(CacheStore.playCacheBytes))
 
-            下载的歌和本地封面不会被清，只有网络抓来的封面图会删。
+            下载的歌不会被清。本地封面删掉后不再占空间，看歌时封面照常出图。
             """)
         }
         .alert("播放缓存", isPresented: $showPlayCacheInfo) {
@@ -2688,7 +2707,8 @@ struct SettingsPageView: View {
             现在占 \(CacheStore.human(CacheStore.playCacheBytes))，共 \(PlayCache.shared.count) 首。
 
             线上听过的歌会自动存一份在这儿，下次再听直接从本地放——省流量，也快。
-            超过 \(playCacheLabel) 会按「最久没听」自动淘汰。上限在下面那条滑块里改，清空不影响已下载的歌。
+            超过 \(playCacheLabel) 会按「最久没听」自动淘汰，上限在下面那排档位里改。
+            清空不影响已下载的歌。
             """)
         }
         .alert("Trla \(appVersion)（构建 \(appBuild)）", isPresented: $showVersionInfo) {            Button("好", role: .cancel) {}
@@ -2709,6 +2729,7 @@ struct SettingsPageView: View {
         }
         .sheet(isPresented: $showDisclaimer) {
             NavigationStack { DisclaimerView() }
+                .swipeBackToDismiss()
         }
     }
 
@@ -2983,6 +3004,19 @@ struct SettingsPageView: View {
 
             cacheLimitPicker
 
+            playCacheLimitPicker
+
+            // 本地封面以前只有「清理没被引用的」——下载过的歌都在引用，所以永远清出 0 个。
+            // 老板那边实打实 51.5 MB 清不掉，这一行就是给「我就是要清空」用的。
+            Button {
+                clearLocalCovers()
+            } label: {
+                row(icon: "trash",
+                    title: "清空本地封面",
+                    detail: "\(CacheStore.human(CacheStore.localCoverBytes)) · 歌不动，只腾空间")
+            }
+            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
             Button {
                 CacheStore.clearCoverCache()
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -3130,6 +3164,62 @@ struct SettingsPageView: View {
         .onAppear { cacheTierMB = CacheStore.limitMB }
     }
 
+    /// 播放缓存上限的四档（单位 MB）。
+    /// 以前写死 15 GB 不给改，可 64G 的机器根本装不下；跟着网络缓存那排一样给档位，
+    /// 点一下就落，不给滑块。
+    private static let playCacheTiers = [5 * 1024, 10 * 1024, 15 * 1024, 30 * 1024]
+
+    private var playCacheLimitPicker: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "play.rectangle.on.rectangle")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(Trla.accent)
+                    .frame(width: 20)
+                Text("播放缓存上限")
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(Trla.ink)
+                Spacer(minLength: 6)
+                Text(playCacheLabel)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Trla.accent)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(Self.playCacheTiers, id: \.self) { mb in
+                    let selected = playCacheTierMB == mb
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        PlayCache.shared.setLimitMB(mb)
+                        playCacheTierMB = mb
+                    } label: {
+                        Text(mb >= 1024 ? "\(mb / 1024) GB" : "\(mb) MB")
+                            .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? Trla.accent : Trla.ink2)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background {
+                                Capsule().fill(selected ? Trla.accent.opacity(0.16) : Trla.w(0.07))
+                            }
+                            .overlay {
+                                Capsule().strokeBorder(selected ? Trla.accent.opacity(0.34) : Trla.w(0.10),
+                                                       lineWidth: 0.7)
+                            }
+                    }
+                    .buttonStyle(PressableRow(scale: 0.95, dim: 0.85))
+                }
+            }
+
+            Text("边听边存的那份最多占这么多，超了按最久没听的先淘汰")
+                .font(.system(size: 11))
+                .foregroundStyle(Trla.ink4)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .onAppear { playCacheTierMB = PlayCache.shared.limitMB }
+    }
+
     private var playCacheLabel: String {
         let mb = PlayCache.shared.limitMB
         if mb <= 0 { return "已关闭" }
@@ -3176,6 +3266,30 @@ struct SettingsPageView: View {
         case "320k": return "320k 高品"
         default: return "128k 省流量"
         }
+    }
+
+    /// 清空本地封面目录（下载时顺手存下来的那些）。
+    /// 和「清理未使用的封面」不一样：那个只删没被引用的，而下载过的歌全都在引用里，
+    /// 所以永远清出 0 个，51.5 MB 就一直躺在那儿。这里全删，歌本身不动；
+    /// 之后看歌时封面照常从内存/网络出图，只是不再占本地空间。
+    private func clearLocalCovers() {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: AppPaths.coverDir,
+                                                     includingPropertiesForKeys: [.fileSizeKey],
+                                                     options: [.skipsHiddenFiles]) else {
+            storageMessage = "封面目录还是空的"
+            return
+        }
+        var removed = 0
+        var bytes = 0
+        for file in files {
+            bytes += (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            if (try? fm.removeItem(at: file)) != nil { removed += 1 }
+        }
+        CoverCache.shared.clearMemory()
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        storageMessage = "清掉 \(removed) 个本地封面，\(CacheStore.human(bytes))"
+        Diagnostics.log("存储", "清空本地封面 \(removed) 个 / \(bytes) 字节")
     }
 
     /// 只删没被任何歌曲引用的封面，正在用的一个不动

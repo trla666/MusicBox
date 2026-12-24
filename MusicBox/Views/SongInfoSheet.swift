@@ -51,6 +51,7 @@ struct SongInfoSheet: View {
         .preferredColorScheme(TrlaAppearance.storedScheme)
         .sheet(isPresented: $showComments) {
             CommentSheet(song: song)
+                .swipeBackToDismiss()
         }
     }
 

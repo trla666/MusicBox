@@ -38,7 +38,7 @@ final class PlayCache {
         (UserDefaults.standard.object(forKey: Self.limitKey) as? Int) ?? Self.defaultLimitMB
     }
 
-    /// 设置页拖动条改上限：先落盘，再立刻按新上限淘汰一轮，
+    /// 设置页改上限：先落盘，再立刻按新上限淘汰一轮，
     /// 不然调小了要等下一首才开始生效，看着像没反应。
     func setLimitMB(_ value: Int) {
         let clamped = max(0, min(value, 30 * 1024))

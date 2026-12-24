@@ -23,6 +23,20 @@ final class PlayerEngine: ObservableObject {
     }
     @Published var isShuffle = false
 
+    /// 这一次是从哪儿起的。界面上「在不在台里」只认它。
+    @Published private(set) var playOrigin: PlayOrigin = .playlist
+
+    /// 当前这首是不是电台给的
+    var isStationOn: Bool { playOrigin == .station }
+
+    /// 开台之前手里那份队列，关台时原样退回去（两边队列不能混）
+    private var stashedQueue: [Song] = []
+    private var stashedRepeatMode: RepeatMode = .all
+
+    /// 用户自己在循环菜单里选了「漫游续歌」：这是他的明确选择，
+    /// 不能因为切了首歌就被当成上次开台留下的残留一起清掉。
+    private var userPickedRadio = false
+
     /// 正在向音源脚本要播放地址
     @Published private(set) var isResolving = false
     /// 解析/播放失败提示
@@ -153,6 +167,17 @@ final class PlayerEngine: ObservableObject {
             case .radio: return "按这歌的口味一直推"
             }
         }
+    }
+
+    /// 这一次的声音到底是「从哪儿起的」。
+    ///
+    /// 以前 FM 页拿 `repeatMode == .radio` 当「在台里」的判据，这是错的：
+    /// repeatMode 会被持久化，上次开着台退出，下次开机放一首飙升榜的歌，
+    /// FM 页照样写「已开台 / 这首是 FM 推的」，队列放完还会自作主张接着推。
+    /// 现在改成显式记录来源，界面上所有「在不在台里」一律只认它。
+    enum PlayOrigin: String {
+        case station      // 电台推的
+        case playlist     // 歌单 / 收藏 / 下载 / 搜索 / 本地，都算「自己的库」
     }
 
     private let player = AVPlayer()
@@ -461,7 +486,7 @@ final class PlayerEngine: ObservableObject {
         healResumeSongID = song.id
         healResumeTime = at
         player.replaceCurrentItem(with: nil)
-        play(fresh, queue: songs.isEmpty ? nil : songs)
+        play(fresh, queue: songs.isEmpty ? nil : songs, origin: playOrigin)
     }
 
     private func setupRemoteCommands() {
@@ -512,11 +537,12 @@ final class PlayerEngine: ObservableObject {
         }
 
         // 锁屏 / 控制中心的反馈位。
-        // like 的 handler 留着（App 内点赞最终也走同一个方法），但锁屏那一格只让 dislike 露面，
-        // 原因见 refreshFeedbackAvailability。图形由 iOS 决定，App 里才能完全自定义。
+        // 图形由 iOS 决定，App 里才能完全自定义，所以这一格实际干什么是我们说了算：
+        // 两颗都指「不喜欢」——按下去直接跳下一首并记住这首别再推。
+        // 点赞只在 App 内给（喜欢的会一直听完，不用点）。
         center.likeCommand.addTarget { [weak self] _ -> MPRemoteCommandHandlerStatus in
             guard let self else { return .commandFailed }
-            Task { @MainActor in self.fmLikeCurrent() }
+            Task { @MainActor in self.fmDislikeCurrent() }
             return .success
         }
 
@@ -529,25 +555,26 @@ final class PlayerEngine: ObservableObject {
         refreshFeedbackAvailability()
     }
 
-    /// 锁屏那一个反馈位留给「不喜欢」，点赞只在 App 内。
+    /// 锁屏那一个反馈位挂在 like 上，但按下等于「不喜欢」。
     ///
-    /// 实机才发现：iOS 锁屏这条「正在播放」只给一个反馈位，两颗都 enable 时
-    /// 只渲染 like，而且图形是系统画的一颗星——看着像收藏，跟我们那颗 👍 对不上。
-    /// 老板的用法是「喜欢的会一直听完，不用点；不爱听的才要立刻跳过」，
-    /// 所以把这一格让给 dislike：锁屏一按直接跳下一首并记住这首别再推。
+    /// 0.86.2 只 enable dislike，实机结果是整格不画（锁屏上什么都不剩），
+    /// 因为这条「正在播放」只给一个反馈位，而且那一格是跟着 like 画的。
+    /// 所以这里是 like 露面（系统画的那颗星）、handler 走踩：一按就跳歌、永不再推。
+    /// 点赞仍然只在 App 内，锁屏不提供——两颗都不代表「赞」时才不会误导。
     private func refreshFeedbackAvailability() {
         let center = MPRemoteCommandCenter.shared()
-        center.likeCommand.isEnabled = false
-        center.dislikeCommand.isEnabled = true
-        center.dislikeCommand.localizedTitle = "不喜欢"
+        center.likeCommand.isEnabled = true
+        center.likeCommand.localizedTitle = "不喜欢"
+        center.dislikeCommand.isEnabled = false
         syncFeedbackState()
     }
 
-    /// 把当前这首的赞/踩状态同步给锁屏，按钮会亮/灭
+    /// 把当前这首的赞/踩状态同步给锁屏
     private func syncFeedbackState() {
         guard let song = currentSong else { return }
         let center = MPRemoteCommandCenter.shared()
-        center.likeCommand.isActive = FMStore.shared.isLiked(song.id)
+        // 这颗星按下去是「不喜欢」，点亮它会让人以为已经点过赞，所以恒不亮
+        center.likeCommand.isActive = false
         center.dislikeCommand.isActive = FMStore.shared.isDisliked(song.id)
     }
 
@@ -642,7 +669,7 @@ final class PlayerEngine: ObservableObject {
         var fresh = song
         if fresh.localFile == nil { fresh.remoteURL = nil }
         Diagnostics.log("播放", "手动换源重试《\(song.title)》")
-        play(fresh)
+        play(fresh, origin: playOrigin)
     }
 
     // MARK: - 播放状态恢复
@@ -685,7 +712,12 @@ final class PlayerEngine: ObservableObject {
 
         queue = state.queue
         isShuffle = state.isShuffle
-        repeatMode = RepeatMode(rawValue: state.repeatMode) ?? .all
+        // 上次退出时开着台，这次冷启动也不能算「还在台里」：
+        // 恢复出来的是上次那份队列，来源一律按自己的歌单算，
+        // 否则放一首歌就又被标成「FM 推的」、队尾还会接着推。
+        let restoredMode = RepeatMode(rawValue: state.repeatMode) ?? .all
+        repeatMode = restoredMode == .radio ? .all : restoredMode
+        playOrigin = .playlist
 
         if let id = state.currentID,
            let song = state.queue.first(where: { $0.id == id }) {
@@ -701,11 +733,21 @@ final class PlayerEngine: ObservableObject {
 
     /// 播放指定歌曲；传入 songs 时会把它设为当前播放队列
     /// 没有直链的在线歌会先向音源脚本要地址，拿到再播
-    func play(_ song: Song, queue songs: [Song]? = nil) {
+    ///
+    /// `origin` 决定这次算「在台里」还是「在自己歌单里」：默认是歌单，
+    /// 只有电台自己的起播（开台、队尾续歌）才传 `.station`。
+    /// 换了来源会把循环模式从电台拉回列表，不然队尾还会接着推。
+    func play(_ song: Song, queue songs: [Song]? = nil, origin: PlayOrigin = .playlist) {
         // 换了别的歌，上一首攒的自愈记录不该带过来
         if currentSong?.id != song.id {
             healAttempts = 0
             stallSeconds = 0
+        }
+        if origin != playOrigin {
+            playOrigin = origin
+            if origin != .station, repeatMode == .radio, !userPickedRadio {
+                repeatMode = stashedRepeatMode
+            }
         }
         if let songs, !songs.isEmpty {
             self.queue = songs
@@ -1410,7 +1452,7 @@ final class PlayerEngine: ObservableObject {
     func resume() {
         guard currentSong != nil else { return }
         if player.currentItem == nil {
-            if let song = currentSong { play(song) }
+            if let song = currentSong { play(song, origin: playOrigin) }
             return
         }
         player.play()
@@ -1449,22 +1491,24 @@ final class PlayerEngine: ObservableObject {
             // 有概率抽到自己，用户点了下一首却还在唱同一首，看着像没反应。
             let pool = queue.count > 1 ? queue.filter { $0.id != current.id } : queue
             if let random = pool.randomElement() {
-                play(random)
+                play(random, origin: playOrigin)
                 return
             }
         }
         guard let index = queue.firstIndex(where: { $0.id == current.id }) else { return }
         let nextIndex = index + 1
         if nextIndex < queue.count {
-            play(queue[nextIndex])
+            play(queue[nextIndex], origin: playOrigin)
             return
         }
         // 走到队尾：只按 repeatMode 决定，不再看 autoRadio。
         // 以前 autoRadio 默认开着，导致「顺序播放」永远停不下来，看着像循环关不掉。
         switch repeatMode {
         case .all:
-            play(queue[0])
+            play(queue[0], origin: playOrigin)
         case .radio:
+            // 走到这儿只有两种可能：真在台里，或者用户自己在循环菜单里选了「漫游续歌」。
+            // 上一次开着台留下的残留在 play() 和 restoreState() 里已经清掉了，这里不用再防。
             if isRadioLoading { pause() } else { continueRadio() }
         case .off, .one:
             pause()
@@ -1575,7 +1619,7 @@ final class PlayerEngine: ObservableObject {
             self.queue.append(contentsOf: picks)
             self.trimRadioBacklog()
             Diagnostics.ok("漫游", "续了 \(picks.count) 首，\(Set(picks.map { $0.artist }).count) 个歌手")
-            self.play(picks[0])
+            self.play(picks[0], origin: .station)
         }
     }
 
@@ -1583,7 +1627,7 @@ final class PlayerEngine: ObservableObject {
     /// 已经播过去的留一小段够「上一首」回退就行，更早的裁掉；
     /// 当前这首和它后面的候选一首都不动。
     private func trimRadioBacklog(keepBacklog: Int = 10) {
-        guard repeatMode == .radio,
+        guard isStationOn,
               let index = queue.firstIndex(where: { $0.id == currentSong?.id }) else { return }
         let overflow = index - max(keepBacklog, 0)
         guard overflow > 0 else { return }
@@ -1597,8 +1641,12 @@ final class PlayerEngine: ObservableObject {
     /// 开台：从「口味账本」起一批，之后靠队尾续歌一直不停。
     /// 有点赞过的歌手就按他们开；没有就用收藏里的歌手；再没有就从本地索引池捞。
     func startFM() {
-        repeatMode = .radio
-        autoRadio = true
+        // 开台前先把手上这份队列存起来：关台时要原样退回去。
+        // 电台的歌和自己的歌单必须分两条队列，不能混成一条。
+        if playOrigin != .station {
+            stashedQueue = queue
+            stashedRepeatMode = repeatMode == .radio ? .all : repeatMode
+        }
 
         let seeds = fmSeedArtists()
         if seeds.isEmpty {
@@ -1609,7 +1657,8 @@ final class PlayerEngine: ObservableObject {
                 return
             }
             Diagnostics.ok("FM", "无种子，直接用索引池开台 \(pool.count) 首")
-            play(first, queue: pool)
+            beginStationPlayback()
+            play(first, queue: pool, origin: .station)
             return
         }
 
@@ -1664,9 +1713,44 @@ final class PlayerEngine: ObservableObject {
                 return
             }
 
-            self.play(first, queue: picks)
+            self.beginStationPlayback()
+            self.play(first, queue: picks, origin: .station)
             Diagnostics.ok("FM", "开台 \(picks.count) 首 / \(artistCount.count) 个歌手")
         }
+    }
+
+    /// 真正开始放电台歌的前一刻才切循环模式。
+    /// 开台失败（没口味线索 / 一首没搜到）时不能把模式留在电台档，
+    /// 否则界面写着「开台」、队尾却仍在按电台逻辑往外续推。
+    private func beginStationPlayback() {
+        repeatMode = .radio
+        autoRadio = true
+        // 台里的「漫游」是电台自己续的，不算用户手动选的那种
+        userPickedRadio = false
+    }
+
+    /// 关台：不再往外推电台的歌，退回开台前手里那份队列。
+    ///
+    /// 当前这首不打断——人正听着呢，硬切走太粗暴；它放完就按你原来的列表顺序走，
+    /// 也不再有「队尾自动续一批」。
+    func stopFM() {
+        guard playOrigin == .station else { return }
+        playOrigin = .playlist
+        userPickedRadio = false
+        repeatMode = stashedRepeatMode == .radio ? .all : stashedRepeatMode
+
+        if !stashedQueue.isEmpty {
+            var restored = stashedQueue
+            // 正在放的这首通常不在原队列里；插到队首，放完自然接回原顺序
+            if let current = currentSong,
+               !restored.contains(where: { $0.id == current.id }) {
+                restored.insert(current, at: 0)
+            }
+            queue = restored
+        }
+        stashedQueue = []
+        scheduleSave()
+        Diagnostics.log("FM", "关台，队列退回 \(queue.count) 首")
     }
 
     /// 起播种子：点赞过的歌手 → 收藏里的歌手
@@ -1721,8 +1805,8 @@ final class PlayerEngine: ObservableObject {
 
         queue.remove(at: index)
         if let upcoming {
-            play(upcoming)
-        } else if repeatMode == .radio {
+            play(upcoming, origin: playOrigin)
+        } else if isStationOn {
             // 电台里踩到队尾：不暂停，直接续一批接着放
             continueRadio()
         } else {
@@ -1785,9 +1869,9 @@ final class PlayerEngine: ObservableObject {
         }
         guard let index = queue.firstIndex(where: { $0.id == current.id }) else { return }
         if index > 0 {
-            play(queue[index - 1])
+            play(queue[index - 1], origin: playOrigin)
         } else if repeatMode == .all {
-            play(queue[queue.count - 1])
+            play(queue[queue.count - 1], origin: playOrigin)
         } else {
             seek(to: 0)
         }
@@ -1797,12 +1881,14 @@ final class PlayerEngine: ObservableObject {
         let all = RepeatMode.allCases
         let index = all.firstIndex(of: repeatMode) ?? 0
         repeatMode = all[(index + 1) % all.count]
+        userPickedRadio = (repeatMode == .radio)
     }
 
     /// 菜单里直接选档：点哪个是哪个，不用记轮换顺序
     func setRepeatMode(_ mode: RepeatMode) {
         guard mode != repeatMode else { return }
         repeatMode = mode
+        userPickedRadio = (repeatMode == .radio)
     }
 
     private func handleItemEnded() {

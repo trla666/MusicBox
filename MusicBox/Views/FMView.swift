@@ -118,7 +118,7 @@ struct FMView: View {
                     }
                 }
 
-                Text(player.repeatMode == .radio ? "这首是 FM 推的" : "这首不是 FM 推的")
+                Text(player.isStationOn ? "这首是 FM 推的" : "这首不是 FM 推的")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Trla.ink3)
             }
@@ -129,33 +129,42 @@ struct FMView: View {
         .padding(.top, 6)
     }
 
-    /// 开没开台得有个正向标识。原来只在「没开台」时才出一条提示，
-    /// 开着台反而一个字没有——人站在这页根本不知道这首是谁给的。
-    /// 在台里它是状态（已开台），不在台里它直接当按钮用（开台）。
-    @ViewBuilder
+    /// 开没开台得有个正向标识，而且这颗标识本身要能点。
+    ///
+    /// 在台里 = 开关的开态：点一下关台，电台那批歌退出去，换回开台前自己的队列；
+    /// 不在台里 = 关态：点一下开台。判据只看播放来源，不看循环模式
+    /// （模式会持久化，上次开着台退出，放首页的歌也会被标成「已开台」）。
     private var fmStatePill: some View {
-        if player.repeatMode == .radio {
-            Text("已开台")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Trla.accent)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background { Capsule().fill(Trla.accent.opacity(0.14)) }
-        } else {
-            Button {
-                UISelectionFeedbackGenerator().selectionChanged()
+        let on = player.isStationOn
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            if on {
+                player.stopFM()
+            } else {
                 player.startFM()
-            } label: {
-                Text("开台")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Trla.ink)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background { Capsule().fill(Trla.w(0.08)) }
-                    .overlay { Capsule().strokeBorder(Trla.w(0.14), lineWidth: 0.7) }
             }
-            .buttonStyle(PressableRow(scale: 0.95, dim: 0.8))
+        } label: {
+            HStack(spacing: 5) {
+                Text(on ? "已开台" : "开台")
+                    .font(.system(size: 11, weight: .semibold))
+
+                // 开关得有个能动的点：开着是实心，关着是空心
+                Circle()
+                    .fill(on ? Trla.accent : Color.clear)
+                    .frame(width: 5, height: 5)
+                    .overlay {
+                        Circle().strokeBorder(on ? Color.clear : Trla.ink3, lineWidth: 1)
+                    }
+            }
+            .foregroundStyle(on ? Trla.accent : Trla.ink)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background { Capsule().fill(on ? Trla.accent.opacity(0.14) : Trla.w(0.08)) }
+            .overlay {
+                Capsule().strokeBorder(on ? Trla.accent.opacity(0.34) : Trla.w(0.14), lineWidth: 0.7)
+            }
         }
+        .buttonStyle(PressableRow(scale: 0.95, dim: 0.8))
     }
 
     private func infoBlock(_ song: Song) -> some View {

@@ -114,6 +114,7 @@ struct DiscoverView: View {
             OnlinePlaylistView(playlistID: item.id, title: item.name, cover: item.cover)
                 .environmentObject(PlayerEngine.shared)
                 .environmentObject(library)
+                .swipeBackToDismiss()
         }
         .trlaToast(toast, edge: .top)
     }
@@ -1177,6 +1178,7 @@ struct TagPickerSheet: View {
                 .padding(.top, 22)
             }
         }
+        .swipeBackToDismiss()
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
@@ -1290,6 +1292,7 @@ struct RecentPlaySheet: View {
                 }
             }
         }
+        .swipeBackToDismiss()
         .presentationDetents([.large])
     }
 }
@@ -1465,14 +1468,17 @@ struct SongRowView: View {
         .sheet(isPresented: $showAddToPlaylist) {
             AddToPlaylistSheet(song: song)
                 .environmentObject(library)
+                .swipeBackToDismiss()
         }
         .sheet(isPresented: $showInfo) {
             SongInfoSheet(song: song)
                 .environmentObject(library)
                 .environmentObject(PlayerEngine.shared)
+                .swipeBackToDismiss()
         }
         .sheet(isPresented: $showComments) {
             CommentSheet(song: song)
+                .swipeBackToDismiss()
         }
         .confirmationDialog("删除《\(song.title)》？",
                             isPresented: $confirmDelete,

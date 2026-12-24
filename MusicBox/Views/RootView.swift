@@ -85,6 +85,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $showScripts) {
             SourceScriptsView()
+                .swipeBackToDismiss()
         }
         .onReceive(NotificationCenter.default.publisher(for: .trlaOpenSearch)) { _ in
             showSearch = true

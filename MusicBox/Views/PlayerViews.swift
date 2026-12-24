@@ -423,10 +423,12 @@ struct NowPlayingView: View {
         }
         .sheet(isPresented: $showQueue) {
             QueueSheet()
+                .swipeBackToDismiss()
         }
         .sheet(isPresented: $showComments) {
             if let song {
                 CommentSheet(song: song)
+                    .swipeBackToDismiss()
             }
         }
         .sheet(isPresented: $showArtist) {

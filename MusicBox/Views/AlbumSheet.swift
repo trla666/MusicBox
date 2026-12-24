@@ -131,6 +131,7 @@ struct AlbumSheet: View {
                 }
             }
         }
+        .swipeBackToDismiss()
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .task { load() }

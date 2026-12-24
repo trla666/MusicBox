@@ -1,5 +1,7 @@
 import Foundation
 import Combine
+import UIKit
+import ImageIO
 
 /// 离线下载：音频落盘 + 封面 + 歌词 + 元数据入歌库
 final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
@@ -272,6 +274,23 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
 
     // MARK: - 封面与歌词
 
+    /// 下载封面只留 600×600 的 JPEG。
+    ///
+    /// 以前原样把 1000×1000 的图写盘，一张两三百 KB，攒几百首就是五十多 MB
+    /// （老板那台实机「本地封面 51.5 MB」就是这么来的）。
+    /// 紧挨着的列表最大 200pt、播放页大图走网络原图那档，本地这份存 600 足够，
+    /// 体积能掉到原来的十分之一。
+    private static func compressCover(_ data: Data) -> Data {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return data }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 600
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return data }
+        return UIImage(cgImage: cg).jpegData(compressionQuality: 0.82) ?? data
+    }
+
     private func fetchCoverIfNeeded(songID: String) {
         guard let song = LibraryStore.shared.song(withID: songID),
               song.coverFile == nil,
@@ -280,13 +299,14 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
 
         URLSession.shared.dataTask(with: url) { data, _, _ in
             guard let data, !data.isEmpty else { return }
+            let payload = Self.compressCover(data)
             DispatchQueue.main.async {
                 guard var current = LibraryStore.shared.song(withID: songID) else { return }
                 try? FileManager.default.createDirectory(at: AppPaths.coverDir,
                                                         withIntermediateDirectories: true)
                 let name = songID + ".jpg"
                 let path = AppPaths.coverDir.appendingPathComponent(name)
-                try? data.write(to: path, options: .atomic)
+                try? payload.write(to: path, options: .atomic)
                 current.coverFile = name
                 LibraryStore.shared.upsert(current)
             }

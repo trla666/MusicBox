@@ -1046,3 +1046,58 @@ extension View {
         modifier(TrlaToastModifier(message: message, edge: edge))
     }
 }
+
+// MARK: - 大弹窗右滑关闭
+
+/// 大尺寸底部弹窗（`.sheet` + `.presentationDetents([.large])`）里，列表滚到中间时
+/// 想关掉只能先把内容拉回顶部再下拉——手上没那根「返回」，观感就是关不掉。
+///
+/// 系统那套右滑返回只活在导航栈里，sheet 没有，所以这儿自己补一个：
+/// 任意位置右滑过阈值就关，动画仍由 sheet 自己**向下**收回
+/// （从下面弹出来的就收回下面，不是横着滑出屏幕）。
+///
+/// 用 simultaneousGesture 而不是 highPriorityGesture：竖着滚列表时两个手势并存，
+/// 只有横向位移明显占优（1.6 倍以上）才接，滚动一点都不受影响。
+struct SwipeBackToDismissModifier: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    @State private var dx: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            // 跟手时轻微下沉：给一点「要收回去了」的实感，但不横向划走
+            .offset(y: min(dx * 0.16, 72))
+            .opacity(dx > 0 ? max(0.62, 1 - dx / 620) : 1)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 18, coordinateSpace: .local)
+                    .onChanged { value in
+                        let w = value.translation.width
+                        let h = value.translation.height
+                        // 横向要明显大于纵向才算右滑，否则交给列表滚动
+                        guard w > 0, abs(w) > abs(h) * 1.6 else { return }
+                        dx = min(w, 400)
+                    }
+                    .onEnded { value in
+                        let w = value.translation.width
+                        let h = value.translation.height
+                        let flick = value.predictedEndTranslation.width
+                        let horizontal = w > 0 && abs(w) > abs(h) * 1.6
+                        if horizontal, w > 96 || flick > 260 {
+                            dx = 0
+                            dismiss()
+                            return
+                        }
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            dx = 0
+                        }
+                    }
+            )
+    }
+}
+
+extension View {
+    /// 大弹窗右滑关闭。只给底部弹窗用；
+    /// 本身就有左右滑交互的页面（歌词海报那种）别加，免得误触发。
+    func swipeBackToDismiss() -> some View {
+        modifier(SwipeBackToDismissModifier())
+    }
+}
