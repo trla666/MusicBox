@@ -80,13 +80,26 @@ final class PlayerEngine: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: "trla.quality") }
     }
 
+    /// 蜂窝下省流量：默认开。
+    /// 走蜂窝（或个人热点、系统低数据模式）时把码率压到 128k。流量多、不在乎大小的时候可以关掉，
+    /// 关了之后蜂窝也按 `preferredQuality` 走，一点不压。
+    var saveDataOnCellular: Bool {
+        get {
+            let defaults = UserDefaults.standard
+            // 没存过就按开：老用户升级上来要保住原来「自动省」的行为
+            guard defaults.object(forKey: "trla.saveDataCellular") != nil else { return true }
+            return defaults.bool(forKey: "trla.saveDataCellular")
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "trla.saveDataCellular") }
+    }
+
     /// 这一次取地址真正用的码率。
     ///
-    /// 蜂窝 / 个人热点 / 系统低数据模式下压到 128k：320k 一首 4 分钟 9.6 MB，
-    /// 128k 只有 3.8 MB。走 Wi-Fi 就按用户选的档位来，一点不压。
+    /// 省流量开着、又确实在蜂窝 / 个人热点 / 系统低数据模式下，才压到 128k：
+    /// 320k 一首 4 分钟 9.6 MB，128k 只有 3.8 MB。走 Wi-Fi 或者省流量关掉了，就按用户选的档位来。
     /// 设置页显示的仍是 `preferredQuality`，别让人以为自己选的档位被改了。
     var effectiveQuality: String {
-        guard NetworkCondition.shared.shouldSaveData else { return preferredQuality }
+        guard saveDataOnCellular, NetworkCondition.shared.shouldSaveData else { return preferredQuality }
         return "128k"
     }
 
@@ -433,6 +446,9 @@ final class PlayerEngine: ObservableObject {
             stallSeconds += 0.25
             if stallSeconds >= 5 { healSilentPlayback() }
         } else {
+            // 真出声了：这就是「点歌到出声」的终点。
+            // 内部自己判「详细诊断开没开、有没有待记的点播」，没开就是空转，不写盘
+            DiagnosticsPerf.shared.markFirstSound()
             // 恢复了就往回退，别让偶发的一两帧慢缓冲攒成误判
             stallSeconds = max(0, stallSeconds - 0.5)
             // 连续健康 45 秒，之前的自愈记录可以作废了
@@ -738,6 +754,8 @@ final class PlayerEngine: ObservableObject {
     /// 只有电台自己的起播（开台、队尾续歌）才传 `.station`。
     /// 换了来源会把循环模式从电台拉回列表，不然队尾还会接着推。
     func play(_ song: Song, queue songs: [Song]? = nil, origin: PlayOrigin = .playlist) {
+        // 从这里开始掐表，等到真的出声时算「点歌到出声」用了多久（详细诊断开着才记）
+        DiagnosticsPerf.shared.markPlayRequested()
         // 换了别的歌，上一首攒的自愈记录不该带过来
         if currentSong?.id != song.id {
             healAttempts = 0

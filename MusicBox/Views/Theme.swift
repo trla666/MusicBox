@@ -1057,38 +1057,52 @@ extension View {
 /// （从下面弹出来的就收回下面，不是横着滑出屏幕）。
 ///
 /// 用 simultaneousGesture 而不是 highPriorityGesture：竖着滚列表时两个手势并存，
-/// 只有横向位移明显占优（1.6 倍以上）才接，滚动一点都不受影响。
+/// 只有横向位移占优才接，滚动一点都不受影响。
+///
+/// **两个坑（0.86.4 修的）**：
+/// 1. 原来跟手改 `offset(y:)`，可 sheet 自己本来就带下拉手势，两套位移叠在一起抢同一个位置，
+///    一拖就抖。现在完全不跟手位移，只判「过没过阈值」，收回动画交给系统。
+/// 2. 原来每帧重判 `abs(w) > abs(h) * 1.6`，手一抖纵向分量变大就 return、下一帧又追上，
+///    位移走走停停，看上去就是卡。现在方向**判一次就锁住**，这一把内不再改判。
 struct SwipeBackToDismissModifier: ViewModifier {
     @Environment(\.dismiss) private var dismiss
-    @State private var dx: CGFloat = 0
+    /// 这一把算横的还是竖的：只在第一次走够距离时判，之后锁住
+    @State private var axis: Axis?
+    /// 这一把已经在性能采集里登记过（只有登记过才收尾，免得帧数据算到别的手势上）
+    @State private var tracking = false
+
+    private enum Axis { case horizontal, vertical }
 
     func body(content: Content) -> some View {
         content
-            // 跟手时轻微下沉：给一点「要收回去了」的实感，但不横向划走
-            .offset(y: min(dx * 0.16, 72))
-            .opacity(dx > 0 ? max(0.62, 1 - dx / 620) : 1)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 18, coordinateSpace: .local)
+                DragGesture(minimumDistance: 14, coordinateSpace: .local)
                     .onChanged { value in
+                        guard axis == nil else { return }
                         let w = value.translation.width
                         let h = value.translation.height
-                        // 横向要明显大于纵向才算右滑，否则交给列表滚动
-                        guard w > 0, abs(w) > abs(h) * 1.6 else { return }
-                        dx = min(w, 400)
+                        // 走够一段才判，判完这一把就不改了
+                        guard abs(w) > 12 || abs(h) > 12 else { return }
+                        let horizontal = w > 0 && abs(w) > abs(h)
+                        axis = horizontal ? .horizontal : .vertical
+                        // 只有横向这一把值得记帧：抖不抖就是它
+                        if horizontal {
+                            tracking = true
+                            DiagnosticsPerf.shared.beginGesture("右滑关弹窗")
+                        }
                     }
                     .onEnded { value in
+                        let locked = axis
+                        axis = nil
+                        if tracking {
+                            tracking = false
+                            DiagnosticsPerf.shared.endGesture()
+                        }
+                        guard locked == .horizontal else { return }
                         let w = value.translation.width
-                        let h = value.translation.height
                         let flick = value.predictedEndTranslation.width
-                        let horizontal = w > 0 && abs(w) > abs(h) * 1.6
-                        if horizontal, w > 96 || flick > 260 {
-                            dx = 0
-                            dismiss()
-                            return
-                        }
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                            dx = 0
-                        }
+                        guard w > 90 || flick > 240 else { return }
+                        dismiss()
                     }
             )
     }

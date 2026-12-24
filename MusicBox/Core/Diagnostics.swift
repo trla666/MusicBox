@@ -81,15 +81,73 @@ final class Diagnostics {
 
     private func write(_ text: String) {
         let line = "\(Self.nowText()) \(text)\n"
+        // 「详细诊断」没开时只留一小段在内存里（崩了还能看到现场），一个字节都不写盘。
+        // 这是刻意的：日常主力机上不该一直在写文件，也不该把歌名、搜索词往磁盘上留。
+        let persist = DiagnosticsPerf.shared.isRecording
         lock.lock()
         lines.append(line)
-        if lines.count > maxLines {
-            lines.removeFirst(lines.count - maxLines)
+        let cap = persist ? maxLines : 200
+        if lines.count > cap {
+            lines.removeFirst(lines.count - cap)
         }
-        if let data = line.data(using: .utf8) {
+        if persist, let data = line.data(using: .utf8) {
             logHandle?.write(data)
         }
         lock.unlock()
+    }
+
+    /// 打开「详细诊断」时补一条分界线：把会话头和小结需要的环境信息落进去，
+    /// 并把关着的时候攒在内存里的那几行一起补写进文件（不然开完记录看不到刚才是怎么进来的）。
+    func beginRecordingSession() {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        lock.lock()
+        let pendingCount = min(200, lines.count)
+        let pending = lines.suffix(200).joined()
+        lock.unlock()
+
+        var head = "========== 开始详细记录 \(Self.nowText()) ==========\n"
+        head += "Trla \(version) (\(build))  iOS \(UIDevice.current.systemVersion)  \(UIDevice.current.model)\n"
+        if previousSessionAbnormal {
+            head += "[启动] ⚠️ 上次会话 \(previousSessionID) 没有正常退出\n"
+        }
+        if !pending.isEmpty {
+            head += "--- 开记录之前的最后 \(pendingCount) 行 ---\n" + pending
+        }
+        if let data = head.data(using: .utf8) {
+            lock.lock()
+            logHandle?.write(data)
+            lock.unlock()
+        }
+    }
+
+    func endRecordingSession() {
+        lock.lock()
+        defer { lock.unlock() }
+        logHandle?.write("========== 停止详细记录 \(Self.nowText()) ==========\n".data(using: .utf8) ?? Data())
+    }
+
+    /// 崩溃现场：不碰磁盘，只读内存里最近几行。
+    /// 用 try() 而不是 lock()：崩在半路时可能正持着锁，这时候不能把主线程再挂死。
+    static func recentTextForCrash(_ count: Int) -> String {
+        guard shared.lock.try() else { return "" }
+        defer { shared.lock.unlock() }
+        guard !shared.lines.isEmpty else { return "" }
+        return "\n--- 崩溃前最近 \(min(count, shared.lines.count)) 行 ---\n" + shared.lines.suffix(count).joined()
+    }
+
+    /// 日志文件当前多大，给设置页显示
+    var logBytes: Int {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: logURL.path)
+        return (attrs?[.size] as? NSNumber)?.intValue ?? 0
+    }
+
+    var logSizeText: String {
+        let bytes = logBytes
+        if bytes < 1024 { return "\(bytes) B" }
+        if bytes < 1024 * 1024 { return String(format: "%.1f KB", Double(bytes) / 1024) }
+        return String(format: "%.1f MB", Double(bytes) / 1024 / 1024)
     }
 
     // MARK: - 导出
@@ -123,16 +181,31 @@ final class Diagnostics {
         return parts.joined(separator: "\n")
     }
 
+    /// 清空：运行日志、上一轮日志、崩溃记录一起删，性能统计也归零。
+    /// 老板要的是「一键删干净」，所以不跟用户玩「只清本次」那套。
     func clear() {
         lock.lock()
         lines.removeAll()
         lock.unlock()
-        try? FileManager.default.removeItem(at: logURL)
-        FileManager.default.createFile(atPath: logURL.path, contents: nil)
         logHandle?.closeFile()
+        try? FileManager.default.removeItem(at: logURL)
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("run.old.log"))
+        try? FileManager.default.removeItem(at: crashURL)
+        FileManager.default.createFile(atPath: logURL.path, contents: nil)
         logHandle = (try? FileHandle(forWritingTo: logURL))
         logHandle?.seekToEndOfFile()
+        DiagnosticsPerf.shared.reset()
+        // 删了 crash.log 之后旧 fd 指向的是已经没名字的 inode，
+        // 之后真崩了会写进虚空，所以这里重开一个
+        reopenCrashFile()
         write("========== 日志已清空，会话 \(sessionID) ==========")
+    }
+
+    private func reopenCrashFile() {
+        if crashFD >= 0 {
+            _ = Darwin.close(crashFD)
+        }
+        crashFD = Darwin.open(crashURL.path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
     }
 
     // MARK: - 退出状态
@@ -284,11 +357,21 @@ final class Diagnostics {
 
     // MARK: - 内部
 
+    /// 日志轮转：过了 5 MB 就把旧的挪成 run.old.log（两份留着够回溯），
+    /// 上一轮超过 7 天就自动删掉——开详细记录时一天可能几 MB，不设上限会一直涨。
     private func rotateIfNeeded() {
+        // ① 上一轮太老就扔
+        let old = directory.appendingPathComponent("run.old.log")
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: old.path),
+           let modified = attrs[.modificationDate] as? Date,
+           Date().timeIntervalSince(modified) > 7 * 24 * 3600 {
+            try? FileManager.default.removeItem(at: old)
+        }
+
+        // ② 本轮太大就轮转
         let attrs = try? FileManager.default.attributesOfItem(atPath: logURL.path)
         let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
-        guard size > 900_000 else { return }
-        let old = directory.appendingPathComponent("run.old.log")
+        guard size > 5_000_000 else { return }
         try? FileManager.default.removeItem(at: old)
         try? FileManager.default.moveItem(at: logURL, to: old)
     }
@@ -314,6 +397,8 @@ final class Diagnostics {
         NSSetUncaughtExceptionHandler { exception in
             let text = "\n[崩溃] \(exception.name.rawValue)\n\(exception.reason ?? "")\n\(exception.callStackSymbols.joined(separator: "\n").prefix(4000))\n"
             Diagnostics.appendCrash(text)
+            // 内存里的最后几十行就是现场：详细记录关着的时候磁盘上没有日志，只有这里有
+            Diagnostics.appendCrash(Diagnostics.recentTextForCrash(80))
         }
 
         for sig in [SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGPIPE] {

@@ -15,6 +15,8 @@ struct DiagnosticsView: View {
     @State private var toastText: String?
     @State private var showLog = false
     @State private var confirmClear = false
+    @State private var recording = DiagnosticsPerf.shared.isRecording
+    @State private var perfSummary = DiagnosticsPerf.shared.summaryText()
 
     /// 常见故障，用用户自己的话写，不用术语
     private let problemKinds = [
@@ -37,6 +39,8 @@ struct DiagnosticsView: View {
                     header
 
                     statusCard
+
+                    perfBlock
 
                     startupBlock
 
@@ -74,7 +78,11 @@ struct DiagnosticsView: View {
             Text("清掉之后，之前那次崩溃的记录也会一起消失。正常排查时不用清。")
         }
         .trlaToast(toastText)
-        .onAppear { refreshHealth() }
+        .onAppear {
+            refreshHealth()
+            recording = DiagnosticsPerf.shared.isRecording
+            perfSummary = DiagnosticsPerf.shared.summaryText()
+        }
         .onChange(of: tester.results.count) { _, _ in refreshHealth() }
         .onChange(of: tester.isRunning) { _, running in
             if !running { refreshHealth() }
@@ -126,6 +134,68 @@ struct DiagnosticsView: View {
                 .stroke(tint.opacity(item.ok ? 0.16 : 0.22), lineWidth: 0.8)
         )
         .padding(.horizontal, 18)
+    }
+
+    // MARK: - 详细诊断（卡顿与耗时）
+
+    /// 平时关着：不占帧、不写盘。要查「为什么滑着不顺」的时候才打开。
+    /// 关掉之后这儿留的是这一段的小结——不用看日志，看人话就行。
+    private var perfBlock: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 6) {
+                Text("详细诊断")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Trla.w(0.5))
+                Spacer(minLength: 0)
+                if recording {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Color(red: 1.0, green: 0.36, blue: 0.4))
+                            .frame(width: 6, height: 6)
+                        Text("记录中")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color(red: 1.0, green: 0.36, blue: 0.4))
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle(isOn: $recording) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("记录卡顿、手势与耗时")
+                            .font(.system(size: 14.5, weight: .medium))
+                            .foregroundStyle(Trla.ink)
+                        Text("关着就完全不写盘。用两天再关，小结会出现在这儿。")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Trla.w(0.42))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(Color(red: 0.98, green: 0.35, blue: 0.42))
+                .onChange(of: recording) { _, on in
+                    DiagnosticsPerf.shared.setRecording(on)
+                    perfSummary = DiagnosticsPerf.shared.summaryText()
+                }
+
+                if recording {
+                    Text("开着就别管它，正常听歌就行。关掉时日志会保留，不会清。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Trla.w(0.4))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if !perfSummary.isEmpty {
+                    Divider().opacity(0.35)
+                    Text(perfSummary)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Trla.w(0.62))
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(15)
+            .background(Trla.w(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.horizontal, 18)
+        }
     }
 
     // MARK: - 启动自检
@@ -335,7 +405,7 @@ struct DiagnosticsView: View {
     }
 
     private var footNote: some View {
-        Text("日志在 Documents/diagnostics/。崩溃记录单独存 crash.log，「上次异常退出」也按它判断。")
+        Text("日志在 Documents/diagnostics/，现在 \(Diagnostics.shared.logSizeText)。到 5 MB 自动轮转，上一轮满 7 天自动删。崩溃记录单独存 crash.log，「上次异常退出」也按它判断。")
             .font(.system(size: 11.5))
             .foregroundStyle(Trla.w(0.28))
             .padding(.horizontal, 20)

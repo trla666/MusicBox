@@ -100,6 +100,28 @@ enum CacheStore {
         Diagnostics.log("缓存", "手动清空网络封面缓存")
     }
 
+    /// 全清本地封面目录。和「只删没被引用的」不同——下载过的歌全都在引用里，
+    /// 那个永远清出 0 个，所以「清空封面」得有一个真删的。
+    /// 歌本身不动，再放这首歌时封面走内存/网络照常出图。
+    @discardableResult
+    static func clearLocalCovers() -> (count: Int, bytes: Int) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: AppPaths.coverDir,
+                                                     includingPropertiesForKeys: [.fileSizeKey],
+                                                     options: [.skipsHiddenFiles]) else {
+            return (0, 0)
+        }
+        var count = 0
+        var bytes = 0
+        for file in files {
+            bytes += (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            if (try? fm.removeItem(at: file)) != nil { count += 1 }
+        }
+        CoverCache.shared.clearMemory()
+        Diagnostics.log("存储", "清空本地封面 \(count) 个 / \(bytes) 字节")
+        return (count, bytes)
+    }
+
     /// 超上限就清。只在启动时调一次，不做定时任务（省电，也避免边听边被清）。
     static func enforceLimitIfNeeded() {
         let cap = capBytes

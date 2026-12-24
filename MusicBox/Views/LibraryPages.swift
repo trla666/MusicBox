@@ -2558,6 +2558,9 @@ struct SettingsPageView: View {
     @State private var showDownloads = false
     @State private var showRecentPlay = false
     @State private var showStorageDetail = false
+    /// 存储一节的三个分页：封面（本地图 + 缩略图）、缓存（边听边存那份）、下载页
+    @State private var showCoversPanel = false
+    @State private var showCachesPanel = false
     @State private var showVersionInfo = false
     @State private var showPrivacy = false
     @State private var showDisclaimer = false
@@ -2565,6 +2568,8 @@ struct SettingsPageView: View {
     @ObservedObject private var startup = StartupCheck.shared
     @AppStorage("trla.visualizerTheme") private var visualizerTheme = VisualizerTheme.cosmicOcean.rawValue
     @AppStorage("trla.miniLyric") private var showMiniLyric = true
+    /// 蜂窝下省流量（PlayerEngine.saveDataOnCellular 读同一个 key）
+    @AppStorage("trla.saveDataCellular") private var saveDataCellular = true
     /// GD 音乐台开关（网易云正版源），和 GdStudioService.isEnabled 共用同一个 key
     @AppStorage("trla.gd.enabled") private var gdEnabled = true
     @AppStorage(TrlaAppearance.defaultsKey) private var appearanceRaw = TrlaAppearance.dark.rawValue
@@ -2573,6 +2578,9 @@ struct SettingsPageView: View {
     @State private var cacheTierMB = CacheStore.limitMB
     /// 播放缓存上限选中的档位，同上：点完立刻换高亮
     @State private var playCacheTierMB = PlayCache.shared.limitMB
+    /// 「详细诊断」开关的镜像状态。单例不是 ObservableObject，靠它自己刷新不了视图，
+    /// 所以这里放一份 @State，改的时候两边一起改。
+    @State private var diagRecording = DiagnosticsPerf.shared.isRecording
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -2711,6 +2719,16 @@ struct SettingsPageView: View {
             清空不影响已下载的歌。
             """)
         }
+        .sheet(isPresented: $showCoversPanel) {
+            CoversStorageSheet()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showCachesPanel) {
+            CachesStorageSheet()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .alert("Trla \(appVersion)（构建 \(appBuild)）", isPresented: $showVersionInfo) {            Button("好", role: .cancel) {}
         } message: {
             Text("""
@@ -2842,6 +2860,13 @@ struct SettingsPageView: View {
             .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
         }
     }
+    /// 音质那一行的副标题：把「现在这一档在蜂窝下到底用不用得上」说清楚
+    private var qualityDetailText: String {
+        let base = qualityName(player.preferredQuality)
+        guard NetworkCondition.shared.shouldSaveData else { return base }
+        return saveDataCellular ? base + " · 蜂窝下 128k" : base + " · 蜂窝也用这档"
+    }
+
     /// 设置页的「播放」一节，从 body 里搬出来：八段叠在一个表达式里，
     /// Swift 的类型推断会在这段上直接超时（CI 实报 unable to type-check）。
     private var settingsPlaybackSection: some View {
@@ -2858,9 +2883,17 @@ struct SettingsPageView: View {
                 row(icon: "waveform",
                     title: "音质偏好",
                     // 蜂窝下会自动压到 128k，这里说清楚，免得让人以为设置没生效
-                    detail: qualityName(player.preferredQuality)
-                        + (NetworkCondition.shared.shouldSaveData ? " · 蜂窝下 128k" : ""))
+                    detail: qualityDetailText)
             }
+
+            // 流量多的月份就把这个关掉：关了之后蜂窝也按上面的音质偏好走，一点不压。
+            Toggle(isOn: $saveDataCellular) {
+                row(icon: "antenna.radiowaves.left.and.right",
+                    title: "蜂窝省流量",
+                    detail: saveDataCellular ? "蜂窝下压到 128k，一首省一半" : "不省了，按音质偏好的档位走",
+                    chevron: false)
+            }
+            .tint(Trla.accent)
 
             Toggle(isOn: $showMiniLyric) {
                 row(icon: "text.bubble",
@@ -2967,6 +3000,10 @@ struct SettingsPageView: View {
     }
     /// 设置页的「存储」一节，从 body 里搬出来：八段叠在一个表达式里，
     /// Swift 的类型推断会在这段上直接超时（CI 实报 unable to type-check）。
+    ///
+    /// 这里只留四行：封面就一行、缓存就一行。
+    /// 本地封面和缩略图缓存都算封面，放在同一页里管；播放缓存归缓存那一行。
+    /// 以前为了「能清」在页面上摊了三条清空，同一个数字出现两三遍，一眼看过去像三份东西。
     private var settingsStorageSection: some View {
         group(title: "存储") {
             Button {
@@ -2978,60 +3015,20 @@ struct SettingsPageView: View {
             .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
             Button {
-                showStorageDetail = true
+                showCoversPanel = true
             } label: {
-                row(icon: "photo", title: "本地封面", detail: CacheStore.human(CacheStore.localCoverBytes))
+                row(icon: "photo",
+                    title: "封面",
+                    detail: CacheStore.human(CacheStore.localCoverBytes + CacheStore.coverCacheBytes))
             }
             .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
             Button {
-                showStorageDetail = true
-            } label: {
-                row(icon: "square.stack.3d.down.right",
-                    title: "网络封面缓存",
-                    detail: "\(CacheStore.human(CacheStore.coverCacheBytes)) / \(CacheStore.capLabel)")
-            }
-            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-            Button {
-                showPlayCacheInfo = true
+                showCachesPanel = true
             } label: {
                 row(icon: "play.rectangle.on.rectangle",
-                    title: "播放缓存",
+                    title: "缓存",
                     detail: "\(CacheStore.human(CacheStore.playCacheBytes)) / \(playCacheLabel) · 三个月没听自动清")
-            }
-            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-            cacheLimitPicker
-
-            playCacheLimitPicker
-
-            // 本地封面以前只有「清理没被引用的」——下载过的歌都在引用，所以永远清出 0 个。
-            // 老板那边实打实 51.5 MB 清不掉，这一行就是给「我就是要清空」用的。
-            Button {
-                clearLocalCovers()
-            } label: {
-                row(icon: "trash",
-                    title: "清空本地封面",
-                    detail: "\(CacheStore.human(CacheStore.localCoverBytes)) · 歌不动，只腾空间")
-            }
-            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-            Button {
-                CacheStore.clearCoverCache()
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                storageMessage = "网络缓存已清空"
-            } label: {
-                row(icon: "trash",
-                    title: "清空网络缓存",
-                    detail: storageMessage ?? "不动下载的歌和本地封面")
-            }
-            .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
-
-            Button {
-                cleanUnusedCovers()
-            } label: {
-                row(icon: "trash", title: "清理未使用的封面", detail: "只删没被歌曲引用的")
             }
             .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
 
@@ -3055,6 +3052,19 @@ struct SettingsPageView: View {
                     detail: SelfTest.shared.isRunning ? "检测中…" : startup.shortLine)
             }
             .buttonStyle(PressableRow(scale: 0.992, dim: 0.92))
+
+            // 平时关着：不占帧、不写盘。要查卡顿和启动慢的时候再打开，
+            // 用两天关掉，诊断页会给一段人话小结。
+            Toggle(isOn: $diagRecording) {
+                row(icon: "waveform.path.ecg",
+                    title: "详细诊断",
+                    detail: diagRecording ? "记录中 · 关掉会保存" : "默认关 · 卡顿 / 手势 / 启动耗时")
+            }
+            .tint(Color(red: 0.98, green: 0.35, blue: 0.42))
+            .onChange(of: diagRecording) { _, on in
+                DiagnosticsPerf.shared.setRecording(on)
+            }
+
             Button {
                 UIPasteboard.general.string = Diagnostics.shared.exportText()
             } label: {
@@ -3493,5 +3503,285 @@ struct PlaybackResolveHint: View {
                 .padding(.horizontal, 18)
             }
         }
+    }
+}
+
+// MARK: - 存储：封面页 / 缓存页
+
+/// 存储分页共用的小标题栏：标题 + 右上角「完成」。
+struct StorageSheetHeader: View {
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Trla.ink)
+            Spacer()
+            Button("完成") { dismiss() }
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(Trla.accent)
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 18)
+        .padding(.bottom, 10)
+    }
+}
+
+/// 上限档位胶囊。封面缩略图和播放缓存都用这一套：点一下就落，不给滑块。
+struct StorageTierPills: View {
+    let values: [Int]
+    let label: (Int) -> String
+    let selected: Int
+    let onPick: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(values, id: \.self) { value in
+                Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    onPick(value)
+                } label: {
+                    Text(label(value))
+                        .font(.system(size: 12.5, weight: selected == value ? .semibold : .medium))
+                        .foregroundStyle(selected == value ? Trla.accent : Trla.ink2)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background {
+                            Capsule().fill(selected == value ? Trla.accent.opacity(0.16) : Trla.w(0.07))
+                        }
+                        .overlay {
+                            Capsule().strokeBorder(selected == value ? Trla.accent.opacity(0.34) : Trla.w(0.10),
+                                                   lineWidth: 0.7)
+                        }
+                }
+                .buttonStyle(PressableRow(scale: 0.95, dim: 0.85))
+            }
+        }
+    }
+}
+
+/// 分页里的一行：图标 + 名字/说明 + 数值 + 一个小「清空」。
+struct StorageAmountRow: View {
+    let icon: String
+    let title: String
+    let hint: String
+    let value: String
+    let actionTitle: String
+    let onAction: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(Trla.accent)
+                .frame(width: 32, height: 32)
+                .background { Circle().fill(Trla.accent.opacity(0.12)) }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(Trla.ink)
+                Text(hint)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Trla.ink4)
+            }
+
+            Spacer(minLength: 8)
+
+            Text(value)
+                .font(.system(size: 13, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(Trla.ink2)
+
+            Button {
+                onAction()
+            } label: {
+                Text(actionTitle)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Trla.accent)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background { Capsule().fill(Trla.accent.opacity(0.12)) }
+            }
+            .buttonStyle(PressableRow(scale: 0.94, dim: 0.8))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+}
+
+/// 设置页「封面」点开的页：本地封面（下载时落盘）+ 缩略图缓存（浏览时按尺寸存）。
+/// 两样都算封面，所以归一行、放一页；清空各管各的，不再在设置页上摊两行数字加两条清空。
+struct CoversStorageSheet: View {
+    @State private var localBytes = CacheStore.localCoverBytes
+    @State private var cacheBytes = CacheStore.coverCacheBytes
+    @State private var tierMB = CacheStore.limitMB
+    @State private var toast: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            StorageSheetHeader(title: "封面")
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 12) {
+                    VStack(spacing: 0) {
+                        StorageAmountRow(icon: "photo",
+                                         title: "本地封面",
+                                         hint: "下载歌曲时顺手落盘的图",
+                                         value: CacheStore.human(localBytes),
+                                         actionTitle: "清空") {
+                            let result = CacheStore.clearLocalCovers()
+                            localBytes = CacheStore.localCoverBytes
+                            toast = result.count > 0
+                                ? "清掉 \(result.count) 个，\(CacheStore.human(result.bytes))"
+                                : "本来就没占地方"
+                        }
+                        Rectangle()
+                            .fill(Trla.w(0.07))
+                            .frame(height: 1)
+                            .padding(.leading, 58)
+                        StorageAmountRow(icon: "square.stack.3d.down.right",
+                                         title: "缩略图缓存",
+                                         hint: "列表里按尺寸存的，超上限自动淘汰",
+                                         value: "\(CacheStore.human(cacheBytes)) / \(CacheStore.capLabel)",
+                                         actionTitle: "清空") {
+                            CacheStore.clearCoverCache()
+                            cacheBytes = CacheStore.coverCacheBytes
+                            toast = "缩略图缓存已清空"
+                        }
+                    }
+                    .liquidGlass(radius: 20)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Text("缩略图上限")
+                                .font(.system(size: 14))
+                                .foregroundStyle(Trla.ink)
+                            Spacer(minLength: 6)
+                            Text(CacheStore.capLabel)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(Trla.accent)
+                        }
+                        StorageTierPills(values: CacheStore.Limit.allCases.map { $0.rawValue },
+                                         label: { CacheStore.label(forMB: $0) },
+                                         selected: tierMB,
+                                         onPick: { mb in
+                                             CacheStore.limitMB = mb
+                                             tierMB = mb
+                                         })
+                        Text("封面按列表尺寸存缩略图，512 MB 大约装得下两万多张")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Trla.ink4)
+                    }
+                    .padding(14)
+                    .liquidGlass(radius: 20)
+
+                    if let toast {
+                        Text(toast)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Trla.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                    }
+
+                    Text("清封面不动歌：再放这首歌时封面照常出图，只是不再占本地空间。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Trla.ink4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+            }
+        }
+        .background(Trla.bg0)
+        .swipeBackToDismiss()
+    }
+}
+
+/// 设置页「缓存」点开的页：边听边存的那份 + 上限档位 + 清空。
+struct CachesStorageSheet: View {
+    @State private var bytes = CacheStore.playCacheBytes
+    @State private var tierMB = PlayCache.shared.limitMB
+    @State private var toast: String?
+
+    private static let tiers = [5 * 1024, 10 * 1024, 15 * 1024, 30 * 1024]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            StorageSheetHeader(title: "缓存")
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 12) {
+                    VStack(spacing: 0) {
+                        StorageAmountRow(icon: "play.rectangle.on.rectangle",
+                                         title: "播放缓存",
+                                         hint: "线上听过的歌自动存一份，下次直接本地放",
+                                         value: "\(CacheStore.human(bytes)) / \(Self.tierLabel(tierMB))",
+                                         actionTitle: "清空") {
+                            PlayCache.shared.clear()
+                            bytes = CacheStore.playCacheBytes
+                            toast = "播放缓存已清空"
+                        }
+                    }
+                    .liquidGlass(radius: 20)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Text("缓存上限")
+                                .font(.system(size: 14))
+                                .foregroundStyle(Trla.ink)
+                            Spacer(minLength: 6)
+                            Text(Self.tierLabel(tierMB))
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(Trla.accent)
+                        }
+                        StorageTierPills(values: Self.tiers,
+                                         label: { Self.tierLabel($0) },
+                                         selected: tierMB,
+                                         onPick: { mb in
+                                             PlayCache.shared.setLimitMB(mb)
+                                             tierMB = mb
+                                             bytes = CacheStore.playCacheBytes
+                                         })
+                        Text("边听边存的那份最多占这么多，超了按最久没听的先淘汰")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Trla.ink4)
+                    }
+                    .padding(14)
+                    .liquidGlass(radius: 20)
+
+                    if let toast {
+                        Text(toast)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Trla.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                    }
+
+                    Text("清缓存不影响已下载的歌。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Trla.ink4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+            }
+        }
+        .background(Trla.bg0)
+        .swipeBackToDismiss()
+    }
+
+    private static func tierLabel(_ mb: Int) -> String {
+        if mb <= 0 { return "已关闭" }
+        if mb >= 1024 { return "\(mb / 1024) GB" }
+        return "\(mb) MB"
     }
 }
