@@ -1,6 +1,6 @@
 /*!
  * @name 豆包定制[聚合音源]
- * @description v12.0 严格校验版：酷我官方直连升为主力(自研无第三方，搜索→rid→convert_url，8/8可播)；新增歌名主体+歌手双校验并排除伴奏/翻唱/铃声/KTV，宁可报失败也不放错歌；溯音163适配新结构(data.items[])；剔除已死源(星海后端DNS/溯音QQ下线/念心522/咪咕502/溯音酷我410)
+ * @description v12.1 严格校验版（v12.1 补：时长差 5 秒直接出局、歌手长度约束防冒充）：酷我官方直连升为主力(自研无第三方，搜索→rid→convert_url，8/8可播)；新增歌名主体+歌手双校验并排除伴奏/翻唱/铃声/KTV，宁可报失败也不放错歌；溯音163适配新结构(data.items[])；剔除已死源(星海后端DNS/溯音QQ下线/念心522/咪咕502/溯音酷我410)
  * @version 12.0 严格校验版
  * @author 豆包定制
  * @contribution 实测(2026-12-25 05:10)：✅酷我官方直连(搜索12ms+convert 4.2s，HTTP206 audio/mpeg，8/8命中)、✅长青kw(302→206 2.7s)、✅GD搜索(0.8s，取址空)；❌溯音酷我410死链、❌溯音163结构已改为data.items[](原读data[0]失效)、❌网易云outer对VIP歌回text/html、❌GD 320k取址空、❌星海后端域名ENOTFOUND、❌念心522、❌溯音QQ接口下线(-13001)、❌咪咕502
@@ -791,23 +791,31 @@ function pickBestKuwo(items, songInfo) {
     else if (targetMain.includes(main) && main.length >= Math.max(2, targetMain.length - 6)) score += 60;
     else continue;
 
-    // 歌手：对得上 +45；目标有歌手而结果也对不上 → 出局（防串到别人）
+    // 歌手：对得上 +45；对不上直接出局（防串到别人）。
+    // 「周杰伦」对「周杰伦/费玉清」算同一批人；但对上「周杰伦歌迷翻唱团」这种长一截的，
+    // 就是在拿别人的录音冒充原唱，必须拦（v12.1，老板 2026-12-25）
     const singer = normalizeKeyword(it.singer);
     if (targetSinger && singer) {
-      if (singer.includes(targetSinger) || targetSinger.includes(singer)) score += 45;
-      else continue;
+      const singerOk =
+        singer === targetSinger ||
+        (singer.includes(targetSinger) && singer.length <= targetSinger.length + 6) ||
+        (targetSinger.includes(singer) && singer.length >= targetSinger.length - 6);
+      if (!singerOk) continue;
+      score += 45;
     }
 
     // 噪声：伴奏 / 翻唱 / KTV / 铃声，一律出局
     if (kuwoHasNoise(it.name, targetMain)) continue;
 
-    // 时长辅助：5 秒内 +10；差 20 秒以上 -40（不直接出局，酷我时长偶尔标错）
+    // 时长硬闸（v12.1）：差 5 秒以上直接出局。
+    // 盗版翻唱几乎必然跟原版时长不一样（编曲、剪辑、多加一段前奏），
+    // 这是除歌名歌手之外唯一还能用的客观指纹。
+    // 不卡到 3 秒：平台标的时长本身有 ±2 秒误差，太紧会把正版误杀。
     const want = Number(songInfo?.interval ? kuwoIntervalToSec(songInfo.interval) : 0) || 0;
     const got = Number(it.duration) || 0;
     if (want && got) {
-      const d = Math.abs(want - got);
-      if (d <= 5) score += 10;
-      else if (d >= 20) score -= 40;
+      if (Math.abs(want - got) > 5) continue;
+      score += 10;
     }
 
     if (score > bestScore) { bestScore = score; best = it; }
@@ -1424,7 +1432,7 @@ send(EVENT_NAMES.inited, {
   sources: sourceConfig
 });
 
-logInfo(`豆包定制聚合音源 v12.0 已加载，上报 ${Object.keys(sourceConfig).length} 个音源；酷我官方升为主力(自家直连·convert_url3)，歌名主体+歌手双校验、伴奏翻唱一律不放；溯音163适配新结构；死源已剔除；探测只跑活着的源`);
+logInfo(`豆包定制聚合音源 v12.1 已加载，上报 ${Object.keys(sourceConfig).length} 个音源；酷我官方升为主力(自家直连·convert_url3)，歌名主体+歌手双校验、伴奏翻唱一律不放；溯音163适配新结构；死源已剔除；探测只跑活着的源`);
 
 // 启动健康探测（全自动自愈）
 startHealthCheck();

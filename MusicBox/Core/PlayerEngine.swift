@@ -1142,13 +1142,12 @@ final class PlayerEngine: ObservableObject {
     }
 
     /// 漫游该去哪个平台找他同口味的歌 —— 跟着当前这首歌走
+    /// 电台续歌去哪个平台搜。
+    /// 2026-12-25 起一律用网易云：曲库最全、正版直链最稳，脚本链也是最完整的那条。
+    /// 以前跟着当前歌的平台走，一首 QQ 歌会把后面整轮都拖进 QQ 那条又慢又缺地址的链路里，
+    /// 老板的要求是「网易云的权重拔到最高」。
     private var radioSearchPlatform: MusicSearchService.Platform {
-        switch currentSong?.sourceKey {
-        case "tx": return .qq
-        case "kw": return .kuwo
-        case "kg": return .kg
-        default: return .netease
-        }
+        .netease
     }
 
     /// 把音源那一长串技术原因翻成一句人话。    /// 四级链全挂时原始错误是「给的是加密档… / 酷我签名URL已过期(CDN 410) / 无法获取歌曲ID」拼起来的，
@@ -1687,8 +1686,14 @@ final class PlayerEngine: ObservableObject {
 
         // 第一路：歌单同框关系。这一路能跨到没听过的歌手，比「顺着同一个歌手搜」跨得开。
         // 索引没建好就是空数组，不影响下面照常搜。
-        let similarPool = FMSimilarity.shared.similar(to: seed, limit: 30)
-        if !similarPool.isEmpty {
+        //
+        // 纯音乐种子不走这一路：它通常坐在「纯音乐精选」这类歌单里，
+        // 同框候选整页都是纯音乐，一扩就一晚上停不下来（老板 2026-12-25 的原话）。
+        let seedInstrumental = SongNoise.isInstrumental(title: seed.title, artist: seed.artist)
+        let similarPool = seedInstrumental ? [] : FMSimilarity.shared.similar(to: seed, limit: 30)
+        if seedInstrumental {
+            Diagnostics.log("漫游", "种子是纯音乐，跳过同框扩展")
+        } else if !similarPool.isEmpty {
             collected.append(contentsOf: similarPool)
             Diagnostics.log("漫游", "同框候选 \(similarPool.count) 首")
         }
@@ -1729,7 +1734,19 @@ final class PlayerEngine: ObservableObject {
 
             func pick(careAboutRecent: Bool, artistCap: Int = 2) -> [Song] {
                 var artistCount: [String: Int] = [:]
+                // 同一个歌名一批里只出一次，不看歌手：翻版换个人翻一遍，
+                // 在 isSameRecording 眼里是不同的两首（歌手不同），正是「一直推他的翻版」的入口
+                var titleCount: [String: Int] = [:]
+                var instrumentalCount = 0
                 var picks: [Song] = []
+
+                // 队列尾部连着几首纯音乐了
+                var trailingInstrumental = 0
+                for song in self.queue.reversed() {
+                    if SongNoise.isInstrumental(title: song.title, artist: song.artist) {
+                        trailingInstrumental += 1
+                    } else { break }
+                }
 
                 // 按点赞喂出来的歌手热度打散：赞过的歌手整体靠前，但内部还是乱的
                 for song in FMStore.shared.ranked(collected) {
@@ -1740,9 +1757,24 @@ final class PlayerEngine: ObservableObject {
                     guard !FMStore.shared.isDisliked(song.id) else { continue }
                     guard !self.isSameRecording(song, seed) else { continue }
                     if careAboutRecent, recentSongs.contains(where: { self.isSameRecording($0, song) }) { continue }
+
+                    // 翻版、伴奏、纯音乐整类不收（词表见 SongNoise，和音源脚本 v12 同口径）
+                    guard !SongNoise.isNoisy(title: song.title, artist: song.artist) else { continue }
+
+                    // 同名只出一次
+                    let core = Self.titleCore(song.title)
+                    guard titleCount[core, default: 0] < 1 else { continue }
+
+                    // 纯音乐连着两首就够，第三首必须换有人声的
+                    let instrumental = SongNoise.isInstrumental(title: song.title, artist: song.artist)
+                    if instrumental, trailingInstrumental + instrumentalCount >= 2 { continue }
+
                     let key = song.artist.isEmpty ? "未知歌手" : song.artist
                     guard artistCount[key, default: 0] < artistCap else { continue }
+
                     artistCount[key, default: 0] += 1
+                    titleCount[core, default: 0] += 1
+                    if instrumental { instrumentalCount += 1 }
                     picks.append(song)
                 }
                 return picks
@@ -1844,15 +1876,22 @@ final class PlayerEngine: ObservableObject {
             self.radioMessage = nil
 
             var artistCount: [String: Int] = [:]
+            var titleCount: [String: Int] = [:]
             var picks: [Song] = []
 
             for song in FMStore.shared.ranked(FMStore.shared.filterDisliked(collected)) {
                 guard picks.count < 20 else { break }
                 // 开台这批也不能有同一条录音的两个版本（跨源 ID 不同，只比 ID 拦不住）
                 if picks.contains(where: { self.isSameRecording($0, song) }) { continue }
+                // 开台这批同样不收翻版 / 伴奏 / 纯音乐
+                guard !SongNoise.isNoisy(title: song.title, artist: song.artist) else { continue }
+                // 同名（不管谁翻的）只留一首
+                let core = Self.titleCore(song.title)
+                guard titleCount[core, default: 0] < 1 else { continue }
                 let key = song.artist.isEmpty ? "未知歌手" : song.artist
                 guard artistCount[key, default: 0] < 3 else { continue }
                 artistCount[key, default: 0] += 1
+                titleCount[core, default: 0] += 1
                 picks.append(song)
             }
 

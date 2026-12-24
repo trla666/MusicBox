@@ -25,6 +25,9 @@ final class FMSimilarity {
         var playlists: [String: [String]]
         /// 歌 key → 歌
         var songs: [String: Entry]
+        /// 过滤规则版本。词表一改就 +1，旧缓存自动作废重建——
+        /// 不然脏索引会一直躺在磁盘上，改完代码也听不出变化（2026-12-25 加的）
+        var filterVersion: Int?
     }
 
     private var snapshot: Snapshot?
@@ -105,7 +108,9 @@ final class FMSimilarity {
             group.leave()
         }
 
-        for word in ["华语流行", "电子", "说唱", "轻音乐", "民谣", "R&B"] {
+        // 搜索词不能带「轻音乐」：那一路捞回来的整张歌单都是纯音乐，
+        // 建进索引就等着电台一路推纯音乐（2026-12-25 换成摇滚）
+        for word in ["华语流行", "电子", "说唱", "摇滚", "民谣", "R&B"] {
             group.enter()
             MusicSearchService.shared.searchPlaylists(keyword: word, limit: 3, offset: 0) { list, _, _ in
                 add(Array((list ?? []).prefix(2)))
@@ -153,10 +158,20 @@ final class FMSimilarity {
         var songs: [String: Entry] = [:]
 
         for (index, fetch) in fetches.enumerated() {
+            // 整张歌单就是「翻唱合集」「纯音乐精选」「车载」「抖音热歌」这种，直接不收：
+            // 从里面取出来的歌，一整页都是同类，推荐会自我放大
+            if SongNoise.isNoisyPlaylist(fetch.name) {
+                Diagnostics.log("FM", "跳过噪声歌单《\(fetch.name)》")
+                continue
+            }
+
             var keys: [String] = []
             // 每张歌单最多取 60 首，控制索引体积（60 首已经足够判断同框了）
             for song in fetch.songs.prefix(60) {
                 guard !song.title.isEmpty, !song.artist.isEmpty else { continue }
+                // 歌名或歌手带「cover / 翻自 / 伴奏 / 纯音乐 / DJ / remix」这类词的不进索引，
+                // 进了就会被当成正常候选推出去
+                guard !SongNoise.isNoisy(title: song.title, artist: song.artist) else { continue }
                 let key = Self.key(title: song.title, artist: song.artist)
                 keys.append(key)
                 if songs[key] == nil {
@@ -175,7 +190,8 @@ final class FMSimilarity {
 
         let snap = Snapshot(builtAt: Date().timeIntervalSince1970,
                             playlists: playlists,
-                            songs: songs)
+                            songs: songs,
+                            filterVersion: Self.filterVersion)
         snapshot = snap
         persist(snap)
         Diagnostics.ok("FM", "索引就绪：\(playlists.count) 张歌单 / \(songs.count) 首")
@@ -209,6 +225,7 @@ final class FMSimilarity {
         return ranked.compactMap { pair -> Song? in
             guard let entry = snapshot.songs[pair.key] else { return nil }
             guard !(entry.title == song.title && entry.artist == song.artist) else { return nil }
+            guard !SongNoise.isNoisy(title: entry.title, artist: entry.artist) else { return nil }
             return Song(id: entry.id,
                         title: entry.title,
                         artist: entry.artist,
@@ -228,6 +245,7 @@ final class FMSimilarity {
         for entry in snapshot.songs.values.shuffled() {
             guard picks.count < limit else { break }
             guard artistCount[entry.artist, default: 0] < 2 else { continue }
+            guard !SongNoise.isNoisy(title: entry.title, artist: entry.artist) else { continue }
             artistCount[entry.artist, default: 0] += 1
             picks.append(Song(id: entry.id,
                               title: entry.title,
@@ -254,9 +272,18 @@ final class FMSimilarity {
     private func loadCache() {
         guard let data = try? Data(contentsOf: cacheURL),
               let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return }
+        guard snap.filterVersion == Self.filterVersion else {
+            // 旧规则建的索引里全是翻唱和纯音乐，留着只会继续推脏歌
+            try? FileManager.default.removeItem(at: cacheURL)
+            Diagnostics.log("FM", "旧索引（过滤规则 v\(snap.filterVersion ?? 0)）作废，下次开台重建")
+            return
+        }
         snapshot = snap
         Diagnostics.log("FM", "索引缓存命中：\(snap.playlists.count) 张 / \(snap.songs.count) 首")
     }
+
+    /// 噪声过滤规则的版本号。改词表就 +1，让旧索引自动作废
+    static let filterVersion = 2
 
     // MARK: - key
 
@@ -269,5 +296,49 @@ final class FMSimilarity {
             .replacingOccurrences(of: " ", with: "")
             .replacingOccurrences(of: "　", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// 翻版 / 伴奏 / 纯音乐的识别。
+///
+/// 词表跟内置音源脚本 v12 的 KUWO_NOISE 同一套口径：那边管「能不能拿来当这首播」，
+/// 这边管「能不能进推荐池」，两边判断标准得一致，不然一边拒一边收。
+///
+/// 老板 2026-12-25 的原话：「听了一首纯音乐就一直给我推纯音乐的，
+/// 听了一首歌就一直给我推他的翻版歌，那些翻版的质量是真的差」。
+enum SongNoise {
+
+    /// 出现在歌名或歌手名里，基本可以断定是翻版、伴奏或劣质录音
+    static let words = ["cover", "翻自", "翻唱", "伴奏", "纯音乐", "钢琴版", "吉他版",
+                        "8bit", "dj", "remix", "铃声", "清唱", "片段", "串烧", "合辑",
+                        "demo", "抖音", "ktv", "live", "现场", "乐器", "升调", "降调",
+                        "加速版", "慢速版", "鬼畜", "恶搞", "搞笑版"]
+
+    /// 歌单名里出现这些词，整张不要（拿出来的整页都是同类，会自我放大）
+    static let playlistWords = ["翻唱", "翻自", "cover", "纯音乐", "轻音乐", "钢琴",
+                                "车载", "抖音", "合辑", "串烧", "dj", "remix", "伴奏",
+                                "ktv", "白噪音", "bgm", "8d", "8bit", "助眠", "冥想"]
+
+    /// 纯音乐的标志词。这里只用于「别一路推下去」，不是禁掉纯音乐——
+    /// 老板自己点一首钢琴曲当然要能放
+    static let instrumentalWords = ["纯音乐", "轻音乐", "钢琴", "吉他", "白噪音", "纯音",
+                                    "instrumental", "piano", "guitar", "bgm", "八音盒",
+                                    "口琴", "古筝", "二胡", "葫芦丝", "长笛", "大提琴", "小提琴"]
+
+    static func isNoisy(title: String, artist: String) -> Bool {
+        let t = title.lowercased()
+        let a = artist.lowercased()
+        return words.contains { t.contains($0) || a.contains($0) }
+    }
+
+    static func isNoisyPlaylist(_ name: String) -> Bool {
+        let n = name.lowercased()
+        return playlistWords.contains { n.contains($0) }
+    }
+
+    static func isInstrumental(title: String, artist: String) -> Bool {
+        let t = title.lowercased()
+        let a = artist.lowercased()
+        return instrumentalWords.contains { t.contains($0) || a.contains($0) }
     }
 }

@@ -240,6 +240,23 @@ struct SourceScriptsView: View {
                 Spacer(minLength: 6)
 
                 HStack(spacing: 15) {
+                    // 启用开关放最上面：以前藏在折叠区里，得先点开卡片才看见，
+                    // 老板 2026-12-25 说太隐蔽。现在一眼就能关掉一条不靠谱的源。
+                    Toggle(isOn: Binding(
+                        get: { script.isEnabled },
+                        set: {
+                            engine.setEnabled($0, for: script)
+                            showToast($0 ? "已启用 \(script.name)" : "已关闭 \(script.name)")
+                        }
+                    )) {
+                        EmptyView()
+                    }
+                    .labelsHidden()
+                    .tint(.green)
+                    .scaleEffect(0.78)
+                    .frame(width: 38, height: 26)
+                    .accessibilityLabel(script.isEnabled ? "关闭 \(script.name)" : "启用 \(script.name)")
+
                     // 一条源配一个闪电：点一下只测这一条能不能出地址。
                     // 不用展开卡片，也不用整页跑一遍再猜是哪一环挂了
                     Button {
@@ -329,23 +346,9 @@ struct SourceScriptsView: View {
                     }
 
                     HStack(spacing: 14) {
-                        Toggle(isOn: Binding(
-                            get: { script.isEnabled },
-                            set: {
-                                engine.setEnabled($0, for: script)
-                                showToast($0 ? "已启用 \(script.name)" : "已关闭 \(script.name)")
-                            }
-                        )) {
-                            Text(script.isEnabled ? "已启用" : "已关闭")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Trla.ink2)
-                        }
-                        .tint(.green)
-                        .fixedSize()
-
                         Spacer(minLength: 0)
 
-                        // 检测已经挪到卡片右上那枚闪电上了，这里只留结果说明
+                        // 启用开关已经在卡片顶部那颗 Toggle 上，这里只留检测结果
                         if testing.contains(script.id) {
                             HStack(spacing: 6) {
                                 ProgressView().scaleEffect(0.6)

@@ -639,13 +639,16 @@ final class SourceEngine: ObservableObject {
         let topGrade = grade(source)
         var attempts: [(String, String)] = [(source, topGrade)]
         if autoSwitchSource {
-            attempts.append(("kw", grade("kw")))
-            // tx 的 flac 档要的是「F000<mid>_1.flac」，酷我没有这版就空。
-            // 这一档专门留给 bundled 源：它的 320k 走酷我 CDN 出明文 m4a（实测 8 首全 206），
-            // 不试这一档就会白绕到 128k，首播白白多等好几秒。
+            // 2026-12-25 改：先在本平台内降档，再跨源。
+            // 以前是「原平台 320 → 酷我 → 原平台 128」，等于原平台一失手就跑去酷我按歌名找，
+            // 拿回来的经常是别人的翻唱或低码率盗录。老板要的是「网易云权重最高」——
+            // 网易云自己的 128k 也比在别人曲库里撞名字强。
             if source == "tx" { attempts.append(("tx", "320k")) }
             attempts.append((source, "128k"))
-            for key in ["kw", "tx", "kg"] where key != source {
+
+            // 跨源兜底：网易云排第一，其余再跟上
+            if source != "wy" { attempts.append(("wy", grade("wy"))) }
+            for key in ["kw", "tx", "kg"] where key != source && key != "wy" {
                 attempts.append((key, grade(key)))
             }
         } else {
@@ -953,13 +956,16 @@ final class SourceEngine: ObservableObject {
     }
 
     /// 某平台先试哪个脚本。
-    /// 实测（2026-12-23）：QQ 音乐在墨澜那边只给 QMC 加密档（.mgg/.mflac，播不了），
-    /// 而内置的豆包定制源走酷我 CDN 能直接给明文 FLAC / m4a，所以 tx 先把内置源排前面。
+    ///
+    /// 2026-12-25 全平台统一：内置严格版排第一，墨澜降兜底。
+    /// 以前非 QQ 平台是墨澜在前，而墨澜的做法是「拿歌名去各家第三方解析站搜一圈」，
+    /// 既不校验歌手、也不看码率——搜《晴天》能回一首盗录翻唱，App 拿到地址就当成功播了。
+    /// 老板的原话是「播的都是什么鬼，根本就不是我想搜的那首，全是噪音」。
+    /// 内置 v12 在网易云按歌曲 ID 要正版直链、在酷我按自家 rid 直取，ID 对就不可能换人；
+    /// 它三条链路彻底拿不到时才让墨澜试。
+    /// （另一条实测：QQ 在内置源上走酷我 CDN 给明文 m4a，本来就该它先。）
     private func preferredIDs(for source: String) -> [String] {
-        if source == "tx" {
-            return ["bundled-source.js", "molan-source.js"]
-        }
-        return ["molan-source.js", "bundled-source.js"]
+        return ["bundled-source.js", "molan-source.js"]
     }
 
     /// 「这个脚本在这个平台上给的是加密档」的命中次数
