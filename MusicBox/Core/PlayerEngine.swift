@@ -1197,8 +1197,10 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func stationKey(_ song: Song) -> String {
-        let artist = song.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return Self.titleCore(song.title) + "|" + artist
+        // 歌手这一半要走 artistCore，不能只 lowercase：
+        // 同一首在两家平台上的歌手写法常不一样（「周杰伦」/「周杰伦 / 杨瑞代」），
+        // 只 lowercase 的话这两条算两首歌，「不要重复推」就在跨平台这一层漏掉了
+        Self.titleCore(song.title) + "|" + Self.artistCore(song.artist)
     }
 
     /// 把音源那一长串技术原因翻成一句人话。    /// 四级链全挂时原始错误是「给的是加密档… / 酷我签名URL已过期(CDN 410) / 无法获取歌曲ID」拼起来的，

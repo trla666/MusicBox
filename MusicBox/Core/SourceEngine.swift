@@ -1071,6 +1071,10 @@ final class SourceEngine: ObservableObject {
                 // 归一之后也含「陈粒」，但那不是陈粒唱的那一版。
                 // 给包含匹配记 3 秒罚分，让完全相等的那条排前面（只影响同分时的取舍）
                 if gotSinger != wantSinger { delta += 3 }
+                // 原始标题和我们要的字面一致，比「括号抹平后一致」可信得多。
+                // QQ 网关的搜索结果不带时长，「消愁 (Live)」「烟火里的尘埃 (2014北京火星演唱会)」
+                // 这种抹平后和正版一模一样的条目，只能靠原文差异和词表挡住
+                if song.title != name { delta += 2 }
                 if best == nil || delta < best!.delta { best = (mid, delta) }
             }
             completion(best?.mid)
