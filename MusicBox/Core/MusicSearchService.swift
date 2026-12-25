@@ -306,7 +306,7 @@ final class MusicSearchService {
         }
 
         let fire: () -> Void = {
-            requestJSON(channel: channel, path: path, timeout: 8) { [weak self] root, error in
+            self.requestJSON(channel: channel, path: path, timeout: 8) { [weak self] root, error in
                 guard let self else { return }
 
                 var rawSongs: [[String: Any]] = []
