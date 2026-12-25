@@ -217,6 +217,8 @@ final class PlayerEngine: ObservableObject {
 
     private var saveWork: DispatchWorkItem?
     private var progressTick = 0
+    /// 上一次「提前备货」的时间，用来给预取加冷却，别在失败时每 0.5 秒重打一遍
+    private var lastPrefetchAt = Date.distantPast
     /// 被打断前是不是正在播，中断结束后靠它决定要不要自己接着播
     private var resumeAfterInterruption = false
     private var pendingSeek: Double = 0
@@ -383,6 +385,18 @@ final class PlayerEngine: ObservableObject {
 
             // 体检：每 0.25 秒看一次「到底还在不在出声」
             self.checkPlaybackHealth(time)
+
+            // 电台提前备货：队列只剩两三首就先去搜，别等放完最后一首才动。
+            // 以前是放到队尾才续，而续歌要打两个平台好几次搜索——那几秒是实打实的静音，
+            // 「听歌听得难受」有一份就在这儿。提前在后台备好，用户是听不出来的。
+            // 60 秒冷却：预取失败时不能每 0.5 秒重打一遍，那等于自己把自己限流
+            if self.isStationOn, !self.isRadioLoading, !self.queue.isEmpty,
+               Date().timeIntervalSince(self.lastPrefetchAt) > 60,
+               let index = self.queue.firstIndex(where: { $0.id == self.currentSong?.id }),
+               self.queue.count - index - 1 <= 2 {
+                self.lastPrefetchAt = Date()
+                self.continueRadio(prefetch: true)
+            }
 
             // 听够了就把这一首存下来（存过一次 pendingCache 就清空）
             if let pending = self.pendingCache,
@@ -1717,13 +1731,15 @@ final class PlayerEngine: ObservableObject {
     /// 以前只拿歌手一个种子去搜，听两轮就全是同一个人；现在三个来源混着来：
     /// 当前歌手、队列里另一位歌手、歌名里的风格词，各搜一批再打散挑，
     /// 同一歌手最多进两首，尽量别让漫游听成单曲循环。
-    private func continueRadio(retriesLeft: Int = 1) {
-        guard let seed = currentSong else { pause(); return }
+    /// `prefetch` 是「提前备货」：队列还够听的时候就在后台搜好接上去，不放歌、不打断。
+    /// 以前是放到队尾才续，而续歌要打两个平台好几次搜索——那几秒就是实打实的静音。
+    private func continueRadio(retriesLeft: Int = 1, prefetch: Bool = false) {
+        guard let seed = currentSong else { if !prefetch { pause() }; return }
         let seeds = radioSeeds(for: seed)
-        guard !seeds.isEmpty else { pause(); return }
+        guard !seeds.isEmpty else { if !prefetch { pause() }; return }
 
         isRadioLoading = true
-        radioMessage = "按「\(seeds[0])」的口味接着找…"
+        if !prefetch { radioMessage = "按「\(seeds[0])」的口味接着找…" }
         Diagnostics.log("漫游", "队尾续歌，种子=\(seeds.joined(separator: " / "))")
 
         let lock = NSLock()
@@ -1869,19 +1885,22 @@ final class PlayerEngine: ObservableObject {
                 // 种子是随机取的，第二遍基本不会是同一批组合；直接 pause 的话，
                 // 人听到的就是「电台忽然没声了」，还得自己去点播放键
                 if retriesLeft > 0 {
-                    self.radioMessage = "这批没捞到，换个种子再找…"
+                    if !prefetch { self.radioMessage = "这批没捞到，换个种子再找…" }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                        self?.continueRadio(retriesLeft: retriesLeft - 1)
+                        self?.continueRadio(retriesLeft: retriesLeft - 1, prefetch: prefetch)
                     }
                     return
                 }
-                // 两遍都没捞到才停，并且说清楚
-                self.radioMessage = "连着两批都没找到新歌，点播放键再试一次"
-                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-                    guard let self, self.radioMessage != nil else { return }
-                    self.radioMessage = nil
+                // 两遍都没捞到才停，并且说清楚。预取失败不算「电台断了」——
+                // 队列里还有歌在放，等真的放到队尾那一轮再报
+                if !prefetch {
+                    self.radioMessage = "连着两批都没找到新歌，点播放键再试一次"
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                        guard let self, self.radioMessage != nil else { return }
+                        self.radioMessage = nil
+                    }
+                    self.pause()
                 }
-                self.pause()
                 return
             }
 
@@ -1898,6 +1917,8 @@ final class PlayerEngine: ObservableObject {
             for song in picks { self.stationSeen.insert(self.stationKey(song)) }; self.saveStationSeen(picks.map { self.stationKey($0) })
             self.trimRadioBacklog()
             Diagnostics.ok("漫游", "续了 \(picks.count) 首，\(Set(picks.map { $0.artist }).count) 个歌手")
+            // 预取只把歌接在队尾，不动正在放的这首
+            if prefetch { return }
             self.play(picks[0], origin: .station)
         }
         group.notify(queue: .main) { body() }
@@ -2154,7 +2175,7 @@ final class PlayerEngine: ObservableObject {
             seeds.append(seed.album)
         }
 
-        if let word = Self.styleKeyword(from: seed.title), !seeds.contains(word) {
+        if let word = Self.tasteWords.randomElement(), !seeds.contains(word) {
             seeds.append(word)
         }
 
@@ -2162,24 +2183,16 @@ final class PlayerEngine: ObservableObject {
         return Array(seeds.prefix(5))
     }
 
-    /// 从歌名里剥一个能当搜索词的部分：「晴天 (Live版)」→「晴天」，「夜曲 - 伴奏」→「夜曲」
-    static func styleKeyword(from title: String) -> String? {
-        var text = title
-        for pair in [("(", ")"), ("（", "）"), ("[", "]"), ("【", "】")] {
-            while let start = text.range(of: pair.0)?.lowerBound,
-                  let end = text.range(of: pair.1, range: start..<text.endIndex)?.upperBound {
-                text.removeSubrange(start..<end)
-            }
-        }
-        if let dash = text.range(of: " - ") {
-            text = String(text[text.startIndex..<dash.lowerBound])
-        }
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = cleaned.lowercased()
-        let noise = ["伴奏", "纯音乐", "remix", "live", "demo", "inst"]
-        guard cleaned.count >= 2, !noise.contains(where: { lower.contains($0) }) else { return nil }
-        return cleaned
-    }
+    /// 电台的「往外扩」种子：拿风格词去搜，搜到的是这个风格里被听得最多的那批歌，
+    /// 不是当前这位歌手的邻居。
+    ///
+    /// 这一档原来是拿歌名去搜（`styleKeyword` 从标题剥词）。实测那条路搜出来几乎全是
+    /// 同名翻版——几十个版本的《晴天》，过一遍对版闸基本剩不下东西，白占一个种子位，
+    /// 而且把「一遍遍搜同一首歌的各种翻唱」变成了候选池的一部分。
+    static let tasteWords: [String] = [
+        "华语流行", "粤语", "民谣", "摇滚", "R&B", "说唱", "电子", "国风", "情歌", "怀旧",
+        "影视原声", "爵士", "轻音乐", "经典老歌", "校园民谣"
+    ]
 
     func previous() {
         guard !queue.isEmpty, let current = currentSong else { return }
