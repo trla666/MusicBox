@@ -1703,7 +1703,7 @@ final class PlayerEngine: ObservableObject {
     /// 以前只拿歌手一个种子去搜，听两轮就全是同一个人；现在三个来源混着来：
     /// 当前歌手、队列里另一位歌手、歌名里的风格词，各搜一批再打散挑，
     /// 同一歌手最多进两首，尽量别让漫游听成单曲循环。
-    private func continueRadio() {
+    private func continueRadio(retriesLeft: Int = 1) {
         guard let seed = currentSong else { pause(); return }
         let seeds = radioSeeds(for: seed)
         guard !seeds.isEmpty else { pause(); return }
@@ -1790,7 +1790,10 @@ final class PlayerEngine: ObservableObject {
 
                 // 按点赞喂出来的歌手热度打散：赞过的歌手整体靠前，但内部还是乱的
                 for song in FMStore.shared.ranked(collected) {
-                    guard picks.count < 8 else { break }
+                    // 每批 12 首（原来 8 首）：一批越短，续歌越频繁，而每次续歌都从
+                    // 同样的几位种子歌手身上搜，听起来就是「老在那一小撮歌里打转」。
+                    // 拉长一批，等于让候选面有更多机会散开
+                    guard picks.count < 12 else { break }
                     // 这一台里已经推过的一律不再推（队列会被裁，不能只靠队列去重）
                     guard !seenGate.contains(self.stationKey(song)) else { continue }
                     if existingSongs.contains(where: { self.isSameRecording($0, song) }) { continue }
@@ -1839,8 +1842,18 @@ final class PlayerEngine: ObservableObject {
 
             guard !picks.isEmpty else {
                 Diagnostics.error("漫游", "多路种子都没找到新歌")
-                // 停也要说一句，不然看着就是「漫游突然没了」
-                self.radioMessage = "这一轮没找到新歌，点播放键再试一次"
+                // 先别停：这批种子没捞到，换一组种子再捞一次。
+                // 种子是随机取的，第二遍基本不会是同一批组合；直接 pause 的话，
+                // 人听到的就是「电台忽然没声了」，还得自己去点播放键
+                if retriesLeft > 0 {
+                    self.radioMessage = "这批没捞到，换个种子再找…"
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                        self?.continueRadio(retriesLeft: retriesLeft - 1)
+                    }
+                    return
+                }
+                // 两遍都没捞到才停，并且说清楚
+                self.radioMessage = "连着两批都没找到新歌，点播放键再试一次"
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
                     guard let self, self.radioMessage != nil else { return }
                     self.radioMessage = nil

@@ -1701,7 +1701,7 @@ struct SearchPageView: View {
     @State private var platform: MusicSearchService.Platform = SearchPageView.storedPlatform()
     /// 「全部」：两个平台一起搜，结果合并。不往 Platform 枚举里加 case——
     /// 那个枚举被曲库、自检、音源健康页一堆 switch 引用着，加一个 case 会连锁报错
-    @State private var searchAll = false
+    @State private var searchAll = UserDefaults.standard.bool(forKey: "trla.searchAll")
     /// 最近搜索词（只存本机）
     @State private var searchHistory: [String] = UserDefaults.standard.stringArray(forKey: "trla.searchHistory") ?? []
     @State private var searchWork: DispatchWorkItem?
@@ -2134,6 +2134,7 @@ struct SearchPageView: View {
                 Button {
                     guard !searchAll else { return }
                     searchAll = true
+                    UserDefaults.standard.set(true, forKey: "trla.searchAll")
                     onlineResults = []
                     playlistResults = []
                     searchError = nil
@@ -2171,6 +2172,7 @@ struct SearchPageView: View {
                     Button {
                         guard item != platform || searchAll else { return }
                         searchAll = false
+                        UserDefaults.standard.set(false, forKey: "trla.searchAll")
                         platform = item
                         Self.rememberPlatform(item)
                         onlineResults = []
@@ -2496,14 +2498,15 @@ struct SearchPageView: View {
         let keyword = trimmedKeyword
 
         let lock = NSLock()
-        var merged: [Song] = []
+        var wySongs: [Song] = []
+        var txSongs: [Song] = []
         let group = DispatchGroup()
         for target in [MusicSearchService.Platform.netease, MusicSearchService.Platform.qq] {
             group.enter()
             MusicSearchService.shared.search(keyword: keyword, platform: target) { songs, message in
                 if let songs, !songs.isEmpty {
                     lock.lock()
-                    merged.append(contentsOf: songs)
+                    if target == .netease { wySongs.append(contentsOf: songs) } else { txSongs.append(contentsOf: songs) }
                     lock.unlock()
                 } else if let message {
                     Diagnostics.log("搜索", "\(target.title) 这一路没回：\(message)")
@@ -2515,8 +2518,20 @@ struct SearchPageView: View {
         group.notify(queue: .main) {
             guard keyword == trimmedKeyword else { return }
             isSearching = false
+
+            // 两家交错插：网易云一条、QQ 一条。
+            // 不能整段拼接——搜「周杰伦」时网易云自己前 20 条全是
+            // 「晴天 (原唱 周杰伦) / RyaVocal」这类翻唱（实测过），
+            // 整段拼在 QQ 前面就等于把正版全压到二十条之后去了
+            var interleaved: [Song] = []
+            let longest = max(wySongs.count, txSongs.count)
+            for index in 0..<longest {
+                if index < wySongs.count { interleaved.append(wySongs[index]) }
+                if index < txSongs.count { interleaved.append(txSongs[index]) }
+            }
+
             var out: [Song] = []
-            for song in merged {
+            for song in interleaved {
                 // 同一首在两家平台上 ID 完全不同，只能按歌名主体 + 歌手 + 时长判
                 if out.contains(where: { PlayerEngine.shared.isSameRecording($0, song) }) { continue }
                 out.append(song)
