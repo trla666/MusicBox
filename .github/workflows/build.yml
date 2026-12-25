@@ -41,7 +41,22 @@ jobs:
           xcodebuild -version
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          # 2026-12-25 换掉 brew：`brew install xcodegen` 会先跑一遍 auto-update，
+          # 实测在这一步卡了 20 分钟一点动静都没有（连丢两笔构建，一笔包没出）。
+          # 改成直接下预编译二进制，同域下载几十秒，装完立刻能用。
+          V=2.49.1
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${V}/xcodegen.zip"
+          rm -rf /tmp/xcodegen && mkdir -p /tmp/xcodegen
+          unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen
+          XBIN=$(find /tmp/xcodegen -name xcodegen -type f | head -1)
+          echo "found: $XBIN"
+          chmod +x "$XBIN"
+          sudo cp "$XBIN" /usr/local/bin/xcodegen
+          xcodegen --version
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -94,7 +109,22 @@ jobs:
           echo "iOS SDK: $SDK"
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          # 2026-12-25 换掉 brew：`brew install xcodegen` 会先跑一遍 auto-update，
+          # 实测在这一步卡了 20 分钟一点动静都没有（连丢两笔构建，一笔包没出）。
+          # 改成直接下预编译二进制，同域下载几十秒，装完立刻能用。
+          V=2.49.1
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${V}/xcodegen.zip"
+          rm -rf /tmp/xcodegen && mkdir -p /tmp/xcodegen
+          unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen
+          XBIN=$(find /tmp/xcodegen -name xcodegen -type f | head -1)
+          echo "found: $XBIN"
+          chmod +x "$XBIN"
+          sudo cp "$XBIN" /usr/local/bin/xcodegen
+          xcodegen --version
 
       - name: Generate Xcode project
         run: xcodegen generate

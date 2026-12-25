@@ -1067,6 +1067,10 @@ final class SourceEngine: ObservableObject {
                     // 差 5 秒以上基本是另一个版本（前奏重制的、剪辑过的）
                     guard delta <= 5 else { continue }
                 }
+                // 歌手完全相等比「包含」可信得多：「小半 / 冯俊涛 / 张豪 / 陈粒粒」
+                // 归一之后也含「陈粒」，但那不是陈粒唱的那一版。
+                // 给包含匹配记 3 秒罚分，让完全相等的那条排前面（只影响同分时的取舍）
+                if gotSinger != wantSinger { delta += 3 }
                 if best == nil || delta < best!.delta { best = (mid, delta) }
             }
             completion(best?.mid)

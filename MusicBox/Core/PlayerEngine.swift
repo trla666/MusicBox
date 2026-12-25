@@ -945,7 +945,7 @@ final class PlayerEngine: ObservableObject {
               let mid = song.songmid, !mid.isEmpty,
               mid.allSatisfy({ $0.isNumber }) else {
             // 关着 / 冷却中 / 这条 ID 不是网易云的纯数字 id：直接按老顺序走
-            resolveWyScriptThenKuwo(song, done: done)
+            resolveWyScriptThenGiveUp(song, done: done)
             return
         }
 
@@ -962,7 +962,7 @@ final class PlayerEngine: ObservableObject {
             // 老链路里还有一手「再问 GD」，这边已经问过了，别再打一遍
             self.gdRaceActive = true
             Diagnostics.log("GD级", "1.8 秒没回来，先按老链路出声，GD 到了再换")
-            self.resolveWyScriptThenKuwo(song, done: done)
+            self.resolveWyScriptThenGiveUp(song, done: done)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: deadline)
 
@@ -974,7 +974,7 @@ final class PlayerEngine: ObservableObject {
                 delivered = true
                 self.gdRaceActive = false
                 Diagnostics.log("GD级", "没成（\(failure?.rawValue ?? "-")），退网易云脚本")
-                self.resolveWyScriptThenKuwo(song, done: done)
+                self.resolveWyScriptThenGiveUp(song, done: done)
                 return
             }
             self.probe(stream.url, seconds: song.duration, knownSize: stream.size) { ok in
@@ -984,7 +984,7 @@ final class PlayerEngine: ObservableObject {
                     delivered = true
                     self.gdRaceActive = false
                     Diagnostics.error("GD级", "地址验不过（可能就是占位音），退网易云脚本")
-                    self.resolveWyScriptThenKuwo(song, done: done)
+                    self.resolveWyScriptThenGiveUp(song, done: done)
                     return
                 }
                 Diagnostics.ok("GD级", "命中 \(stream.br)kbps / \(stream.size) 字节")
@@ -1069,18 +1069,21 @@ final class PlayerEngine: ObservableObject {
         }
     }
 
-    /// 网易云的退路：脚本（128k 外链）→ 酷我借壳 → 最后才认输。
-    /// 顺序按音质与「是不是原唱」排，不按哪个接口先写出来排。
-    private func resolveWyScriptThenKuwo(_ song: Song,
-                                         done: @escaping (String?, String?) -> Void) {
-        resolveStep3(song, sourceKey: "wy") { [weak self] url, error in
-            guard let self else { return }
+    /// 网易云的退路：先让 wy 脚本自己出地址，出不来就认输。
+    ///
+    /// 2026-12-25 改：以前这里还有一手「转酷我借壳」——按歌名去酷我找同名歌顶上。
+    /// 老板把酷我整家砍了，这手也没了。而且这手本身就是错版的主要来源：
+    /// 按名借来的常常是伴奏、DJ 版、别人的翻唱，「有声音但是错的」比「没声音」更糟。
+    /// GD 音乐台那一路在竞速时已经跑过，这里不再重复撞一遍。
+    private func resolveWyScriptThenGiveUp(_ song: Song,
+                                           done: @escaping (String?, String?) -> Void) {
+        resolveStep3(song, sourceKey: "wy") { url, error in
             if let url, !url.isEmpty {
                 done(url, nil)
                 return
             }
-            Diagnostics.log("第3级", "网易云脚本也没成（\(error ?? "-")），转酷我借壳")
-            self.resolveStep2(song, sourceKey: "wy", done: done)
+            Diagnostics.log("第3级", "网易云脚本也没成（\(error ?? "-")），这条链路到此为止")
+            done(nil, error ?? "网易云的几个源都没给出来")
         }
     }
 
@@ -1150,10 +1153,36 @@ final class PlayerEngine: ObservableObject {
         .netease
     }
 
-    /// 电台这一台里已经推过的歌（歌名主体 + 歌手），一次开台内永不再推。
+    /// 这一台里已经推过的歌（歌名主体 + 歌手），推过就不再推。
     /// 队列会被裁（只留 10 首已播），光靠队列 + 最近 40 首去重，
     /// 更早推过的歌会被「忘掉」再推回来——这是「翻来覆去就那几首」的正主。
+    ///
+    /// 2026-12-25 补：这份账以前只在内存里，一开台就清空，退出电台再进来
+    /// 又是同一批歌从头推一遍——「每次一放进去就是那首《面试》」有一半是这么来的。
+    /// 现在落盘，最近 240 条一直记着，跨开台也躲得开。
     private var stationSeen: Set<String> = []
+    private static let stationSeenKey = "trla.fm.stationSeen"
+    private static let stationSeenMax = 240
+
+    private static func loadStationSeen() -> Set<String> {
+        let list = UserDefaults.standard.stringArray(forKey: stationSeenKey) ?? []
+        // 只带最近 120 条进新的一台。全带上（240）会把种子歌手那点候选挡光，
+        // 最后变成「没找到新歌」——宁可少记一点，也不能让人晾在静音里
+        return Set(list.prefix(120))
+    }
+
+    private func saveStationSeen(_ keys: [String]) {
+        // 传进来的顺序约定是「刚推的在前、老账在后」，所以去重后保留头部
+        var seen = Set<String>()
+        var list: [String] = []
+        for key in keys where seen.insert(key).inserted {
+            list.append(key)
+        }
+        if list.count > Self.stationSeenMax {
+            list = Array(list.prefix(Self.stationSeenMax))
+        }
+        UserDefaults.standard.set(list, forKey: Self.stationSeenKey)
+    }
 
     private func stationKey(_ song: Song) -> String {
         let artist = song.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1177,6 +1206,9 @@ final class PlayerEngine: ObservableObject {
         if text.contains("14 秒") || text.contains("没在") {
             return "音源脚本没响应，去「音源管理」点一下重载再试"
         }
+        if text.contains("里没有同一首") || text.contains("里找不到同一首") {
+            return "另一个平台上没有这首的正版，只有翻版、伴奏或片段。宁可这首不出声，也没拿它顶上"
+        }
         if text.contains("全部音源都失败") || text.contains("三级") {
             return "几个源都没给出来，换一首或换个平台试试"
         }
@@ -1185,47 +1217,27 @@ final class PlayerEngine: ObservableObject {
     }
 
     /// 第 1 级：酷我 rid 直接换地址
+    ///
+    /// 2026-12-25 砍掉。老板原话「把酷我那个什么都砍掉吧，只留 QQ 和网易云了，
+    /// 一定要确保那个声音要对」。酷我的库会拿 KTV 伴奏顶正片——搜《晴天》，
+    /// 第一条是 4 分 29 秒的「KTV版伴奏」，跟正片一秒不差，时长校验也拦不住。
+    /// 「有声音但是错的」比「没声音」更糟，所以这一步只把链路往后传。
     private func resolveStep1(_ song: Song,
                               sourceKey: String,
                               done: @escaping (String?, String?) -> Void) {
-        if sourceKey == "kw", let rid = song.songmid, !rid.isEmpty {
-            Diagnostics.log("第1级", "酷我 rid 换址 rid=\(rid)")
-            KuwoService.shared.resolveByRID(rid, quality: effectiveQuality) { [weak self] url, _ in
-                guard let self else { return }
-                self.probe(url, seconds: song.duration) { ok in
-                    if ok {
-                        // 这条链路以前什么都不写，标签就会蹭上一首的脚本名（「豆包定制」就是这么来的）
-                        self.pendingServedBy = "酷我"
-                        done(url, nil)
-                    } else {
-                        self.resolveStep2(song, sourceKey: sourceKey, done: done)
-                    }
-                }
-            }
-            return
-        }
         resolveStep2(song, sourceKey: sourceKey, done: done)
     }
 
     /// 第 2 级：按「歌名 + 歌手」在酷我匹配
+    ///
+    /// 同样砍掉。按名跨库匹配是「替身」最容易混进来的地方：
+    /// 名字搜到的往往是同名的伴奏、DJ 版、别人翻的 cover。
+    /// 现在跨源只认一件事——先在目标平台自己搜到那条确定的 ID，
+    /// 四条闸（歌名主体 / 歌手 / 时长 5 秒 / 无翻版词）都过了才取址。
     private func resolveStep2(_ song: Song,
                               sourceKey: String,
                               done: @escaping (String?, String?) -> Void) {
-        Diagnostics.log("第2级", "按「\(song.title) / \(song.artist)」在酷我匹配")
-        KuwoService.shared.resolveBySong(title: song.title,
-                                         artist: song.artist,
-                                         quality: effectiveQuality) { [weak self] url, _ in
-            guard let self else { return }
-            self.probe(url, seconds: song.duration) { ok in
-                if ok {
-                    // 这不是原平台的音源，是按名从酷我借来的同一首歌，说清楚
-                    self.pendingServedBy = "酷我借壳"
-                    done(url, nil)
-                } else {
-                    self.resolveStep2_5(song, sourceKey: sourceKey, done: done)
-                }
-            }
-        }
+        resolveStep2_5(song, sourceKey: sourceKey, done: done)
     }
 
     /// 第 2.5 级：跨源换 ID
@@ -1542,12 +1554,8 @@ final class PlayerEngine: ObservableObject {
             LibraryStore.shared.updateLyric(songID: song.id, lyric: text)
         }
 
-        // 各平台走自己的歌词：酷我用 rid，QQ 用 songmid，其余走网易云
-        if song.sourceKey == "kw" {
-            KuwoService.shared.fetchLyric(rid: songmid, completion: accept)
-            return
-        }
-
+        // 各平台走自己的歌词：QQ 用 songmid，其余全走网易云
+        // （酷我 2026-12-25 整家下线，不再向它要歌词——要回来的也常是另一首歌的词）
         if song.sourceKey == "tx" {
             QQMusicService.shared.fetchLyric(songmid: songmid, completion: accept)
             return
@@ -1826,7 +1834,7 @@ final class PlayerEngine: ObservableObject {
 
             self.queue.append(contentsOf: picks)
             // 记进「这台里推过」的账，之后永不重复
-            for song in picks { self.stationSeen.insert(self.stationKey(song)) }
+            for song in picks { self.stationSeen.insert(self.stationKey(song)) }; self.saveStationSeen(picks.map { self.stationKey($0) } + Array(self.stationSeen))
             self.trimRadioBacklog()
             Diagnostics.ok("漫游", "续了 \(picks.count) 首，\(Set(picks.map { $0.artist }).count) 个歌手")
             self.play(picks[0], origin: .station)
@@ -1858,7 +1866,7 @@ final class PlayerEngine: ObservableObject {
             stashedRepeatMode = repeatMode == .radio ? .all : repeatMode
         }
         // 开台＝新的一台，上一台推过的账清掉重新记
-        stationSeen = []
+        stationSeen = Self.loadStationSeen()
 
         var seeds = fmSeedArtists()
         if seeds.isEmpty {
@@ -1920,7 +1928,7 @@ final class PlayerEngine: ObservableObject {
             }
 
             // 开台这批也一并记进「这台推过」的账
-            for song in picks { self.stationSeen.insert(self.stationKey(song)) }
+            for song in picks { self.stationSeen.insert(self.stationKey(song)) }; self.saveStationSeen(picks.map { self.stationKey($0) } + Array(self.stationSeen))
 
             // 开台第一首原来是固定的 picks[0]——同一批种子每次开台都是同一首歌开场，
             // 听感就是「一进去又是那首」。现在整批打乱，并避开上次的开场曲。
