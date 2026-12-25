@@ -2020,6 +2020,16 @@ final class PlayerEngine: ObservableObject {
         // 原来是固定取前 3 个：种子歌手不变 → 搜出来的歌不变 → 每次开台同一批。
         // 现在从更大的候选里每次随机抽 4 个，口味还在，但每次开台换一组。
         var candidates = FMStore.shared.seedArtists(limit: 8)
+        // 赞得少的时候账本里可能只有一两位歌手，开台就永远是那一两位的那批歌。
+        // 不够 4 位就从收藏的歌手补进来（同一位只补一次），凑够 8 位再随机抽
+        if candidates.count < 4 {
+            var seen = Set(candidates)
+            for singer in LibraryStore.shared.likedSongs.map({ $0.artist })
+            where !singer.isEmpty && seen.insert(singer).inserted {
+                candidates.append(singer)
+                if candidates.count >= 8 { break }
+            }
+        }
         if candidates.isEmpty {
             var seen = Set<String>()
             candidates = LibraryStore.shared.likedSongs
@@ -2093,10 +2103,16 @@ final class PlayerEngine: ObservableObject {
             seeds.append(other)
         }
 
-        // 同一张专辑里往往还有别的歌，这条种子最贴「顺着这首往下听」的直觉
-        if !seed.album.isEmpty,
-           seed.album != "未知专辑",
-           !seeds.contains(seed.album) {
+        // 下一档口味种子：从账本里挑一位还没进来的歌手。
+        // 原来这一位给的是专辑名——一搜就是一整张碟，这批候选就高度集中在同一张专辑上，
+        // 「放来放去就那几首」有一半是这么来的。账本还空着（刚装的）才退回专辑
+        if let taste = FMStore.shared.seedArtists(limit: 8)
+            .filter({ !$0.isEmpty && !seeds.contains($0) })
+            .randomElement() {
+            seeds.append(taste)
+        } else if !seed.album.isEmpty,
+                  seed.album != "未知专辑",
+                  !seeds.contains(seed.album) {
             seeds.append(seed.album)
         }
 
