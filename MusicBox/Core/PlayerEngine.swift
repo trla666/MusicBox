@@ -1769,7 +1769,16 @@ final class PlayerEngine: ObservableObject {
             }
         }
 
-        group.notify(queue: .main) { [weak self] in
+        // 兜底：QQ 那一路现在是串行排队（见 QQMusicService.searchGate），
+        // 万一某个请求卡到超时，整批会把「续歌」拖成十几秒没声。
+        // 12 秒还没凑齐就先拿手上这些接着推——宁可候选少几首，不能让人干等。
+        var firedOnce = false
+        let onceLock = NSLock()
+        let body: () -> Void = { [weak self] in
+            onceLock.lock()
+            if firedOnce { onceLock.unlock(); return }
+            firedOnce = true
+            onceLock.unlock()
             guard let self else { return }
             self.isRadioLoading = false
             self.radioMessage = nil
@@ -1891,6 +1900,8 @@ final class PlayerEngine: ObservableObject {
             Diagnostics.ok("漫游", "续了 \(picks.count) 首，\(Set(picks.map { $0.artist }).count) 个歌手")
             self.play(picks[0], origin: .station)
         }
+        group.notify(queue: .main) { body() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { body() }
     }
 
     /// 电台这个队列只进不出：挂一整天能堆到几百首，而且每续一批都整份写一次盘。

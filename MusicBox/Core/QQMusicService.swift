@@ -44,6 +44,23 @@ final class QQMusicService {
     /// 被限流的标记串，上层据此决定"别换接口重试，直接说人话"
     static let throttleMark = "QQ搜索限流"
 
+    // MARK: - 搜索串行闸
+
+    /// 同一个时刻只让一个 QQ 搜索在飞，前后至少隔 0.25 秒。
+    ///
+    /// 这道闸是 2026-12-25 实测逼出来的：连着并发打 21 个搜索，网关会直接回**空数组**——
+    /// 注意是空数组，不是「没这首歌」，上层拿到的就是"搜不到"。
+    /// 而 FM 续歌一次要打 3~4 个种子 × 2 个平台，全部并发甩出去，
+    /// 等于自己把自己限流：候选池一空，电台就只能回头推那几首老歌。
+    ///
+    /// 串行 + 间隔之后，同样的种子能稳定拿回东西，代价是一批续歌从 0.5 秒变成两三秒，
+    /// 但续歌本来就在播歌，用户感知不到；而"推来推去就那几首"是能听见的。
+    private static let searchGate = DispatchQueue(label: "trla.qq.search.gate")
+
+    private static func throttleOnGate() {
+        Thread.sleep(forTimeInterval: 0.25)
+    }
+
     // MARK: - 主接口：musicu.fcg
 
     private func musicuSearch(keyword: String,
@@ -80,7 +97,11 @@ final class QQMusicService {
 
         Diagnostics.log("QQ音乐", "搜索 \(keyword) 第\(page)页")
 
+        Self.searchGate.async {
+        Self.throttleOnGate()
+        let done = DispatchSemaphore(value: 0)
         Net.session.dataTask(with: request) { data, response, error in
+            defer { done.signal() }
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
 
             guard let data, error == nil else {
@@ -144,6 +165,8 @@ final class QQMusicService {
             }
             DispatchQueue.main.async { completion(songs.isEmpty ? nil : songs, nil) }
         }.resume()
+        _ = done.wait(timeout: .now() + .seconds(16))
+        }
     }
 
     // MARK: - 备用搜索：公共中转（官方接口被风控时用）
@@ -166,7 +189,11 @@ final class QQMusicService {
         request.timeoutInterval = 12
         request.setValue(Self.mobileUA, forHTTPHeaderField: "User-Agent")
 
+        Self.searchGate.async {
+        Self.throttleOnGate()
+        let done = DispatchSemaphore(value: 0)
         Net.session.dataTask(with: request) { data, _, error in
+            defer { done.signal() }
             guard let data,
                   error == nil,
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -191,6 +218,8 @@ final class QQMusicService {
             }
             DispatchQueue.main.async { completion(songs.isEmpty ? nil : songs, nil) }
         }.resume()
+        _ = done.wait(timeout: .now() + .seconds(16))
+        }
     }
 
     /// 中转给的是「3分43秒」这种中文时长，换算成秒
