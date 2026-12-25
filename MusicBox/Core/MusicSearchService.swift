@@ -161,6 +161,7 @@ final class MusicSearchService {
     func findNeteaseID(title: String,
                        artist: String,
                        requireArtistMatch: Bool = false,
+                       expectedSeconds: Double = 0,
                        completion: @escaping (String?, String?) -> Void) {
         let mainArtist = artist
             .components(separatedBy: CharacterSet(charactersIn: "/&、,;"))
@@ -201,6 +202,17 @@ final class MusicSearchService {
                 // 歌手又被填成 RyaVocal；而下面那段「近似命中」只比歌名，
                 // 于是这条翻唱原样进了播放链，放出来当然不是周杰伦。整类先挡掉。
                 guard !SongNoise.isNoisy(title: rawName, artist: names.joined(separator: "/")) else { continue }
+
+                // 时长闸：同名 + 同歌手，也照样可能是片段版 / 剪辑版 / 加速版 / 演唱会切出来的一段。
+                // 这类东西标题里往往什么词都没有——SongNoise 一个字都抓不到，只有时长能揭穿。
+                // 8 秒的宽容留给「专辑版 vs 单曲版」这种正常差异（前奏长短常差几秒）
+                if expectedSeconds > 0 {
+                    let seconds = ((item["dt"] as? NSNumber)?.doubleValue ?? 0) / 1000
+                    if seconds > 0, abs(seconds - expectedSeconds) > 8 {
+                        Diagnostics.log("换ID", "时长不符跳过 \(rawName)：\(Int(seconds))s vs \(Int(expectedSeconds))s")
+                        continue
+                    }
+                }
 
                 // 认人：能认就认，认不上直接跳过 —— 精确同名也一样。
                 // 同名不同人（别人的同名单曲）播出来同样是错版，

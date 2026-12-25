@@ -219,6 +219,8 @@ final class PlayerEngine: ObservableObject {
     private var progressTick = 0
     /// 上一次「提前备货」的时间，用来给预取加冷却，别在失败时每 0.5 秒重打一遍
     private var lastPrefetchAt = Date.distantPast
+    /// 上一次因为「真实时长跟元数据对不上」被跳掉的歌：同一首不反复跳，免得在几首之间弹跳
+    private var lastMismatchSongID: String?
     /// 被打断前是不是正在播，中断结束后靠它决定要不要自己接着播
     private var resumeAfterInterruption = false
     private var pendingSeek: Double = 0
@@ -372,6 +374,18 @@ final class PlayerEngine: ObservableObject {
                 let total = CMTimeGetSeconds(item.duration)
                 if total.isFinite, total > 0, self.duration == 0 {
                     self.duration = total
+                    // 拿到真实时长后跟元数据对一下：差 30 秒以上基本不是同一首歌。
+                    // 正常版本差异（专辑版 / 单曲版 / 前奏长短）都在十几秒以内。
+                    // 这一道拦不住「伴奏和正片时长一样」那种（那种只能靠标题词表和跨源校验），
+                    // 但能拦住「源干脆给错了整首歌」——那是最刺耳的一种错版。
+                    if let song = self.currentSong, song.duration > 30,
+                       abs(total - song.duration) > 30,
+                       self.lastMismatchSongID != song.id {
+                        self.lastMismatchSongID = song.id
+                        Diagnostics.error("对版", "\(song.title) 实际 \(Int(total))s / 元数据 \(Int(song.duration))s → 判为错歌，跳下一首")
+                        self.next()
+                        return
+                    }
                 }
             }
             // 每 20 秒把进度落一次盘，不跟着 0.25 秒的节奏写
@@ -1320,7 +1334,9 @@ final class PlayerEngine: ObservableObject {
         }
 
         Diagnostics.log("第2.5级", "跨源换 ID：\(song.title) / \(song.artist) → 网易云")
-        MusicSearchService.shared.findNeteaseID(title: song.title, artist: song.artist) { [weak self] id, cover in
+        MusicSearchService.shared.findNeteaseID(title: song.title,
+                                                artist: song.artist,
+                                                expectedSeconds: song.duration) { [weak self] id, cover in
             guard let self else { return }
             guard let id, !id.isEmpty else {
                 Diagnostics.error("第2.5级", "换不到网易云 id，仍用原源再试一次")
