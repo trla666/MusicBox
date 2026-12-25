@@ -305,52 +305,63 @@ final class MusicSearchService {
             path = "/search?keywords=\(query)&limit=\(limit)&type=1"
         }
 
-        requestJSON(channel: channel, path: path, timeout: 8) { [weak self] root, error in
-            guard let self else { return }
+        let fire: () -> Void = {
+            requestJSON(channel: channel, path: path, timeout: 8) { [weak self] root, error in
+                guard let self else { return }
 
-            var rawSongs: [[String: Any]] = []
-            if let root {
-                if let result = root["result"] as? [String: Any],
-                   let songs = result["songs"] as? [[String: Any]] {
-                    rawSongs = songs
-                } else if let songs = root["songs"] as? [[String: Any]] {
-                    rawSongs = songs
+                var rawSongs: [[String: Any]] = []
+                if let root {
+                    if let result = root["result"] as? [String: Any],
+                       let songs = result["songs"] as? [[String: Any]] {
+                        rawSongs = songs
+                    } else if let songs = root["songs"] as? [[String: Any]] {
+                        rawSongs = songs
+                    }
                 }
-            }
 
-            // 搜索结果里把翻版沉底：网易云搜「晴天」，排头常常是
-            // 「晴天 (原唱 周杰伦) / RyaVocal」这种打扮成原曲的翻唱。
-            // 列表是给人看的，先看到的就先被点，原版得浮在前面。
-            // 这里只调顺序、不删条目——真想找伴奏版的照样能在后面翻到。
-            let songs = rawSongs
-                .compactMap { self.mapSong($0) }
-                .enumerated()
-                .sorted { a, b in
-                    let na = SongNoise.isNoisy(title: a.element.title, artist: a.element.artist)
-                    let nb = SongNoise.isNoisy(title: b.element.title, artist: b.element.artist)
-                    if na != nb { return !na }
-                    return a.offset < b.offset
+                // 搜索结果里把翻版沉底：网易云搜「晴天」，排头常常是
+                // 「晴天 (原唱 周杰伦) / RyaVocal」这种打扮成原曲的翻唱。
+                // 列表是给人看的，先看到的就先被点，原版得浮在前面。
+                // 这里只调顺序、不删条目——真想找伴奏版的照样能在后面翻到。
+                let songs = rawSongs
+                    .compactMap { self.mapSong($0) }
+                    .enumerated()
+                    .sorted { a, b in
+                        let na = SongNoise.isNoisy(title: a.element.title, artist: a.element.artist)
+                        let nb = SongNoise.isNoisy(title: b.element.title, artist: b.element.artist)
+                        if na != nb { return !na }
+                        return a.offset < b.offset
+                    }
+                    .map { $0.element }
+                guard !songs.isEmpty else {
+                    var next = failures
+                    next.append(error ?? "无结果")
+                    self.attemptSearch(list, index: index + 1, query: query, limit: limit,
+                                       failures: next, completion: completion)
+                    return
                 }
-                .map { $0.element }
-            guard !songs.isEmpty else {
-                var next = failures
-                next.append(error ?? "无结果")
-                self.attemptSearch(list, index: index + 1, query: query, limit: limit,
-                                   failures: next, completion: completion)
-                return
-            }
 
-            // cloudsearch 一般已带封面，只有缺的才批量补一次
-            if case .netease = channel {
-                let needsCover = songs.contains { ($0.coverURL ?? "").isEmpty }
-                if needsCover {
-                    self.fillCovers(songs) { filled in completion(filled, nil) }
+                // cloudsearch 一般已带封面，只有缺的才批量补一次
+                if case .netease = channel {
+                    let needsCover = songs.contains { ($0.coverURL ?? "").isEmpty }
+                    if needsCover {
+                        self.fillCovers(songs) { filled in completion(filled, nil) }
+                    } else {
+                        completion(songs, nil)
+                    }
                 } else {
                     completion(songs, nil)
                 }
-            } else {
-                completion(songs, nil)
             }
+        }
+        if case .netease = channel {
+            // 错开发送：一次续歌要打 5 个种子，五个并发一起甩过去同样会被挡。
+            // 按序号往后错 0.15 秒一档，峰值并发从 5 压到 1~2 个。
+            // 比 QQ 那边轻（QQ 是真串行排队），因为网易云这个接口对并发宽容一些
+            let delay = Self.nextSearchStagger()
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay) { fire() }
+        } else {
+            fire()
         }
     }
 
@@ -762,6 +773,22 @@ final class MusicSearchService {
         // 够放几十个歌单就行，别让它悄悄长成内存泄漏
         if jsonCache.count > 120 { jsonCache.removeAll(keepingCapacity: true) }
         jsonCache[key] = (Date(), json)
+    }
+
+    // MARK: - 搜索错开
+
+    private static let staggerLock = NSLock()
+    private static var staggerSeq = 0
+
+    /// 每次搜索往后错一档（0.15 秒 × 0~5），把一批并发搜索摊成错开的几发。
+    /// QQ 那边是真串行排队（那边接口更脆），网易云这边只做错开——它的接口对并发
+    /// 宽容一些，但实测连打十几个之后同样会开始回空，全并发没有好处。
+    private static func nextSearchStagger() -> Double {
+        staggerLock.lock()
+        defer { staggerLock.unlock() }
+        let value = Double(staggerSeq) * 0.15
+        staggerSeq = (staggerSeq + 1) % 6
+        return value
     }
 
     private func requestJSON(channel: Channel,
