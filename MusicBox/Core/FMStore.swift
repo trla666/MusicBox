@@ -136,7 +136,16 @@ final class FMStore: ObservableObject {
         for song in songs {
             buckets[song.artist, default: []].append(song)
         }
-        let keys = buckets.keys.sorted { boost(for: $0) > boost(for: $1) }
+        // 桶的顺序按 boost 排，但每位歌手先加一个 0~3 的随机扰动。
+        // 完全按 boost 排的话，点赞集中的那几位会永远占住前排（同一位歌手还被
+        // artistCap 限到 2 首，剩下的位置全被他们邻居占满），整批听下来就是
+        // 「老是这几个人」。扰动分数必须先算好存进字典——直接在 sorted 闭包里
+        // 取随机数会违反严格弱序，排序结果不可靠
+        var jitter: [String: Int] = [:]
+        for key in buckets.keys {
+            jitter[key] = boost(for: key) + Int.random(in: 0...3)
+        }
+        let keys = buckets.keys.sorted { (jitter[$0] ?? 0) > (jitter[$1] ?? 0) }
         var ordered: [Song] = []
         for key in keys {
             ordered.append(contentsOf: (buckets[key] ?? []).shuffled())
