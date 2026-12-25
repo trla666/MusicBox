@@ -134,14 +134,14 @@ final class SourceHealthChecker: ObservableObject {
 
         case "qqurl":
             QQMusicService.shared.search(keyword: keyword, limit: 5) { songs, message in
-                guard let song = songs?.first, !song.songmid.isEmpty else {
+                guard let song = songs?.first, let mid = song.songmid, !mid.isEmpty else {
                     DispatchQueue.main.async { finish(.fail, message ?? "没搜到 QQ 歌，取址跳过") }
                     return
                 }
-                OpWikiService.shared.resolveTencent(songmid: song.songmid,
+                OpWikiService.shared.resolveTencent(songmid: mid,
                                                     name: song.title,
                                                     singer: song.artist,
-                                                    expectedSeconds: song.duration,
+                                                    expectedSeconds: song.duration > 0 ? Int(song.duration.rounded()) : nil,
                                                     quality: "high") { url, error in
                     DispatchQueue.main.async {
                         if let url, !url.isEmpty {

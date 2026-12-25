@@ -176,7 +176,7 @@ final class MusicSearchService {
         Diagnostics.log("换ID", "查网易云：\(keyword)")
 
         requestJSON(channel: .netease,
-                    path: "/api/cloudsearch/pc?s=\(encoded)&type=1&limit=8&offset=0",
+                    path: "/api/cloudsearch/pc?s=\(encoded)&type=1&limit=30&offset=0",
                     timeout: 8) { root, _ in
             guard let songs = (root?["result"] as? [String: Any])?["songs"] as? [[String: Any]],
                   !songs.isEmpty else {
@@ -187,19 +187,31 @@ final class MusicSearchService {
 
             let target = Self.matchKey(title)
             var fallback: (String, String?)?
+            // 歌手未知就没法认人，只能靠歌名；能认就必须认
+            let canCheckArtist = !artist.isEmpty && artist != "未知歌手"
 
             for item in songs {
                 guard let sid = (item["id"] as? NSNumber)?.stringValue else { continue }
                 let cover = (item["al"] as? [String: Any])?["picUrl"] as? String
-                let name = Self.matchKey((item["name"] as? String) ?? "")
+                let rawName = (item["name"] as? String) ?? ""
+                let names = Self.artistNames(of: item)
 
-                // 认人这一步只在要求的时候做：播放链路那边还要靠「近似命中」救急，
-                // 评论这边宁可不给，也不能把别人的评论贴到这首歌上
-                if requireArtistMatch {
-                    let names = Self.artistNames(of: item)
+                // 2026-12-25 实锤：QQ 的歌跨源到网易云时，搜「晴天 周杰伦」拿回来的
+                // 第一条是「晴天 (原唱 周杰伦) / RyaVocal」—— 标题带「原唱」等于自认翻唱，
+                // 歌手又被填成 RyaVocal；而下面那段「近似命中」只比歌名，
+                // 于是这条翻唱原样进了播放链，放出来当然不是周杰伦。整类先挡掉。
+                guard !SongNoise.isNoisy(title: rawName, artist: names.joined(separator: "/")) else { continue }
+
+                // 认人：能认就认，认不上直接跳过 —— 精确同名也一样。
+                // 同名不同人（别人的同名单曲）播出来同样是错版，
+                // 以前只有评论那边认人，播放链路图省事不认，这就是替身能混进来的入口。
+                if canCheckArtist {
                     guard names.contains(where: { Self.artistMatch($0, artist) }) else { continue }
+                } else if requireArtistMatch {
+                    continue
                 }
 
+                let name = Self.matchKey(rawName)
                 if name == target {
                     Diagnostics.ok("换ID", "精确命中 id=\(sid)")
                     completion(sid, cover)
@@ -294,7 +306,20 @@ final class MusicSearchService {
                 }
             }
 
-            let songs = rawSongs.compactMap { self.mapSong($0) }
+            // 搜索结果里把翻版沉底：网易云搜「晴天」，排头常常是
+            // 「晴天 (原唱 周杰伦) / RyaVocal」这种打扮成原曲的翻唱。
+            // 列表是给人看的，先看到的就先被点，原版得浮在前面。
+            // 这里只调顺序、不删条目——真想找伴奏版的照样能在后面翻到。
+            let songs = rawSongs
+                .compactMap { self.mapSong($0) }
+                .enumerated()
+                .sorted { a, b in
+                    let na = SongNoise.isNoisy(title: a.element.title, artist: a.element.artist)
+                    let nb = SongNoise.isNoisy(title: b.element.title, artist: b.element.artist)
+                    if na != nb { return !na }
+                    return a.offset < b.offset
+                }
+                .map { $0.element }
             guard !songs.isEmpty else {
                 var next = failures
                 next.append(error ?? "无结果")

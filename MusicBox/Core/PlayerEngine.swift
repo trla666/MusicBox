@@ -1697,7 +1697,7 @@ final class PlayerEngine: ObservableObject {
         // 老板 2026-12-25 的定调：两个平台一起推、不按歌单推、不重复推。
         // 所以这里不再走「公开歌单同框」那一路——那一路的天花板就是那几张歌单里的歌，
         // 换来换去出不了那个圈。改成网易云 + QQ 各自按种子实搜，候选面靠平台曲库。
-        let radioPlatforms: [MusicSearchService.Platform] = [.netease, .tx]
+        let radioPlatforms: [MusicSearchService.Platform] = [.netease, .qq]
         for platform in radioPlatforms {
             for keyword in seeds {
                 // 以前每一轮都只拿搜索结果的第一页（offset 0），同一个种子翻来覆去就是那 20 条，
@@ -1879,7 +1879,7 @@ final class PlayerEngine: ObservableObject {
         let group = DispatchGroup()
 
         // 开台也走两个平台：网易云 + QQ
-        for platform in [MusicSearchService.Platform.netease, .tx] {
+        for platform in [MusicSearchService.Platform.netease, .qq] {
             for keyword in seeds {
                 group.enter()
                 MusicSearchService.shared.search(keyword: keyword,

@@ -180,6 +180,14 @@ final class GdStudioService {
             var loose: Track?
             var rejected = 0
             for track in tracks {
+                // 标题里带「原唱」「伴奏」「女声版」「MV 版」「0.9x」这类字的，
+                // 等于自己承认不是原版，直接不收（词表见 SongNoise）。
+                // 2026-12-25 实测：网易云搜「晴天」排头的就是「晴天 (原唱 周杰伦)」，
+                // 这种条目连歌手字段都可能被填成原唱者，只靠歌手比对挡不住。
+                guard !SongNoise.isNoisy(title: track.title, artist: track.artist) else {
+                    rejected += 1
+                    continue
+                }
                 // 歌名对上还不够：QQ 的《暗星》和网易云某个同名翻唱在搜索结果里是邻居，
                 // 只比歌名就会给你换一个人唱。歌手也得对得上，否则直接跳过。
                 guard Self.artistMatch(artist, track.artist) else {

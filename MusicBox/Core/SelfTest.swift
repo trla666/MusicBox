@@ -57,13 +57,13 @@ final class SelfTest: ObservableObject {
 
             // 2 QQ 取址：走公开网关，酷我、酷狗已彻底退出取址链
             var resolvedURL: String?
-            if let song = songs?.first, !song.songmid.isEmpty {
+            if let song = songs?.first, let mid = song.songmid, !mid.isEmpty {
                 let t0 = Date()
                 let url = await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
-                    OpWikiService.shared.resolveTencent(songmid: song.songmid,
+                    OpWikiService.shared.resolveTencent(songmid: mid,
                                                         name: song.title,
                                                         singer: song.artist,
-                                                        expectedSeconds: song.duration,
+                                                        expectedSeconds: song.duration > 0 ? Int(song.duration.rounded()) : nil,
                                                         quality: "high") { address, error in
                         if let error { Diagnostics.error("自检.QQ取址", error) }
                         cont.resume(returning: address)

@@ -683,7 +683,7 @@ final class SourceEngine: ObservableObject {
         let runChain: () -> Void = { [weak self] in
             guard let self else { return }
             self.runAttempts(self.demoteFailedPlatforms(unique), index: 0, musicInfo: musicInfo,
-                             errors: [], completion: once)
+                             errors: [], origin: source, completion: once)
         }
 
         // QQ 音乐先问公开网关（music.op.wiki）。
@@ -930,6 +930,8 @@ final class SourceEngine: ObservableObject {
                              index: Int,
                              musicInfo: [String: Any],
                              errors: [String],
+                             origin: String,
+                             resolved: Set<String> = [],
                              hasWaited: Bool = false,
                              completion: @escaping (String?, String?) -> Void) {
         guard index < attempts.count else {
@@ -942,13 +944,47 @@ final class SourceEngine: ObservableObject {
         var info = musicInfo
         info["source"] = platform
 
+        // 跨源档先解决一个前提：手上的 songmid 是原平台的 id，拿去目标平台查必然查不到，
+        // 脚本就会退回「按歌名自己搜、自己取第一条」这条最危险的路。
+        // 2026-12-25 实测：网易云搜「晴天」前 30 条没有一条周杰伦原版，第一条是
+        // 「晴天 (原唱 周杰伦) / RyaVocal」这种打扮成原曲的翻唱；搜「七里香」，
+        // 排头是「七里香 (女声版)」「七里香 (MV版)」。脚本取第一条，就是把翻唱当正片放。
+        // 所以跨源之前，先用我们自己的搜索把「目标平台上哪一首才是这首」定下来：
+        // 歌名主体相等、歌手对得上、时长差 5 秒内、不带翻版词。定不下来就跳过这一档——
+        // 宁可这首没声音，也不拿别人的翻版顶上。
+        if platform != origin, !resolved.contains(platform) {
+            let name = (musicInfo["name"] as? String) ?? ""
+            let singer = (musicInfo["singer"] as? String) ?? ""
+            crossResolveID(platform: platform,
+                           name: name,
+                           singer: singer,
+                           interval: musicInfo["interval"] as? String) { [weak self] mid in
+                guard let self else { return }
+                if let mid, !mid.isEmpty {
+                    var fixed = musicInfo
+                    fixed["songmid"] = mid
+                    self.runAttempts(attempts, index: index, musicInfo: fixed,
+                                     errors: errors, origin: origin,
+                                     resolved: resolved.union([platform]),
+                                     hasWaited: hasWaited, completion: completion)
+                } else {
+                    self.runAttempts(attempts, index: index + 1, musicInfo: musicInfo,
+                                     errors: errors + ["\(platform) 里找不到同一首"],
+                                     origin: origin, resolved: resolved,
+                                     hasWaited: hasWaited, completion: completion)
+                }
+            }
+            return
+        }
+
         let list = orderedSandboxes(for: platform)
 
         // 脚本加载是异步的，首次还没就绪时等一拍
         if list.isEmpty && !isLoaded && !hasWaited {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 self?.runAttempts(attempts, index: index, musicInfo: musicInfo,
-                                  errors: errors, hasWaited: true, completion: completion)
+                                  errors: errors, origin: origin, resolved: resolved,
+                                  hasWaited: true, completion: completion)
             }
             return
         }
@@ -957,6 +993,7 @@ final class SourceEngine: ObservableObject {
             notePlatformFailure(platform)
             runAttempts(attempts, index: index + 1, musicInfo: musicInfo,
                         errors: errors + ["\(platform) 没有可用脚本"],
+                        origin: origin, resolved: resolved,
                         hasWaited: hasWaited, completion: completion)
             return
         }
@@ -973,9 +1010,76 @@ final class SourceEngine: ObservableObject {
                 // 之后所有 QQ 歌都先去问酷我 —— 那是反的。统一在 resolveMusicURL 的最终结果里记。
                 self.runAttempts(attempts, index: index + 1, musicInfo: musicInfo,
                                  errors: errors + ["\(platform)/\(grade)：\(message ?? "失败")"],
+                                 origin: origin, resolved: resolved,
                                  hasWaited: hasWaited, completion: completion)
             }
         }
+    }
+
+    /// 跨平台兜底前，把「目标平台上到底哪一首是这首」定下来，返回那首的 songmid。
+    /// 对不上就返回 nil，让调用方跳过这一档，不许退化成「按歌名取第一条」。
+    private func crossResolveID(platform: String,
+                                name: String,
+                                singer: String,
+                                interval: String?,
+                                completion: @escaping (String?) -> Void) {
+        let target: MusicSearchService.Platform
+        switch platform {
+        case "wy": target = .netease
+        case "tx": target = .qq
+        default:
+            completion(nil)
+            return
+        }
+
+        let wantCore = PlayerEngine.titleCore(name)
+        let wantSinger = Self.singerKey(singer)
+        guard !wantCore.isEmpty, !wantSinger.isEmpty else {
+            // 连歌名或歌手都没有，就没法证明是同一首，不跨
+            completion(nil)
+            return
+        }
+
+        var seconds: Int?
+        if let interval {
+            let parts = interval.split(separator: ":")
+            if parts.count == 2, let m = Int(parts[0]), let s = Int(parts[1]) {
+                seconds = m * 60 + s
+            }
+        }
+
+        let keyword = "\(name) \(singer)"
+        MusicSearchService.shared.search(keyword: keyword, limit: 30, platform: target) { results, _ in
+            var best: (mid: String, delta: Int)?
+            for song in results ?? [] {
+                guard let mid = song.songmid, !mid.isEmpty else { continue }
+                // 翻版、伴奏、纯音乐、倍速、MV 版整类不收（词表见 SongNoise）
+                guard !SongNoise.isNoisy(title: song.title, artist: song.artist) else { continue }
+                guard PlayerEngine.titleCore(song.title) == wantCore else { continue }
+                let gotSinger = Self.singerKey(song.artist)
+                guard !gotSinger.isEmpty,
+                      gotSinger.contains(wantSinger) || wantSinger.contains(gotSinger) else { continue }
+
+                var delta = 0
+                if let seconds, song.duration > 0 {
+                    delta = abs(seconds - Int(song.duration.rounded()))
+                    // 跨源阈值 5 秒：同一首在两家平台上时长差一般不超过 2 秒，
+                    // 差 5 秒以上基本是另一个版本（前奏重制的、剪辑过的）
+                    guard delta <= 5 else { continue }
+                }
+                if best == nil || delta < best!.delta { best = (mid, delta) }
+            }
+            completion(best?.mid)
+        }
+    }
+
+    /// 歌手名归一：去掉分隔符和空格，「周杰伦 / 杨瑞代」能和「周杰伦」对上
+    private static func singerKey(_ raw: String) -> String {
+        var text = raw.lowercased()
+        for token in ["/", "&", "、", "，", ",", "feat.", "feat", "ft.", "with", " ", "　"] {
+            text = text.replacingOccurrences(of: token, with: "")
+        }
+        return text
     }
 
     private func orderedSandboxes(for source: String) -> [JSSandbox] {
