@@ -1171,17 +1171,29 @@ final class PlayerEngine: ObservableObject {
         return Set(list.prefix(120))
     }
 
+    /// 把刚推的一批并进「这台推过」的账。
+    ///
+    /// 只传新推的那批，老的从盘上读回来合并——以前调用点是
+    /// `saveStationSeen(picks + Array(stationSeen))`，挂一天下来这个数组涨到几千条，
+    /// 每续一批都要整份写一遍盘。
     private func saveStationSeen(_ keys: [String]) {
-        // 传进来的顺序约定是「刚推的在前、老账在后」，所以去重后保留头部
+        let old = UserDefaults.standard.stringArray(forKey: Self.stationSeenKey) ?? []
         var seen = Set<String>()
         var list: [String] = []
-        for key in keys where seen.insert(key).inserted {
+        // 新的在前，老的在后；超上限丢尾部（= 最久以前推的）
+        for key in keys + old where seen.insert(key).inserted {
             list.append(key)
         }
         if list.count > Self.stationSeenMax {
             list = Array(list.prefix(Self.stationSeenMax))
         }
         UserDefaults.standard.set(list, forKey: Self.stationSeenKey)
+
+        // 内存里的这份也跟着截断。只写盘不截断的话，听一整天之后
+        // 手上这几千条账会把种子歌手那点候选全挡死，最后变成「没找到新歌」然后停住
+        if stationSeen.count > Self.stationSeenMax {
+            stationSeen = Set(list)
+        }
     }
 
     private func stationKey(_ song: Song) -> String {
@@ -1752,7 +1764,13 @@ final class PlayerEngine: ObservableObject {
             // 刚听过的也别再推：从队列里滑走的歌会重新命中，听感就是「漫游在原地打转」
             let recentSongs = Array(LibraryStore.shared.historySongs.prefix(40))
 
-            func pick(careAboutRecent: Bool, artistCap: Int = 2) -> [Song] {
+            func pick(careAboutRecent: Bool, artistCap: Int = 2, looseSeen: Bool = false) -> [Song] {
+                // 最后一档才松开的那道闸：只按「最近这 20 首」拦，更早推过的放行。
+                // 这台推过的账会落盘，听一整天下来能攒到几百条，而种子歌手就那么几位，
+                // 硬拦到底的结果就是「这一轮没找到新歌」然后停住——宁可隔很久再重逢
+                let seenGate: Set<String> = looseSeen
+                    ? Set((UserDefaults.standard.stringArray(forKey: Self.stationSeenKey) ?? []).prefix(20))
+                    : self.stationSeen
                 var artistCount: [String: Int] = [:]
                 // 同一个歌名一批里只出一次，不看歌手：翻版换个人翻一遍，
                 // 在 isSameRecording 眼里是不同的两首（歌手不同），正是「一直推他的翻版」的入口
@@ -1772,7 +1790,7 @@ final class PlayerEngine: ObservableObject {
                 for song in FMStore.shared.ranked(collected) {
                     guard picks.count < 8 else { break }
                     // 这一台里已经推过的一律不再推（队列会被裁，不能只靠队列去重）
-                    guard !self.stationSeen.contains(self.stationKey(song)) else { continue }
+                    guard !seenGate.contains(self.stationKey(song)) else { continue }
                     if existingSongs.contains(where: { self.isSameRecording($0, song) }) { continue }
                     if picks.contains(where: { self.isSameRecording($0, song) }) { continue }
                     // 点过不喜欢的这首永远不再推（只排这一首，不碰歌手）
@@ -1803,13 +1821,18 @@ final class PlayerEngine: ObservableObject {
             }
 
             // 先按「没听过」挑；挑不够就放宽，别为了去重把人晾在静音里。
-            // 三档一档比一档松：最近听过的可以让 → 同一位歌手可以多来几首
+            // 四档一档比一档松：最近听过的可以让 → 同一位歌手可以多来几首 → 这台推过的也只拦最近 20 首
             var picks = pick(careAboutRecent: true)
             if picks.isEmpty {
                 picks = pick(careAboutRecent: false)
             }
             if picks.isEmpty {
                 picks = pick(careAboutRecent: false, artistCap: 6)
+            }
+            if picks.isEmpty {
+                // 第四档：这台推过的账也别全拦了，只拦最近 20 首。
+                // 停在静音里比偶尔重逢一首更难听
+                picks = pick(careAboutRecent: false, artistCap: 6, looseSeen: true)
             }
 
             guard !picks.isEmpty else {
@@ -1834,7 +1857,7 @@ final class PlayerEngine: ObservableObject {
 
             self.queue.append(contentsOf: picks)
             // 记进「这台里推过」的账，之后永不重复
-            for song in picks { self.stationSeen.insert(self.stationKey(song)) }; self.saveStationSeen(picks.map { self.stationKey($0) } + Array(self.stationSeen))
+            for song in picks { self.stationSeen.insert(self.stationKey(song)) }; self.saveStationSeen(picks.map { self.stationKey($0) })
             self.trimRadioBacklog()
             Diagnostics.ok("漫游", "续了 \(picks.count) 首，\(Set(picks.map { $0.artist }).count) 个歌手")
             self.play(picks[0], origin: .station)
@@ -1928,7 +1951,7 @@ final class PlayerEngine: ObservableObject {
             }
 
             // 开台这批也一并记进「这台推过」的账
-            for song in picks { self.stationSeen.insert(self.stationKey(song)) }; self.saveStationSeen(picks.map { self.stationKey($0) } + Array(self.stationSeen))
+            for song in picks { self.stationSeen.insert(self.stationKey(song)) }; self.saveStationSeen(picks.map { self.stationKey($0) })
 
             // 开台第一首原来是固定的 picks[0]——同一批种子每次开台都是同一首歌开场，
             // 听感就是「一进去又是那首」。现在整批打乱，并避开上次的开场曲。

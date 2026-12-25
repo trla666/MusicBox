@@ -17,6 +17,12 @@ targets:
       - path: MusicBox
     settings:
       base:
+        # 显式写死产物名。0.88.x 的 archive 报过
+        # `Multiple commands produce '.../Applications/.app'` —— 产物名退化成空串
+        # （路径只剩 `.app`），沿用的是 `PRODUCT_NAME = $(TARGET_NAME)` 的默认值。
+        # 这两个键写死之后就跟 target 名怎么解析彻底无关了。
+        PRODUCT_NAME: MusicBox
+        EXECUTABLE_NAME: MusicBox
         PRODUCT_BUNDLE_IDENTIFIER: com.trla.musicbox
         INFOPLIST_FILE: MusicBox/Info.plist
         GENERATE_INFOPLIST_FILE: "NO"

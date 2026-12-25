@@ -129,6 +129,14 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Show product name
+        # 上一版 archive 报 `Multiple commands produce '.../Applications/.app'`，
+        # 产物名退化成空串。这里把真实生效的几个键打出来，下次再犯能直接看见是谁空着。
+        run: |
+          xcodebuild -project MusicBox.xcodeproj -scheme MusicBox \
+            -sdk iphoneos -configuration Release -showBuildSettings 2>/dev/null \
+            | grep -E "^ *(PRODUCT_NAME|EXECUTABLE_NAME|WRAPPER_NAME|FULL_PRODUCT_NAME|TARGET_NAME|PRODUCT_MODULE_NAME) " || true
+
       - name: Archive (unsigned)
         run: |
           set -o pipefail
