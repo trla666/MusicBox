@@ -2015,12 +2015,16 @@ final class PlayerEngine: ObservableObject {
             for song in picks { self.stationSeen.insert(self.stationKey(song)) }; self.saveStationSeen(picks.map { self.stationKey($0) })
 
             // 开台第一首原来是固定的 picks[0]——同一批种子每次开台都是同一首歌开场，
-            // 听感就是「一进去又是那首」。现在整批打乱，并避开上次的开场曲。
+            // 听感就是「一进去又是那首」。现在整批打乱，并避开**最近五次**的开场曲：
+            // 只避开上一次的话，连开三次台照样会撞回同一首。
             picks.shuffle()
-            let lastOpening = UserDefaults.standard.string(forKey: "trla.fm.lastOpenFirst") ?? ""
-            if picks.count > 1, !lastOpening.isEmpty,
-               Self.titleCore(picks[0].title) == Self.titleCore(lastOpening) {
-                picks.append(picks.removeFirst())
+            let recentOpenings = UserDefaults.standard.stringArray(forKey: "trla.fm.recentOpenings") ?? []
+            if !recentOpenings.isEmpty {
+                let blocked = Set(recentOpenings.map { Self.titleCore($0) })
+                if let index = picks.firstIndex(where: { !blocked.contains(Self.titleCore($0.title)) }), index > 0 {
+                    let chosen = picks.remove(at: index)
+                    picks.insert(chosen, at: 0)
+                }
             }
 
             guard let first = picks.first else {
@@ -2029,6 +2033,10 @@ final class PlayerEngine: ObservableObject {
                 return
             }
             UserDefaults.standard.set(first.title, forKey: "trla.fm.lastOpenFirst")
+            var openings = recentOpenings
+            openings.insert(first.title, at: 0)
+            if openings.count > 5 { openings = Array(openings.prefix(5)) }
+            UserDefaults.standard.set(openings, forKey: "trla.fm.recentOpenings")
 
             self.beginStationPlayback()
             self.play(first, queue: picks, origin: .station)
