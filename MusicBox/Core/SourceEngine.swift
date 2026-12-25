@@ -676,11 +676,55 @@ final class SourceEngine: ObservableObject {
             }
             completion(url, message)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 14) {
-            once(nil, "音源脚本没在 14 秒内返回结果")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+            once(nil, "音源脚本没在 20 秒内返回结果")
         }
-        runAttempts(demoteFailedPlatforms(unique), index: 0, musicInfo: musicInfo,
-                    errors: [], completion: once)
+
+        let runChain: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.runAttempts(self.demoteFailedPlatforms(unique), index: 0, musicInfo: musicInfo,
+                             errors: [], completion: once)
+        }
+
+        // QQ 音乐先问公开网关（music.op.wiki）。
+        // 为什么：QQ 的 vkey 接口不认免费请求，会员歌在我们自己这条链路上基本拿不到地址，
+        // 以前只能拿酷我 CDN 顶上，而酷我的 QQ 歌一半是 KTV 伴奏。
+        // 网关给的是真直链，320k / FLAC / Hi-Res 都有；传的是我们自己搜出来的 songmid，
+        // 不让它自己搜（它自己的搜索排序不准，会回翻唱）。
+        // 它是别人的服务：失败、超时、冷却中一律静默往下走老链路，不影响出声。
+        if source == "tx", autoSwitchSource,
+           let mid = musicInfo["songmid"] as? String, !mid.isEmpty {
+            let songName = (musicInfo["name"] as? String) ?? ""
+            let singer = (musicInfo["singer"] as? String) ?? ""
+            let want = (quality == "flac") ? "lossless" : "high"
+            // 正片多长：网关卡里要拿来比对，差太多就判它不是这首
+            var expected: Int?
+            if let raw = musicInfo["interval"] as? String {
+                let parts = raw.split(separator: ":")
+                if parts.count == 2, let m = Int(parts[0]), let s = Int(parts[1]) {
+                    expected = m * 60 + s
+                }
+            }
+            OpWikiService.shared.resolveTencent(songmid: mid,
+                                                name: songName,
+                                                singer: singer,
+                                                expectedSeconds: expected,
+                                                quality: want) { [weak self] url, reason in
+                DispatchQueue.main.async {
+                    if let url, !url.isEmpty {
+                        self?.lastServedBy = "公开网关 · QQ"
+                        once(url, nil)
+                    } else {
+                        if let reason {
+                            Diagnostics.error("公开网关", "QQ 取址没成，走老链路：\(reason)")
+                        }
+                        runChain()
+                    }
+                }
+            }
+        } else {
+            runChain()
+        }
     }
 
     // MARK: 换源记忆
