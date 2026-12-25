@@ -6,8 +6,8 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "0.88.8"
-    CURRENT_PROJECT_VERSION: "33"
+    MARKETING_VERSION: "0.88.9"
+    CURRENT_PROJECT_VERSION: "34"
     SWIFT_VERSION: "5.0"
 targets:
   MusicBox:

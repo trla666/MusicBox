@@ -1385,6 +1385,20 @@ final class PlayerEngine: ObservableObject {
             var ok = error == nil && (code == 200 || code == 206)
 
             let total = knownSize > 0 ? knownSize : Self.totalBytes(in: http)
+
+            // 200 + 不是音频也算失败：有些源挂了会回一个 HTML 错误页或登录页，
+            // 状态码是 200、字节数也不小，交给播放器就是「点了没反应」。
+            // 白名单放行三种：audio/*、video/*（部分 CDN 这么标 m4a）、
+            // 以及 octet-stream / 空值（大量对象存储不给 Content-Type，不能误杀）
+            if ok, let raw = http?.value(forHTTPHeaderField: "Content-Type")?.lowercased() {
+                let textish = raw.contains("text/") || raw.contains("json") || raw.contains("html")
+                let audioish = raw.contains("audio") || raw.contains("video")
+                    || raw.contains("octet-stream") || raw.contains("mpegurl") || raw.isEmpty
+                if textish || !audioish {
+                    ok = false
+                    Diagnostics.error("验链", "回的不是音频（\(raw.prefix(40))），丢弃：\(url.prefix(60))")
+                }
+            }
             if ok, seconds >= 45, let total {
                 let kbps = Double(total) * 8 / seconds / 1000
                 if kbps < 64 {
