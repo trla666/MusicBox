@@ -1150,6 +1150,16 @@ final class PlayerEngine: ObservableObject {
         .netease
     }
 
+    /// 电台这一台里已经推过的歌（歌名主体 + 歌手），一次开台内永不再推。
+    /// 队列会被裁（只留 10 首已播），光靠队列 + 最近 40 首去重，
+    /// 更早推过的歌会被「忘掉」再推回来——这是「翻来覆去就那几首」的正主。
+    private var stationSeen: Set<String> = []
+
+    private func stationKey(_ song: Song) -> String {
+        let artist = song.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return Self.titleCore(song.title) + "|" + artist
+    }
+
     /// 把音源那一长串技术原因翻成一句人话。    /// 四级链全挂时原始错误是「给的是加密档… / 酷我签名URL已过期(CDN 410) / 无法获取歌曲ID」拼起来的，
     /// 直接甩给用户只会让人以为 App 坏了，所以这里按最常见的几种收口。
     static func friendlyFailure(_ raw: String) -> String {
@@ -1684,40 +1694,25 @@ final class PlayerEngine: ObservableObject {
         var collected: [Song] = []
         let group = DispatchGroup()
 
-        // 第一路：歌单同框关系。这一路能跨到没听过的歌手，比「顺着同一个歌手搜」跨得开。
-        // 索引没建好就是空数组，不影响下面照常搜。
-        //
-        // 纯音乐种子不走这一路：它通常坐在「纯音乐精选」这类歌单里，
-        // 同框候选整页都是纯音乐，一扩就一晚上停不下来（老板 2026-12-25 的原话）。
-        let seedInstrumental = SongNoise.isInstrumental(title: seed.title, artist: seed.artist)
-        let similarPool = seedInstrumental ? [] : FMSimilarity.shared.similar(to: seed, limit: 30)
-        if seedInstrumental {
-            Diagnostics.log("漫游", "种子是纯音乐，跳过同框扩展")
-        } else if !similarPool.isEmpty {
-            collected.append(contentsOf: similarPool)
-            Diagnostics.log("漫游", "同框候选 \(similarPool.count) 首")
-        }
-
-        // 漫游跟着当前这首歌的平台走：听 QQ 就继续在 QQ 里找他同风格的歌。
-        // 以前死写网易云，听两首 QQ 就被拽回网易云，界面看不出来，耳朵能听出来。
-        let radioPlatform = radioSearchPlatform
-        if radioPlatform != .netease {
-            Diagnostics.log("漫游", "跟着当前平台走：\(radioPlatform.title)")
-        }
-
-        for keyword in seeds {
-            group.enter()
-            MusicSearchService.shared.search(keyword: keyword,
-                                            limit: 20,
-                                            offset: 0,
-                                            platform: radioPlatform) { results, error in
-                lock.lock()
-                collected.append(contentsOf: results ?? [])
-                lock.unlock()
-                if let error {
-                    Diagnostics.error("漫游", "种子「\(keyword)」没搜到：\(error)")
+        // 老板 2026-12-25 的定调：两个平台一起推、不按歌单推、不重复推。
+        // 所以这里不再走「公开歌单同框」那一路——那一路的天花板就是那几张歌单里的歌，
+        // 换来换去出不了那个圈。改成网易云 + QQ 各自按种子实搜，候选面靠平台曲库。
+        let radioPlatforms: [MusicSearchService.Platform] = [.netease, .tx]
+        for platform in radioPlatforms {
+            for keyword in seeds {
+                group.enter()
+                MusicSearchService.shared.search(keyword: keyword,
+                                                limit: 20,
+                                                offset: 0,
+                                                platform: platform) { results, error in
+                    lock.lock()
+                    collected.append(contentsOf: results ?? [])
+                    lock.unlock()
+                    if let error {
+                        Diagnostics.error("漫游", "\(platform.title) 种子「\(keyword)」没搜到：\(error)")
+                    }
+                    group.leave()
                 }
-                group.leave()
             }
         }
 
@@ -1751,6 +1746,8 @@ final class PlayerEngine: ObservableObject {
                 // 按点赞喂出来的歌手热度打散：赞过的歌手整体靠前，但内部还是乱的
                 for song in FMStore.shared.ranked(collected) {
                     guard picks.count < 8 else { break }
+                    // 这一台里已经推过的一律不再推（队列会被裁，不能只靠队列去重）
+                    guard !self.stationSeen.contains(self.stationKey(song)) else { continue }
                     if existingSongs.contains(where: { self.isSameRecording($0, song) }) { continue }
                     if picks.contains(where: { self.isSameRecording($0, song) }) { continue }
                     // 点过不喜欢的这首永远不再推（只排这一首，不碰歌手）
@@ -1802,7 +1799,17 @@ final class PlayerEngine: ObservableObject {
                 return
             }
 
+            // 一批里再打散一次：上面按歌手热度排过序，直接顺着放会「连着三首都是同一档」
+            var ordered = picks
+            if ordered.count > 3 {
+                let head = ordered.removeFirst()
+                ordered = [head] + ordered.shuffled()
+                picks = ordered
+            }
+
             self.queue.append(contentsOf: picks)
+            // 记进「这台里推过」的账，之后永不重复
+            for song in picks { self.stationSeen.insert(self.stationKey(song)) }
             self.trimRadioBacklog()
             Diagnostics.ok("漫游", "续了 \(picks.count) 首，\(Set(picks.map { $0.artist }).count) 个歌手")
             self.play(picks[0], origin: .station)
@@ -1833,19 +1840,17 @@ final class PlayerEngine: ObservableObject {
             stashedQueue = queue
             stashedRepeatMode = repeatMode == .radio ? .all : repeatMode
         }
+        // 开台＝新的一台，上一台推过的账清掉重新记
+        stationSeen = []
 
-        let seeds = fmSeedArtists()
+        var seeds = fmSeedArtists()
         if seeds.isEmpty {
-            let pool = FMStore.shared.filterDisliked(FMSimilarity.shared.pool(limit: 40))
-            guard let first = pool.first else {
-                radioMessage = "还没有口味线索：先听几首、点几个赞，FM 才推得动"
-                clearRadioMessage(after: 5)
-                return
-            }
-            Diagnostics.ok("FM", "无种子，直接用索引池开台 \(pool.count) 首")
-            beginStationPlayback()
-            play(first, queue: pool, origin: .station)
-            return
+            // 全新用户还没有口味线索：拿两个风格词直接去搜。
+            // 不再「先建一份公开歌单索引再从歌单里挑」——那既费流量，
+            // 又注定只能在几张歌单里打转（老板原话：不要按歌单推）。
+            let words = ["华语流行", "粤语", "民谣", "摇滚", "R&B", "说唱", "电子", "国风", "情歌"]
+            seeds = Array(words.shuffled().prefix(2))
+            Diagnostics.log("FM", "没有口味线索，用风格词开台：\(seeds.joined(separator: " / "))")
         }
 
         isRadioLoading = true
@@ -1855,18 +1860,20 @@ final class PlayerEngine: ObservableObject {
         let lock = NSLock()
         var collected: [Song] = []
         let group = DispatchGroup()
-        let radioPlatform = radioSearchPlatform
 
-        for keyword in seeds {
-            group.enter()
-            MusicSearchService.shared.search(keyword: keyword,
-                                             limit: 15,
-                                             offset: 0,
-                                             platform: radioPlatform) { results, _ in
-                lock.lock()
-                collected.append(contentsOf: results ?? [])
-                lock.unlock()
-                group.leave()
+        // 开台也走两个平台：网易云 + QQ
+        for platform in [MusicSearchService.Platform.netease, .tx] {
+            for keyword in seeds {
+                group.enter()
+                MusicSearchService.shared.search(keyword: keyword,
+                                                 limit: 25,
+                                                 offset: 0,
+                                                 platform: platform) { results, _ in
+                    lock.lock()
+                    collected.append(contentsOf: results ?? [])
+                    lock.unlock()
+                    group.leave()
+                }
             }
         }
 
@@ -1880,7 +1887,7 @@ final class PlayerEngine: ObservableObject {
             var picks: [Song] = []
 
             for song in FMStore.shared.ranked(FMStore.shared.filterDisliked(collected)) {
-                guard picks.count < 20 else { break }
+                guard picks.count < 30 else { break }
                 // 开台这批也不能有同一条录音的两个版本（跨源 ID 不同，只比 ID 拦不住）
                 if picks.contains(where: { self.isSameRecording($0, song) }) { continue }
                 // 开台这批同样不收翻版 / 伴奏 / 纯音乐
@@ -1895,9 +1902,16 @@ final class PlayerEngine: ObservableObject {
                 picks.append(song)
             }
 
-            // 搜不到就退回索引池，总之别一进来就是黑的
-            if picks.isEmpty {
-                picks = FMStore.shared.filterDisliked(FMSimilarity.shared.pool(limit: 40))
+            // 开台这批也一并记进「这台推过」的账
+            for song in picks { self.stationSeen.insert(self.stationKey(song)) }
+
+            // 开台第一首原来是固定的 picks[0]——同一批种子每次开台都是同一首歌开场，
+            // 听感就是「一进去又是那首」。现在整批打乱，并避开上次的开场曲。
+            picks.shuffle()
+            let lastOpening = UserDefaults.standard.string(forKey: "trla.fm.lastOpenFirst") ?? ""
+            if picks.count > 1, !lastOpening.isEmpty,
+               Self.titleCore(picks[0].title) == Self.titleCore(lastOpening) {
+                picks.append(picks.removeFirst())
             }
 
             guard let first = picks.first else {
@@ -1905,6 +1919,7 @@ final class PlayerEngine: ObservableObject {
                 self.clearRadioMessage(after: 5)
                 return
             }
+            UserDefaults.standard.set(first.title, forKey: "trla.fm.lastOpenFirst")
 
             self.beginStationPlayback()
             self.play(first, queue: picks, origin: .station)
@@ -1952,16 +1967,19 @@ final class PlayerEngine: ObservableObject {
 
     /// 起播种子：点赞过的歌手 → 收藏里的歌手
     private func fmSeedArtists() -> [String] {
-        var seeds = FMStore.shared.seedArtists(limit: 3)
-        if seeds.isEmpty {
+        // 原来是固定取前 3 个：种子歌手不变 → 搜出来的歌不变 → 每次开台同一批。
+        // 现在从更大的候选里每次随机抽 4 个，口味还在，但每次开台换一组。
+        var candidates = FMStore.shared.seedArtists(limit: 8)
+        if candidates.isEmpty {
             var seen = Set<String>()
-            seeds = LibraryStore.shared.likedSongs
+            candidates = LibraryStore.shared.likedSongs
                 .map { $0.artist }
                 .filter { !$0.isEmpty && seen.insert($0).inserted }
-                .prefix(3)
+                .prefix(8)
                 .map { $0 }
         }
-        return seeds
+        let count = min(4, candidates.count)
+        return Array(candidates.shuffled().prefix(count))
     }
 
     private func clearRadioMessage(after seconds: Double) {

@@ -32,52 +32,56 @@ final class SelfTest: ObservableObject {
         Task {
             var collected: [ProbeResult] = []
 
-            // 1 酷我搜索
+            // 1 QQ 搜索（库里只留网易云 + QQ 两个平台了）
             let searchStart = Date()
             let songs = await withCheckedContinuation { (cont: CheckedContinuation<[Song]?, Never>) in
-                KuwoService.shared.search(keyword: "周杰伦", limit: 8) { list, error in
-                    if let error { Diagnostics.error("自检.酷我搜索", error) }
+                QQMusicService.shared.search(keyword: "周杰伦", limit: 8) { list, error in
+                    if let error { Diagnostics.error("自检.QQ搜索", error) }
                     cont.resume(returning: list)
                 }
             }
             let searchMS = Int(Date().timeIntervalSince(searchStart) * 1000)
             if let songs, !songs.isEmpty {
                 let first = songs[0]
-                collected.append(ProbeResult(title: "酷我搜索接口", ok: true,
+                collected.append(ProbeResult(title: "QQ 搜索接口", ok: true,
                                              detail: "\(songs.count) 首，首条：\(first.title) / \(first.artist)",
                                              ms: searchMS))
-                Diagnostics.ok("自检.酷我搜索", "\(songs.count) 首 首条 \(first.title)")
+                Diagnostics.ok("自检.QQ搜索", "\(songs.count) 首 首条 \(first.title)")
             } else {
-                collected.append(ProbeResult(title: "酷我搜索接口", ok: false,
+                collected.append(ProbeResult(title: "QQ 搜索接口", ok: false,
                                              detail: "没有返回结果，搜索接口可能被拦或返回格式变了",
                                              ms: searchMS))
-                Diagnostics.error("自检.酷我搜索", "无结果")
+                Diagnostics.error("自检.QQ搜索", "无结果")
             }
             publish(collected)
 
-            // 2 酷我取链
+            // 2 QQ 取址：走公开网关，酷我、酷狗已彻底退出取址链
             var resolvedURL: String?
-            if let rid = songs?.first?.songmid {
+            if let song = songs?.first, !song.songmid.isEmpty {
                 let t0 = Date()
                 let url = await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
-                    KuwoService.shared.resolveByRID(rid) { address, error in
-                        if let error { Diagnostics.error("自检.酷我取链", error) }
+                    OpWikiService.shared.resolveTencent(songmid: song.songmid,
+                                                        name: song.title,
+                                                        singer: song.artist,
+                                                        expectedSeconds: song.duration,
+                                                        quality: "high") { address, error in
+                        if let error { Diagnostics.error("自检.QQ取址", error) }
                         cont.resume(returning: address)
                     }
                 }
                 let ms = Int(Date().timeIntervalSince(t0) * 1000)
                 resolvedURL = url
                 if let url {
-                    collected.append(ProbeResult(title: "酷我取播放地址", ok: true,
-                                                 detail: "rid \(rid) → \(url.prefix(72))", ms: ms))
-                    Diagnostics.ok("自检.酷我取链", url)
+                    collected.append(ProbeResult(title: "QQ 取播放地址", ok: true,
+                                                 detail: "《\(song.title)》→ \(url.prefix(72))", ms: ms))
+                    Diagnostics.ok("自检.QQ取址", url)
                 } else {
-                    collected.append(ProbeResult(title: "酷我取播放地址", ok: false,
-                                                 detail: "rid \(rid) 取不到地址", ms: ms))
+                    collected.append(ProbeResult(title: "QQ 取播放地址", ok: false,
+                                                 detail: "《\(song.title)》取不到地址", ms: ms))
                 }
             } else {
-                collected.append(ProbeResult(title: "酷我取播放地址", ok: false,
-                                             detail: "上一步没拿到 rid，跳过", ms: 0))
+                collected.append(ProbeResult(title: "QQ 取播放地址", ok: false,
+                                             detail: "上一步没拿到 QQ 歌 ID，跳过", ms: 0))
             }
             publish(collected)
 
@@ -141,8 +145,8 @@ final class SelfTest: ObservableObject {
             // 7 脚本实际取链
             let t3 = Date()
             let scriptURL = await withCheckedContinuation { (cont: CheckedContinuation<(String?, String?), Never>) in
-                engine.resolveMusicURL(source: "kw",
-                                       musicInfo: ["name": "稻香", "singer": "周杰伦", "songmid": "", "source": "kw"],
+                engine.resolveMusicURL(source: "tx",
+                                       musicInfo: ["name": "稻香", "singer": "周杰伦", "songmid": "", "source": "tx"],
                                        quality: "320k") { url, error in
                     cont.resume(returning: (url, error))
                 }

@@ -131,7 +131,7 @@ final class FMSimilarity {
             finishBuild(acc)
             return
         }
-        MusicSearchService.shared.fetchPlaylist(id: ids[index]) { [weak self] fetch, error in
+        MusicSearchService.shared.fetchPlaylist(id: ids[index], maxTracks: 60) { [weak self] fetch, error in
             guard let self else { return }
             var next = acc
             if let fetch, !fetch.songs.isEmpty {
@@ -221,7 +221,16 @@ final class FMSimilarity {
         }
         guard !hits.isEmpty else { return [] }
 
-        let ranked = hits.sorted { $0.value > $1.value }.prefix(limit)
+        // 以前是「按共现次数取前 N」，同一首种子每次都回同一批歌，
+        // 听感就是「翻来覆去就那几首」。现在头一小段最相关的固定住，
+        // 其余从一个更大的池子里每次重新抽：相关度还在，但不再每次都一样。
+        let sorted = hits.sorted { $0.value > $1.value }
+        let window = min(sorted.count, max(limit * 2, 60))
+        let head = Array(sorted.prefix(window))
+        let anchorCount = max(2, limit / 4)
+        let anchors = Array(head.prefix(anchorCount))
+        let rest = Array(head.dropFirst(anchorCount)).shuffled()
+        let ranked = Array((anchors + rest).prefix(limit))
         return ranked.compactMap { pair -> Song? in
             guard let entry = snapshot.songs[pair.key] else { return nil }
             guard !(entry.title == song.title && entry.artist == song.artist) else { return nil }

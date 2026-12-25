@@ -41,7 +41,6 @@ struct DiscoverView: View {
         switch platform {
         case .netease: return "网易云音乐"
         case .qq: return "QQ音乐"
-        case .kg: return "酷狗音乐"
         }
     }
 
@@ -56,7 +55,6 @@ struct DiscoverView: View {
 
     private let sourceOptions: [SourceOption] = [        .init(name: "网易云音乐", platform: .netease, hint: "曲库全、带封面"),
         .init(name: "QQ音乐", platform: .qq, hint: "中文歌最全、能听无损"),
-        .init(name: "酷狗音乐", platform: .kg, hint: "能搜，播放自动换网易云"),
         .init(name: "咪咕音乐", platform: nil, hint: "接口要 App 签名"),
         .init(name: "千千音乐", platform: nil, hint: "接口要签名，暂接不了"),
         .init(name: "Apple Music", platform: nil, hint: "需要 MusicKit 授权")

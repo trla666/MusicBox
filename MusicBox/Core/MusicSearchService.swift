@@ -60,17 +60,15 @@ final class MusicSearchService {
     // MARK: - 搜索
 
     /// 可选的在线搜索平台。
-    /// 实测：QQ 音乐 `client_search_cp` 可用（只搜不播）；酷狗 / 咪咕 / 千千 公开接口已失效。
-    /// 2026-12-25：酷我作为「音乐平台」整个下掉了。
-    /// 老板的原话是「什么玩意啊，把它砍掉」——它的曲库里周杰伦全是 KTV 伴奏、演唱会串烧、
-    /// DJ 版和片段，搜「晴天」第一条就是 4:29 的 KTV 伴奏，跟正片时长一字不差。
-    /// 注意：这里下掉的是「能搜酷我、能列酷我榜单」这个入口，
+    /// 2026-12-25 定案：平台层只留网易云 + QQ 两个。
+    /// 酷我、酷狗都下掉了——它们的曲库里周杰伦这类歌，能搜到的常常是 KTV 伴奏、
+    /// 十几秒片段和别人的 cover，留着就是在递替身。
+    /// 注意：这里下掉的是「能搜、能列榜单」这个入口，
     /// 酷我 CDN 作为跨平台取地址的最后一道兜底仍然保留（脚本里带严格核对），
     /// 所以老数据里的酷我歌照样能显示来源、能播。
     enum Platform: String, CaseIterable, Identifiable {
         case netease
         case qq
-        case kg
 
         var id: String { rawValue }
 
@@ -78,7 +76,6 @@ final class MusicSearchService {
             switch self {
             case .netease: return "网易云"
             case .qq: return "QQ音乐"
-            case .kg: return "酷狗"
             }
         }
 
@@ -88,7 +85,6 @@ final class MusicSearchService {
             switch self {
             case .netease: return "曲库全、带封面"
             case .qq: return "中文歌最全、能听无损"
-            case .kg: return "能搜，播放换网易云"
             }
         }
 
@@ -117,7 +113,7 @@ final class MusicSearchService {
             return
         }
 
-        // 酷我 / QQ / 酷狗的公开接口都是按页取，实际一页固定 20 条。
+        // QQ 的公开接口按页取，实际一页固定 20 条。
         // offset 必须按 20 换算页码：offset=20、limit=30 若算成 offset/limit+1
         // 会落回第 1 页，翻页拿到的全是重复结果（去重后一条不新增，像卡死）
         let perPage = 20
@@ -148,11 +144,6 @@ final class MusicSearchService {
                 let clean = error?.replacingOccurrences(of: QQMusicService.throttleMark + "：", with: "")
                 completion(songs, clean)
             }
-            return
-        }
-
-        if platform == .kg {
-            KugouService.shared.search(keyword: trimmed, limit: perPage, page: page, completion: completion)
             return
         }
 
@@ -382,7 +373,11 @@ final class MusicSearchService {
 
     // MARK: - 歌单
 
-    func fetchPlaylist(id: String, completion: @escaping (PlaylistFetch?, String?) -> Void) {
+    /// maxTracks 只取前 N 首就够用时必须传：网易云那边是「n=1000」按需返回，
+    /// 拉 1000 首只用 60 首，一张歌单就是一两兆，十二张就是十几兆白烧的流量。
+    func fetchPlaylist(id: String,
+                       maxTracks: Int? = nil,
+                       completion: @escaping (PlaylistFetch?, String?) -> Void) {
         // QQ 歌单（tx-diss-<disstid>）：导入分享链接、点开在线歌单都走这里
         if id.hasPrefix(QQMusicService.playlistPrefix) {
             let disstid = String(id.dropFirst(QQMusicService.playlistPrefix.count))
@@ -397,12 +392,12 @@ final class MusicSearchService {
         }
 
         // 先走网易云 v6 直连（实测能拿到完整 1000 首），再退到内置中转
-        fetchPlaylistViaNetease(id: id) { [weak self] direct, directError in
+        fetchPlaylistViaNetease(id: id, maxTracks: maxTracks) { [weak self] direct, directError in
             if let direct {
                 completion(direct, nil)
                 return
             }
-            self?.fetchPlaylistViaWow(id: id) { result, error in
+            self?.fetchPlaylistViaWow(id: id, maxTracks: maxTracks) { result, error in
                 if let result {
                     completion(result, nil)
                 } else {
@@ -412,7 +407,9 @@ final class MusicSearchService {
         }
     }
 
-    private func fetchPlaylistViaWow(id: String, completion: @escaping (PlaylistFetch?, String?) -> Void) {
+    private func fetchPlaylistViaWow(id: String,
+                                     maxTracks: Int?,
+                                     completion: @escaping (PlaylistFetch?, String?) -> Void) {
         let channel = Channel.wow(activeWowBase)
         requestJSON(channel: channel, path: "/playlist/detail?id=\(id)", timeout: 8, cacheSeconds: 600) { [weak self] root, error in
             guard let self else { return }
@@ -421,7 +418,7 @@ final class MusicSearchService {
                 return
             }
             let name = (root["playlist"] as? [String: Any])?["name"] as? String ?? "网易云歌单"
-            self.requestJSON(channel: channel, path: "/playlist/track/all?id=\(id)&limit=1000&offset=0", timeout: 12, cacheSeconds: 600) { root2, error2 in
+            self.requestJSON(channel: channel, path: "/playlist/track/all?id=\(id)&limit=\(maxTracks ?? 1000)&offset=0", timeout: 12, cacheSeconds: 600) { root2, error2 in
                 guard let root2 else {
                     completion(nil, error2 ?? "歌曲列表获取失败")
                     return
@@ -438,9 +435,11 @@ final class MusicSearchService {
     }
 
     /// 直连：v6 接口才会带完整 tracks（老 /api/playlist/detail 只返 0 首）
-    private func fetchPlaylistViaNetease(id: String, completion: @escaping (PlaylistFetch?, String?) -> Void) {
+    private func fetchPlaylistViaNetease(id: String,
+                                         maxTracks: Int?,
+                                         completion: @escaping (PlaylistFetch?, String?) -> Void) {
         requestJSON(channel: .netease,
-                    path: "/api/v6/playlist/detail?id=\(id)&n=1000&s=8",
+                    path: "/api/v6/playlist/detail?id=\(id)&n=\(maxTracks ?? 1000)&s=8",
                     timeout: 14,
                     cacheSeconds: 600) { [weak self] root, error in
             guard let self else { return }

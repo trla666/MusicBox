@@ -20,9 +20,8 @@ final class SourceHealthChecker: ObservableObject {
 
     @Published private(set) var items: [Item] = [
         Item(id: "wy", name: "网易云 · 搜索", note: "首页与搜索主力"),
-        Item(id: "kg", name: "酷狗 · 搜索", note: "只搜不播，播放自动换网易云"),
         Item(id: "tx", name: "QQ 音乐 · 搜索", note: "只搜不播，接口可能被收紧"),
-        Item(id: "kwurl", name: "跨源兜底 · 直链", note: "最后一道兜底能不能出声（带歌名/时长核对）"),
+        Item(id: "qqurl", name: "QQ · 取播放地址", note: "公开网关能不能真给出一份能出声的音频（带歌名/时长核对）"),
         Item(id: "lyric", name: "网易云 · 歌词", note: "滚动歌词与歌词卡"),
     ]
 
@@ -119,38 +118,37 @@ final class SourceHealthChecker: ObservableObject {
                 }
             }
 
-        case "kg":
-            MusicSearchService.shared.search(keyword: keyword, limit: 5, offset: 0, platform: .kg) { songs, message in
-                DispatchQueue.main.async {
-                    if let songs, !songs.isEmpty {
-                        finish(.ok, "\(songs.count) 首")
-                    } else {
-                        finish(.fail, message ?? "没有结果")
-                    }
-                }
-            }
-
         case "tx":
             QQMusicService.shared.search(keyword: keyword, limit: 10) { songs, message in
                 DispatchQueue.main.async {
                     if let songs, !songs.isEmpty {
                         let degraded = (message?.contains("精简") ?? false)
                         finish(degraded ? .warn : .ok,
-                               degraded ? "\(songs.count) 条（精简接口）" : "\(songs.count) 首")
+                               degraded ? "\(songs.count) 条（精简接口）" : "\(songs.count) 首",
+                               seed: songs.first?.songmid)
                     } else {
                         finish(.fail, message ?? "接口不可用")
                     }
                 }
             }
 
-        case "kwurl":
-            KuwoService.shared.resolveBySong(title: "晴天", artist: "周杰伦", quality: "320k") { url, message in
-                DispatchQueue.main.async {
-                    if let url, !url.isEmpty {
-                        let host = URL(string: url)?.host ?? "已拿到地址"
-                        finish(.ok, host)
-                    } else {
-                        finish(.fail, message ?? "没换到地址")
+        case "qqurl":
+            QQMusicService.shared.search(keyword: keyword, limit: 5) { songs, message in
+                guard let song = songs?.first, !song.songmid.isEmpty else {
+                    DispatchQueue.main.async { finish(.fail, message ?? "没搜到 QQ 歌，取址跳过") }
+                    return
+                }
+                OpWikiService.shared.resolveTencent(songmid: song.songmid,
+                                                    name: song.title,
+                                                    singer: song.artist,
+                                                    expectedSeconds: song.duration,
+                                                    quality: "high") { url, error in
+                    DispatchQueue.main.async {
+                        if let url, !url.isEmpty {
+                            finish(.ok, "《\(song.title)》已拿到地址")
+                        } else {
+                            finish(.fail, error ?? "网关没给地址")
+                        }
                     }
                 }
             }

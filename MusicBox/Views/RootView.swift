@@ -77,9 +77,8 @@ struct RootView: View {
             // 首屏画出来了：这是「冷启动到首帧」的终点（详细诊断开着才记）
             DiagnosticsPerf.shared.markFirstFrame()
             DiagnosticsPerf.shared.setPage(tab.title)
-            // 推荐索引是后台慢活：表现在启动时就悄悄开始建，
-            // 等用户真进 FM 时同框候选已经躺在内存里了
-            FMSimilarity.shared.prepare()
+            // 以前这里会悄悄开始建「公开歌单同框索引」，进 FM 时再拉一批歌单，
+            // 一次十几兆流量。电台改成两个平台实搜之后这条已经不需要了，删掉。
         }
         .onChange(of: tab) { _, newTab in
             // 卡顿归因要看是在哪一页卡的

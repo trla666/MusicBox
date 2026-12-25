@@ -41,7 +41,6 @@ struct FMView: View {
             }
         }
         .onAppear {
-            FMSimilarity.shared.prepare { refreshEngineLine() }
             refreshEngineLine()
             tick = player.currentTime
         }
@@ -406,12 +405,9 @@ struct FMView: View {
     // MARK: - 小工具
 
     private func refreshEngineLine() {
-        let count = FMSimilarity.shared.songCount
-        if count > 0 {
-            engineLine = "同框索引 \(count) 首 · \(FMSimilarity.shared.playlistCount) 张歌单"
-        } else {
-            engineLine = ""
-        }
+        // 电台现在按「两个平台实搜」推歌，不再依赖公开歌单索引，
+        // 所以这里不再显示索引规模，也不在进页面时后台拉歌单。
+        engineLine = ""
     }
 
     private func timeText(_ seconds: Double) -> String {

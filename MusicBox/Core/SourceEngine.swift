@@ -622,7 +622,7 @@ final class SourceEngine: ObservableObject {
     }
 
     /// 解析播放地址。
-    /// 自动切换开着时跑满兜底链：原平台 → 酷我 → 原平台降档 → 酷我/QQ/酷狗；
+    /// 自动切换开着时跑满兜底链：原平台 → 原平台降档 → 网易云 → QQ；
     /// 关掉就只试原平台（两个档），不跨源，结果也更「所见即所得」。
     func resolveMusicURL(source: String,
                          musicInfo: [String: Any],
@@ -646,11 +646,11 @@ final class SourceEngine: ObservableObject {
             if source == "tx" { attempts.append(("tx", "320k")) }
             attempts.append((source, "128k"))
 
-            // 跨源兜底：网易云排第一，其余再跟上
+            // 跨源兜底：只认网易云和 QQ 这两家（2026-12-25 老板定调）。
+            // 酷我、酷狗彻底退出取址链——它们的库会拿伴奏/翻唱冒充正片，
+            // 「有声音但是错的」比「没声音」更糟。
             if source != "wy" { attempts.append(("wy", grade("wy"))) }
-            for key in ["kw", "tx", "kg"] where key != source && key != "wy" {
-                attempts.append((key, grade(key)))
-            }
+            if source != "tx" { attempts.append(("tx", grade("tx"))) }
         } else {
             if source == "tx" { attempts.append(("tx", "320k")) }
             attempts.append((source, "128k"))

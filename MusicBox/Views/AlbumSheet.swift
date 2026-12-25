@@ -19,9 +19,8 @@ struct AlbumSheet: View {
 
     private var platform: MusicSearchService.Platform {
         switch sourceKey {
-        // 酷我搜索入口已下线，酷我来的歌顺着专辑继续挖时改搜网易云
+        // 酷我、酷狗平台都已下线，它们来的歌顺着专辑继续挖时改搜网易云
         case "tx": return .qq
-        case "kg": return .kg
         default: return .netease
         }
     }
