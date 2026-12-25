@@ -1700,13 +1700,30 @@ final class PlayerEngine: ObservableObject {
         let radioPlatforms: [MusicSearchService.Platform] = [.netease, .tx]
         for platform in radioPlatforms {
             for keyword in seeds {
+                // 以前每一轮都只拿搜索结果的第一页（offset 0），同一个种子翻来覆去就是那 20 条，
+                // 「放来放去就那几首」有一半是这么来的。现在每轮随机挑一页（0/20/40），
+                // 翻页翻空了就退回第一页，既扩大候选面、又不会让某一路白跑。
+                let pageOffset = [0, 20, 40].randomElement() ?? 0
                 group.enter()
                 MusicSearchService.shared.search(keyword: keyword,
                                                 limit: 20,
-                                                offset: 0,
+                                                offset: pageOffset,
                                                 platform: platform) { results, error in
+                    let list = results ?? []
+                    if list.isEmpty, pageOffset > 0 {
+                        MusicSearchService.shared.search(keyword: keyword,
+                                                        limit: 20,
+                                                        offset: 0,
+                                                        platform: platform) { fallback, _ in
+                            lock.lock()
+                            collected.append(contentsOf: fallback ?? [])
+                            lock.unlock()
+                            group.leave()
+                        }
+                        return
+                    }
                     lock.lock()
-                    collected.append(contentsOf: results ?? [])
+                    collected.append(contentsOf: list)
                     lock.unlock()
                     if let error {
                         Diagnostics.error("漫游", "\(platform.title) 种子「\(keyword)」没搜到：\(error)")
@@ -2036,9 +2053,10 @@ final class PlayerEngine: ObservableObject {
         var seeds: [String] = []
         if !seed.artist.isEmpty { seeds.append(seed.artist) }
 
-        if let other = queue.map({ $0.artist })
-            .filter({ !$0.isEmpty && $0 != seed.artist })
-            .randomElement() {
+        // 队列里另外两位歌手一起当种子：只抽一个的话，每轮还是围着同一两个人转
+        let others = Set(queue.map { $0.artist })
+            .filter { !$0.isEmpty && $0 != seed.artist }
+        for other in others.shuffled().prefix(2) {
             seeds.append(other)
         }
 
@@ -2054,7 +2072,7 @@ final class PlayerEngine: ObservableObject {
         }
 
         if seeds.isEmpty, !seed.title.isEmpty { seeds.append(seed.title) }
-        return Array(seeds.prefix(4))
+        return Array(seeds.prefix(5))
     }
 
     /// 从歌名里剥一个能当搜索词的部分：「晴天 (Live版)」→「晴天」，「夜曲 - 伴奏」→「夜曲」

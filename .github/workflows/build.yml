@@ -21,6 +21,12 @@ jobs:
   # 逻辑回归：纯函数单测。跟出包并行跑，互不阻塞——
   # 出包成不成不看它的结果，它挂了只是提醒「这段逻辑被改坏了」
   test:
+    # 单测只在手动触发时跑。它是模拟器测试，和出包抢同一个 macOS 机器池：
+    # 每次 push 都多占一台机器十几分钟，出包就得排队等它；而它本身经常因为
+    # 「机器上没有可用模拟器」而红，红了只让整个 run 显示失败，反而误导判断。
+    # 2026-12-25 实测：push 触发的 run 里 build job 排队 15 分钟后被判 cancelled，
+    # 一个包都没出。改成手动跑，把机器让给出包。
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15-intel
     timeout-minutes: 20
 
