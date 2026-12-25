@@ -1699,6 +1699,9 @@ struct SearchPageView: View {
     @State private var searchError: String?
     /// 当前选中的在线平台（记住上次用的：把 QQ 当主力的人不该每次进来都被换回网易云）
     @State private var platform: MusicSearchService.Platform = SearchPageView.storedPlatform()
+    /// 「全部」：两个平台一起搜，结果合并。不往 Platform 枚举里加 case——
+    /// 那个枚举被曲库、自检、音源健康页一堆 switch 引用着，加一个 case 会连锁报错
+    @State private var searchAll = false
     /// 最近搜索词（只存本机）
     @State private var searchHistory: [String] = UserDefaults.standard.stringArray(forKey: "trla.searchHistory") ?? []
     @State private var searchWork: DispatchWorkItem?
@@ -2125,10 +2128,49 @@ struct SearchPageView: View {
     private var platformBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                // 「全部」：网易云没版权的歌（比如周杰伦）只有 QQ 有，单平台搜的时候
+                // 得自己想到切过去，还不一定知道哪家才有。这一档同时问两家，
+                // 同曲只留一条（网易云的取址链路更稳，所以它排前面）
+                Button {
+                    guard !searchAll else { return }
+                    searchAll = true
+                    onlineResults = []
+                    playlistResults = []
+                    searchError = nil
+                    if !trimmedKeyword.isEmpty {
+                        runSearch()
+                    }
+                } label: {
+                    Text("全部")
+                        .font(.system(size: 12, weight: searchAll ? .semibold : .regular))
+                        .foregroundStyle(searchAll ? Trla.ink : Trla.w(0.70))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background {
+                            if searchAll {
+                                Capsule().fill(
+                                    LinearGradient(colors: [Trla.accent, Trla.accent.opacity(0.76)],
+                                                   startPoint: .topLeading,
+                                                   endPoint: .bottomTrailing)
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(Trla.w(0.18), lineWidth: 0.8)
+                                )
+                            } else {
+                                Capsule().fill(Trla.w(0.05))
+                                    .overlay(
+                                        Capsule().strokeBorder(Trla.w(0.12), lineWidth: 0.8)
+                                    )
+                            }
+                        }
+                }
+                .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
+
                 ForEach(MusicSearchService.Platform.allCases) { item in
-                    let selected = item == platform
+                    let selected = item == platform && !searchAll
                     Button {
-                        guard item != platform else { return }
+                        guard item != platform || searchAll else { return }
+                        searchAll = false
                         platform = item
                         Self.rememberPlatform(item)
                         onlineResults = []
@@ -2164,7 +2206,7 @@ struct SearchPageView: View {
                     .buttonStyle(PressableIcon(scale: 0.94, dim: 0.8))
                 }
 
-                Text(platform.note)
+                Text(searchAll ? "两家一起搜，同曲只留一条" : platform.note)
                     .font(.system(size: 11))
                     .foregroundStyle(Trla.w(0.32))
                     .padding(.leading, 2)
@@ -2416,6 +2458,10 @@ struct SearchPageView: View {
             runPlaylistSearch()
             return
         }
+        if searchAll {
+            runSearchAll()
+            return
+        }
         isSearching = true
         searchError = nil
         hasMore = true
@@ -2438,9 +2484,56 @@ struct SearchPageView: View {
         }
     }
 
+    /// 两个平台一起搜：并发发两路，回来之后跨平台去重。
+    ///
+    /// 为什么合并时网易云排前面：它的取址链路是「GD 音乐台 + 内置严格校验脚本」两条腿，
+    /// QQ 走公开网关，同一首歌网易云能出声的概率更高。同曲只留一条，留能放的那条。
+    private func runSearchAll() {
+        isSearching = true
+        searchError = nil
+        // 合并模式先不做翻页：两家的 offset 语义不一样，混着翻会重样
+        hasMore = false
+        let keyword = trimmedKeyword
+
+        let lock = NSLock()
+        var merged: [Song] = []
+        let group = DispatchGroup()
+        for target in [MusicSearchService.Platform.netease, MusicSearchService.Platform.qq] {
+            group.enter()
+            MusicSearchService.shared.search(keyword: keyword, platform: target) { songs, message in
+                if let songs, !songs.isEmpty {
+                    lock.lock()
+                    merged.append(contentsOf: songs)
+                    lock.unlock()
+                } else if let message {
+                    Diagnostics.log("搜索", "\(target.title) 这一路没回：\(message)")
+                }
+                group.leave()
+            }
+        }
+
+        group.notify(queue: .main) {
+            guard keyword == trimmedKeyword else { return }
+            isSearching = false
+            var out: [Song] = []
+            for song in merged {
+                // 同一首在两家平台上 ID 完全不同，只能按歌名主体 + 歌手 + 时长判
+                if out.contains(where: { PlayerEngine.shared.isSameRecording($0, song) }) { continue }
+                out.append(song)
+            }
+            onlineResults = out
+            if out.isEmpty {
+                searchError = "两个平台都没搜到「\(keyword)」"
+            } else {
+                let wy = out.filter { $0.sourceKey == "wy" }.count
+                let tx = out.filter { $0.sourceKey == "tx" }.count
+                Diagnostics.ok("搜索", "合并搜「\(keyword)」：网易云 \(wy) / QQ \(tx)，去重后 \(out.count)")
+            }
+        }
+    }
+
     /// 某个平台失败后的自动兜底：换网易云搜同一词，并说明为什么换
-    private func fallbackToNetease(reason: String?) {
-        platform = .netease
+    private func fallbackToNetease(reason: String?) {        platform = .netease
         Self.rememberPlatform(.netease)
         isSearching = true
         MusicSearchService.shared.search(keyword: trimmedKeyword, platform: .netease) { songs, secondMessage in
